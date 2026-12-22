@@ -7,7 +7,7 @@ import * as ForkConfig from "../forkConfig.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 
-export const make = Effect.fn("HubDeviceHost.make")(function* (config: {
+const make = Effect.fn("HubDeviceHost.make")(function* (config: {
   readonly id: DeviceHostId;
   readonly label: string;
   readonly origin: string;
