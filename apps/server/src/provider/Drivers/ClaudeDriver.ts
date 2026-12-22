@@ -66,6 +66,7 @@ import {
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -448,7 +449,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     const auth = yield* makeClaudeAuth({
       instanceId,
-      credentialKey: continuationGroupKey,
+      credentialKey: yield* makeClaudeCredentialKey(effectiveConfig, processEnv),
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
       onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
