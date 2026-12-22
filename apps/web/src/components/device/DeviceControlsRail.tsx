@@ -1,4 +1,4 @@
-import type { DeviceHostSummary, DevicePlatform } from "@t3tools/contracts";
+import type { DeviceHostSummary, DeviceOs, DevicePlatform } from "@t3tools/contracts";
 import {
   Camera,
   ChevronLeft,
@@ -38,6 +38,7 @@ import type { DeviceControls } from "./useDeviceControls";
 
 export function DeviceControlsRail(props: {
   platform: DevicePlatform;
+  os: DeviceOs | undefined;
   hostKind: DeviceHostSummary["kind"] | undefined;
   handle: DeviceStreamHandle | null;
   view: DeviceViewControls;
@@ -122,7 +123,7 @@ export function DeviceControlsRail(props: {
               </Menu>
             ) : null}
           </>
-        ) : props.hostKind === "simlock" ? null : (
+        ) : props.hostKind === "simlock" || props.os ? null : (
           <RailButton
             tooltipSide={popupSide}
             label={gt`Rotate device`}
@@ -245,26 +246,30 @@ export function DeviceControlsRail(props: {
             </MenuItem>
           </MenuPopup>
         </Menu>
-        <RailDivider />
-        <RailButton
-          tooltipSide={popupSide}
-          label={gt`3D view`}
-          pressed={view.phone}
-          disabled={!view.streaming || !!view.phoneUnavailableReason}
-          description={view.phoneUnavailableReason ?? undefined}
-          onClick={view.showPhone}
-        >
-          <Box />
-        </RailButton>
-        <RailButton
-          tooltipSide={popupSide}
-          label={gt`Flat view`}
-          pressed={!view.phone}
-          disabled={!view.streaming}
-          onClick={view.showFlat}
-        >
-          <Smartphone />
-        </RailButton>
+        {props.os ? null : (
+          <>
+            <RailDivider />
+            <RailButton
+              tooltipSide={popupSide}
+              label={gt`3D view`}
+              pressed={view.phone}
+              disabled={!view.streaming || !!view.phoneUnavailableReason}
+              description={view.phoneUnavailableReason ?? undefined}
+              onClick={view.showPhone}
+            >
+              <Box />
+            </RailButton>
+            <RailButton
+              tooltipSide={popupSide}
+              label={gt`Flat view`}
+              pressed={!view.phone}
+              disabled={!view.streaming}
+              onClick={view.showFlat}
+            >
+              <Smartphone />
+            </RailButton>
+          </>
+        )}
         {view.keyboard ? (
           <RailButton
             tooltipSide={popupSide}

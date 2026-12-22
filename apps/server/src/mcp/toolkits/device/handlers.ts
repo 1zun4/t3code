@@ -314,9 +314,9 @@ const handlers = {
           Object.entries(state.hostStatuses).filter(([id]) => !hostId || id === hostId),
         ),
         hosts: hostId ? state.hosts.filter((host) => host.id === hostId) : state.hosts,
-        devices: hostId
-          ? state.devices.filter((device) => device.hostId === hostId)
-          : state.devices,
+        devices: state.devices
+          .filter((device) => hostId === undefined || device.hostId === hostId)
+          .map(({ agentTool: _guide, ...device }) => device),
         open,
       };
     }).pipe(Effect.mapError(toolError)),
@@ -365,6 +365,14 @@ const handlers = {
         after.devices.find(
           (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
         ) ?? target;
+      if (device.agentTool) {
+        const { agentTool, ...opened } = device;
+        return {
+          device: opened,
+          agentDevice: { command: agentTool.command, targetArgs: [device.id], session: device.id },
+          quickStart: `The user is watching ${device.name} in the Device panel.\n${agentTool.guide}`,
+        };
+      }
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
-import { DeviceServiceState, EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
+import {
+  DeviceServiceState,
+  EasDeviceHostConfig,
+  HubDeviceHostConfig,
+  SimlockDeviceHostConfig,
+} from "./device.ts";
 import { secretSettingsFields } from "./settings.ts";
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const decodeState = Schema.decodeUnknownSync(DeviceServiceState);
@@ -17,6 +22,7 @@ describe("configured device hosts", () => {
   it("marks the Expo access token as a secret setting", () => {
     expect(secretSettingsFields(EasDeviceHostConfig)).toEqual(["accessToken"]);
     expect(secretSettingsFields(SimlockDeviceHostConfig)).toEqual(["agentToken"]);
+    expect(secretSettingsFields(HubDeviceHostConfig)).toEqual(["token"]);
   });
 });
 
@@ -32,6 +38,7 @@ describe("device state for clients from before Expo hosts", () => {
       { ...summary, id: "local", kind: "local" as const },
       { ...summary, id: "eas", kind: "eas" as const },
       { ...summary, id: "pool", kind: "simlock" as const },
+      { ...summary, id: "vms", kind: "hub" as const },
     ],
     hostStatus: "ready" as const,
     hostStatuses: {},
@@ -43,7 +50,7 @@ describe("device state for clients from before Expo hosts", () => {
     revision: 1,
   };
 
-  it("sends Expo and Simlock hosts where an older client does not look, and reads them back", () => {
+  it("sends every newer kind of host where an older client does not look, and reads them back", () => {
     const wire = encodeState(state);
     expect(decodeOlderState(wire).hosts.map((host) => host.id)).toEqual(["local"]);
     expect(decodeState(wire).hosts).toEqual(state.hosts);

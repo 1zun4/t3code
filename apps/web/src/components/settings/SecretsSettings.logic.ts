@@ -5,6 +5,7 @@ import {
   isSecretReference,
   secretReferencesInSettings,
   type ServerSettings,
+  HubDeviceHostConfig,
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
@@ -25,6 +26,7 @@ type SecretUseSettings = Pick<
   | "textGenerators"
   | "easDeviceHosts"
   | "simlockDeviceHosts"
+  | "hubDeviceHosts"
   | "cloudSpeechCredentials"
 >;
 
@@ -112,6 +114,9 @@ export function secretProviderUses(
     ),
     ...settings.simlockDeviceHosts.flatMap((host) =>
       uses({ settingsSchema: SimlockDeviceHostConfig }, `simlock:${host.id}`, host.label, host),
+    ),
+    ...settings.hubDeviceHosts.flatMap((host) =>
+      uses({ settingsSchema: HubDeviceHostConfig }, `hub:${host.id}`, host.label, host),
     ),
     ...CloudSpeechProvider.literals.flatMap((provider) => {
       const credential = settings.cloudSpeechCredentials[provider];

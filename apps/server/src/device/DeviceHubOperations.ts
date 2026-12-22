@@ -1,7 +1,9 @@
 import {
+  DeviceAgentTool,
   DeviceBootError,
   type DeviceHostId,
   DeviceOperationError,
+  DeviceOs,
   type DevicePlatform,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -56,6 +58,8 @@ const HubDevice = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   platform: Schema.Literals(["ios", "android"]),
+  os: Schema.optional(DeviceOs),
+  agentTool: Schema.optional(DeviceAgentTool),
   booted: Schema.Boolean,
   physical: Schema.Boolean,
 });

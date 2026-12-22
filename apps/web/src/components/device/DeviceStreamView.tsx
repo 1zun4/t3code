@@ -389,6 +389,17 @@ export function DeviceStreamView(props: {
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
           onLostPointerCapture={endPointer}
+          onWheel={(event) => {
+            if (!inputState.connected) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            const unit = event.deltaMode === 1 ? 16 : 1;
+            client?.sendScroll(
+              (event.clientX - rect.left) / rect.width,
+              (event.clientY - rect.top) / rect.height,
+              (event.deltaX * unit) / rect.width,
+              (event.deltaY * unit) / rect.height,
+            );
+          }}
         >
           <div
             ref={mountCanvas}

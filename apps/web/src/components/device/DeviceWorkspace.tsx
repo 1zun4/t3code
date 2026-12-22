@@ -101,6 +101,7 @@ export function DeviceWorkspace(props: {
             renderControls={(view) => (
               <DeviceControlsRail
                 platform={props.device.platform}
+                os={props.device.os}
                 hostKind={props.hostKind}
                 handle={view.handle}
                 view={view}

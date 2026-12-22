@@ -97,7 +97,23 @@ export const SimlockDeviceHostConfig = Schema.Struct({
 });
 export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 
-export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | SimlockDeviceHostConfig;
+export const HubDeviceHostConfig = Schema.Struct({
+  kind: Schema.Literal("hub"),
+  id: ConfiguredDeviceHostId,
+  label: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s/]+\/?$/)),
+  token: SettingsSecretValue.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+    Schema.annotateKey({ settingsSecret: true }),
+  ),
+});
+export type HubDeviceHostConfig = typeof HubDeviceHostConfig.Type;
+
+export type DeviceHostConfig =
+  | SshDeviceHostConfig
+  | EasDeviceHostConfig
+  | SimlockDeviceHostConfig
+  | HubDeviceHostConfig;
 
 const uniqueHostIds = Schema.makeFilter(
   (hosts: ReadonlyArray<{ readonly id: string }>) =>
@@ -116,6 +132,8 @@ export const EasDeviceHostConfigs = Schema.Array(EasDeviceHostConfig).check(uniq
 
 /** Kept apart from the other host lists for the same reason as Expo hosts. */
 export const SimlockDeviceHostConfigs = Schema.Array(SimlockDeviceHostConfig).check(uniqueHostIds);
+
+export const HubDeviceHostConfigs = Schema.Array(HubDeviceHostConfig).check(uniqueHostIds);
 
 export const DeviceEasAccountInput = Schema.Struct({
   /** A saved Expo host whose stored token is checked when no new token is given. */
@@ -172,10 +190,18 @@ export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountEr
 export const DeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type DeviceId = typeof DeviceId.Type;
 
+export const DeviceOs = Schema.Literals(["windows", "linux", "macos"]);
+export type DeviceOs = typeof DeviceOs.Type;
+
+export const DeviceAgentTool = Schema.Struct({ command: Schema.String, guide: Schema.String });
+export type DeviceAgentTool = typeof DeviceAgentTool.Type;
+
 export const DeviceSummary = Schema.Struct({
   hostId: DeviceHostId,
   id: DeviceId,
   platform: DevicePlatform,
+  os: Schema.optional(DeviceOs),
+  agentTool: Schema.optional(DeviceAgentTool),
   name: TrimmedNonEmptyString,
   version: Schema.String,
   booted: Schema.Boolean,
@@ -224,10 +250,15 @@ const SimlockDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("simlock"),
 });
+const HubDeviceHostSummary = Schema.Struct({
+  ...deviceHostSummaryFields,
+  kind: Schema.Literal("hub"),
+});
 export const DeviceHostSummary = Schema.Union([
   MachineDeviceHostSummary,
   EasDeviceHostSummary,
   SimlockDeviceHostSummary,
+  HubDeviceHostSummary,
 ]);
 export type DeviceHostSummary = typeof DeviceHostSummary.Type;
 
@@ -294,6 +325,7 @@ const DeviceServiceStateWire = Schema.Struct({
   hosts: Schema.Array(MachineDeviceHostSummary),
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
   simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
+  hubHosts: Schema.optional(Schema.Array(HubDeviceHostSummary)),
 });
 const DeviceServiceStateDecoded = Schema.Struct({
   ...deviceServiceStateFields,
@@ -307,9 +339,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
       typeof DeviceServiceStateDecoded.Type,
       typeof DeviceServiceStateWire.Type
     >({
-      decode: ({ easHosts, simlockHosts, ...state }) => ({
+      decode: ({ easHosts, simlockHosts, hubHosts, ...state }) => ({
         ...state,
-        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? [])],
+        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? []), ...(hubHosts ?? [])],
       }),
       encode: (state) => ({
         ...state,
@@ -322,6 +354,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
         ),
         simlockHosts: state.hosts.filter(
           (host): host is typeof SimlockDeviceHostSummary.Type => host.kind === "simlock",
+        ),
+        hubHosts: state.hosts.filter(
+          (host): host is typeof HubDeviceHostSummary.Type => host.kind === "hub",
         ),
       }),
     }),

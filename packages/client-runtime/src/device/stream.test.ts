@@ -150,7 +150,7 @@ describe("native device stream transport", () => {
 describe("iOS keypad protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("encodes keypad presses and releases as HID key packets", async () => {
+  it("encodes keypad presses, scrolling and pasted text as input packets", async () => {
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -231,6 +231,15 @@ describe("iOS keypad protocol", () => {
           [0x06, { type: "up", usage }],
         ]),
       );
+      packets.length = 0;
+      client.sendScroll(0.5, 0.25, 0, -0.1);
+      client.sendText("pasted");
+      expect(
+        packets.map((packet) => [packet[0], JSON.parse(decoder.decode(packet.subarray(1)))]),
+      ).toEqual([
+        [0x0b, { x: 0.5, y: 0.25, dx: 0, dy: -0.1 }],
+        [0x12, { requestId: 1, text: "pasted" }],
+      ]);
     } finally {
       client.stop();
     }

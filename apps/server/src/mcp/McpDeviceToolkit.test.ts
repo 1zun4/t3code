@@ -620,6 +620,33 @@ describe("device targeting across hosts", () => {
     },
   );
 
+  it.effect("hands over the tool a device brings along instead of agent-device", () => {
+    const guide = "Run vm help.";
+    const vm = { ...macIphone, os: "linux" as const, agentTool: { command: "vm", guide } };
+    const vmState = { ...multiHostState, devices: [vm] };
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const listed = yield* call("device_list", {});
+          expect(listed.structuredContent).toMatchObject({ devices: [{ id: vm.id, os: "linux" }] });
+          expect(text(listed)).not.toContain(guide);
+          const { structuredContent } = yield* call("device_open", { deviceId: vm.id });
+          expect(structuredContent).toMatchObject({
+            device: { id: vm.id },
+            agentDevice: { command: "vm", targetArgs: [vm.id] },
+            quickStart: `The user is watching ${vm.name} in the Device panel.\n${guide}`,
+          });
+        }),
+      {
+        state: Effect.succeed(vmState),
+        list: Effect.succeed(vmState),
+        locateDevice: () => Effect.succeedSome(vm),
+        agentTarget: () => Effect.die("A device with its own tool has no agent-device target"),
+      },
+    );
+  });
+
   it.effect("writes a Windows launcher path as a PowerShell command", () =>
     run(
       [],

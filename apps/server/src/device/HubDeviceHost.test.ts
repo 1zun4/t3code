@@ -1,0 +1,118 @@
+import { describe, expect, it } from "@effect/vitest";
+import { type HubDeviceHostConfig, SecretProviderId } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
+
+import * as HubDeviceHost from "./HubDeviceHost.ts";
+
+const config: HubDeviceHostConfig = {
+  kind: "hub",
+  id: "vms",
+  label: "Virtual machines",
+  url: "http://127.0.0.1:4717/",
+  token: { provider: SecretProviderId.make("personal"), reference: "op://Private/Hub/token" },
+};
+const image = {
+  id: "new-windows",
+  platform: "ios",
+  os: "windows",
+  agentTool: { command: "vm", guide: "Run vm help." },
+  name: "Windows 11",
+  version: "",
+  booted: false,
+  physical: false,
+};
+
+const fakeHub = () => {
+  let running = false;
+  const requests: Array<string> = [];
+  const answers: Record<string, () => unknown> = {
+    "GET /api/devices": () => ({
+      simulators: running
+        ? [image, { ...image, id: "win-1", name: "Windows 11 (win-1)", booted: true }]
+        : [image],
+      emulators: [],
+    }),
+    "POST /api/devices/boot": () => {
+      running = true;
+      return { ok: true, id: "win-1" };
+    },
+    "POST /vendor/serve-sim/grid/api/start": () => ({ ok: true }),
+    "POST /vendor/serve-sim/grid/api/shutdown": () => {
+      running = false;
+      return { ok: true };
+    },
+  };
+  const http = HttpClient.make((request) => {
+    const route = `${request.method} ${new URL(request.url).pathname}`;
+    requests.push(`${route} ${request.headers.authorization}`);
+    const answer = answers[route];
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        answer ? Response.json(answer()) : new Response(null, { status: 404 }),
+      ),
+    );
+  });
+  return { http, requests };
+};
+
+const secretsReading = (value: string | undefined) =>
+  Layer.succeed(SecretResolver.SecretResolver, {
+    label: (provider) => Effect.succeed(provider),
+    read: (references) => Effect.succeed(references.map(() => value)),
+    invalidate: () => Effect.void,
+  });
+
+describe("HubDeviceHost", () => {
+  it.effect("lists, boots and shuts down a machine with the hub's token", () =>
+    Effect.gen(function* () {
+      const hub = fakeHub();
+      const host = yield* HubDeviceHost.make(config).pipe(
+        Effect.provideService(HttpClient.HttpClient, hub.http),
+      );
+      const { devices } = yield* host.ensureAgentReady(() => Effect.void);
+
+      const [stopped] = (yield* devices.list).devices;
+      expect(stopped).toEqual(image);
+      expect(yield* devices.boot(stopped!)).toBe("win-1");
+      expect((yield* devices.list).devices.map((device) => device.id)).toContain("win-1");
+      yield* devices.shutdown({ id: "win-1", platform: "ios" });
+      expect((yield* devices.list).devices).toHaveLength(1);
+      expect(hub.requests.every((request) => request.endsWith("Bearer hub-token"))).toBe(true);
+    }).pipe(Effect.provide(secretsReading("hub-token"))),
+  );
+
+  it.effect("asks for nothing while its token cannot be read", () =>
+    Effect.gen(function* () {
+      const hub = fakeHub();
+      const host = yield* HubDeviceHost.make(config).pipe(
+        Effect.provideService(HttpClient.HttpClient, hub.http),
+      );
+      expect(yield* host.ensureReady(() => Effect.void).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceHostError",
+        hostId: "vms",
+      });
+      expect(hub.requests).toEqual([]);
+    }).pipe(Effect.provide(secretsReading(undefined))),
+  );
+
+  it.effect("gives up on a silent hub so other hosts still list", () =>
+    Effect.gen(function* () {
+      const host = yield* HubDeviceHost.make(config).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.never),
+        ),
+      );
+      const { devices } = yield* host.ensureReady(() => Effect.void);
+      const listing = yield* devices.list.pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(listing)).toMatchObject({ operation: "list" });
+    }).pipe(Effect.provide(secretsReading("hub-token"))),
+  );
+});
