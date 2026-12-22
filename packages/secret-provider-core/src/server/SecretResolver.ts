@@ -1,15 +1,20 @@
 // Reads secrets that settings point at through a configured secret provider. Each read, including
 // a failed one, is held for the server's life so rebuilds never re-prompt an unlock; `invalidate`
 // (the Settings refresh) and a `fresh` read are the only ways to read again.
-import type { SecretReference, ServerSettings } from "@t3tools/contracts";
+import type { SecretProviderKind, SecretReference, ServerSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import type { SecretProviderDriver, SecretProviderDriverServices } from "./driver.ts";
+import {
+  digestOf,
+  type SecretProviderDriver,
+  type SecretProviderDriverServices,
+} from "./driver.ts";
 
 export class SecretResolver extends Context.Service<
   SecretResolver,
@@ -24,7 +29,10 @@ export class SecretResolver extends Context.Service<
       options?: { readonly fresh?: boolean },
     ) => Effect.Effect<ReadonlyArray<string | undefined>>;
     /** Forgets the given references, or every reference, so the next read asks the provider again. */
-    readonly invalidate: (references?: ReadonlyArray<SecretReference>) => Effect.Effect<void>;
+    readonly invalidate: (
+      references?: ReadonlyArray<SecretReference>,
+      options?: { readonly unreadableOnly?: boolean },
+    ) => Effect.Effect<void>;
     /** The name the user gave a secret provider, or its id when it has none or is gone. */
     readonly label: (provider: SecretReference["provider"]) => Effect.Effect<string>;
   }
@@ -39,6 +47,8 @@ interface CachedSecret {
   readonly value: string | undefined;
 }
 
+const isReadable = (value: string | undefined) => value !== undefined && value.trim() !== "";
+
 const decodeConfigWith = Schema.decodeUnknownOption<Schema.Codec<unknown, unknown>>;
 
 interface ReadablePlan {
@@ -50,6 +60,10 @@ interface ReadablePlan {
 export const make = Effect.fn("SecretResolver.make")(function* (options: {
   readonly drivers: ReadonlyArray<SecretProviderDriver>;
   readonly secretProviders: Effect.Effect<ServerSettings["secretProviders"]>;
+  readonly directoryOf?: (
+    provider: string,
+    kind: SecretProviderKind,
+  ) => Effect.Effect<string, never, Scope.Scope>;
 }) {
   const context = yield* Effect.context<SecretProviderDriverServices>();
   const driversByKind = new Map(
@@ -63,20 +77,24 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
 
   // Only a provider this build can read is cached; anything else fails fast and is checked again
   // on the next read.
-  const planFor = (
+  const planFor = Effect.fnUntraced(function* (
     providers: ServerSettings["secretProviders"],
     reference: SecretReference,
-  ): ReadablePlan | undefined => {
+  ) {
     const provider = providers[reference.provider];
     const entry = provider === undefined ? undefined : driversByKind.get(provider.kind);
     if (provider === undefined || entry === undefined) return undefined;
     const { driver, decodeConfig } = entry;
     if (!driver.definition.isReference(reference.reference)) return undefined;
     const config = decodeConfig(provider.config);
-    return Option.isNone(config)
-      ? undefined
-      : { driver, config: config.value, configKey: JSON.stringify(config.value) };
-  };
+    if (Option.isNone(config)) return undefined;
+    const plan: ReadablePlan = {
+      driver,
+      config: config.value,
+      configKey: yield* digestOf(config.value),
+    };
+    return plan;
+  });
 
   const isCached = (reference: SecretReference, plan: ReadablePlan) =>
     cache.get(cacheKey(reference))?.config === plan.configKey;
@@ -99,7 +117,7 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   ) {
     const fresh = readOptions?.fresh === true;
     const providers = yield* options.secretProviders;
-    const plans = references.map((reference) => planFor(providers, reference));
+    const plans = yield* Effect.forEach(references, (reference) => planFor(providers, reference));
     const isMissing = (reference: SecretReference, index: number) => {
       const plan = plans[index];
       return plan !== undefined && (fresh || !isCached(reference, plan));
@@ -126,11 +144,17 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
           wanted.set(reference.provider, group);
         });
         const answered = new Map<string, string | undefined>();
-        for (const { plan, byReference } of wanted.values()) {
-          const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
+        for (const [provider, { plan, byReference }] of wanted) {
+          const directory: Effect.Effect<string | undefined, never, Scope.Scope> =
+            options.directoryOf?.(provider, plan.driver.kind) ?? Effect.undefined;
+          const values = yield* Effect.scoped(
+            Effect.flatMap(directory, (path) =>
+              plan.driver.read(plan.config, [...byReference.keys()], path),
+            ),
+          );
           [...byReference.values()].forEach((sameReference, index) => {
             const value = values[index];
-            const readable = value !== undefined && value.trim() !== "";
+            const readable = isReadable(value);
             for (const reference of sameReference) {
               answered.set(cacheKey(reference), value);
               if (!fresh || readable || !isCached(reference, plan)) {
@@ -146,11 +170,15 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     );
   }, Effect.provideContext(context));
 
-  const invalidate: SecretResolver["Service"]["invalidate"] = (references) =>
+  const invalidate: SecretResolver["Service"]["invalidate"] = (
+    references,
+    { unreadableOnly = false } = {},
+  ) =>
     semaphore.withPermits(1)(
       Effect.sync(() => {
-        if (references === undefined) cache.clear();
-        else for (const reference of references) cache.delete(cacheKey(reference));
+        for (const key of references?.map(cacheKey) ?? [...cache.keys()]) {
+          if (!unreadableOnly || !isReadable(cache.get(key)?.value)) cache.delete(key);
+        }
       }),
     );
 

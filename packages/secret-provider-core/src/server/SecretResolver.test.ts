@@ -95,6 +95,23 @@ describe("SecretResolver", () => {
     }).pipe(Effect.provide(resolverLayer(driver)));
   });
 
+  it.effect("keeps what it could read when only unreadable references are invalidated", () => {
+    let locked = true;
+    const { driver, reads } = fakeDriver((_, reference) =>
+      reference === "fake://open" || !locked ? "sk-live" : undefined,
+    );
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const references = [ref("fake://open"), ref("fake://closed")];
+
+      assert.deepStrictEqual(yield* resolver.read(references), ["sk-live", undefined]);
+      locked = false;
+      yield* resolver.invalidate(references, { unreadableOnly: true });
+      assert.deepStrictEqual(yield* resolver.read(references), ["sk-live", "sk-live"]);
+      assert.deepStrictEqual(reads.at(-1)?.references, ["fake://closed"]);
+    }).pipe(Effect.provide(resolverLayer(driver)));
+  });
+
   it.effect("invalidates every reference when none are named", () => {
     const { driver, reads } = fakeDriver(() => "sk-live");
     return Effect.gen(function* () {

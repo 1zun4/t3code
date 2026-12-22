@@ -5,3 +5,5 @@ import * as OnePasswordDriver from "@t3tools/secret-provider-onepassword/server/
 export const BUILT_IN_SECRET_PROVIDER_DRIVER_LIST = [OnePasswordDriver.driver] as const;
 
 export const secretProviderDefinitions = builtInSecretProviderDefinitions;
+
+export const secretProviderFolder = (id: string, kind: string) => `${id}.${kind}`;

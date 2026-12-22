@@ -1,7 +1,9 @@
 import type { SecretProviderKind } from "@t3tools/contracts";
+import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ChildProcessSpawner } from "effect/process";
 
@@ -13,6 +15,12 @@ export type SecretProviderDriverServices =
   | FileSystem.FileSystem
   | SecureRandom.SecureRandom;
 
+interface SecretProviderCheckOptions {
+  readonly directory: string;
+  readonly prompt: boolean;
+  readonly unreadable?: string;
+}
+
 export interface SecretProviderDriver {
   readonly kind: SecretProviderKind;
   readonly definition: SecretProviderDefinition;
@@ -23,8 +31,18 @@ export interface SecretProviderDriver {
   readonly read: (
     config: unknown,
     references: ReadonlyArray<string>,
+    directory?: string,
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
+  readonly check?: (
+    config: unknown,
+    options: SecretProviderCheckOptions,
+  ) => Effect.Effect<string | undefined, never, SecretProviderDriverServices>;
 }
+
+export const digestOf = (value: unknown) =>
+  Effect.flatMap(Digest.Digest, (digest) =>
+    digest.digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(value))),
+  ).pipe(Effect.provide(Digest.layerWebCrypto));
 
 export const defineSecretProviderDriver = <Config>(driver: {
   readonly kind: SecretProviderKind;
@@ -32,15 +50,31 @@ export const defineSecretProviderDriver = <Config>(driver: {
   readonly read: (
     config: Config,
     references: ReadonlyArray<string>,
+    directory?: string,
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
+  readonly check?: (
+    config: Config,
+    options: SecretProviderCheckOptions,
+  ) => Effect.Effect<string | undefined, never, SecretProviderDriverServices>;
 }): SecretProviderDriver => {
   const isConfig = Schema.is(driver.definition.configSchema);
+  const decodeConfig = Schema.decodeUnknownOption(driver.definition.configSchema);
+  const { check } = driver;
   return {
     kind: driver.kind,
     definition: driver.definition,
-    read: (config, references) =>
+    read: (config, references, directory) =>
       isConfig(config)
-        ? driver.read(config, references)
+        ? driver.read(config, references, directory)
         : Effect.succeed(references.map(() => undefined)),
+    ...(check === undefined
+      ? {}
+      : {
+          check: (config, options) =>
+            Option.match(decodeConfig(config), {
+              onNone: () => Effect.undefined,
+              onSome: (decoded) => check(decoded, options),
+            }),
+        }),
   };
 };

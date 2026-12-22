@@ -57,6 +57,7 @@ export interface ServerDerivedPaths {
   readonly environmentIdPath: string;
   readonly serverRuntimeStatePath: string;
   readonly secretsDir: string;
+  readonly secretProvidersDir: string;
 }
 
 export interface DeriveServerPathsOptions {
@@ -157,6 +158,7 @@ export const deriveServerPaths = Effect.fn(function* (
   const dbPath = join(stateDir, "statev2.sqlite");
   const attachmentsDir = join(stateDir, "attachments");
   const logsDir = join(stateDir, "logs");
+  const secretsDir = join(stateDir, "secrets");
   const providerLogsDir = join(logsDir, "provider");
   const providerStatusCacheDir = join(baseDir, "caches");
   return {
@@ -179,7 +181,8 @@ export const deriveServerPaths = Effect.fn(function* (
     anonymousIdPath: join(stateDir, "anonymous-id"),
     environmentIdPath: join(stateDir, "environment-id"),
     serverRuntimeStatePath: join(stateDir, "server-runtime.json"),
-    secretsDir: join(stateDir, "secrets"),
+    secretsDir,
+    secretProvidersDir: join(secretsDir, "providers"),
   };
 });
 
