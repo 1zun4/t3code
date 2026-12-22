@@ -1,0 +1,165 @@
+name: Fork release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/fork-ci.yml
+    with:
+      ref: ${{ github.sha }}
+
+  tag:
+    name: Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ steps.connect.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ steps.connect.outputs.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ steps.connect.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      T3CODE_RELAY_URL: ${{ steps.connect.outputs.T3CODE_RELAY_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - id: connect
+        run: grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=' .env.example >> "$GITHUB_OUTPUT"
+      - run: sudo apt-get update && sudo apt-get install -y imagemagick
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(fork/version.sh)
+          fork/identity.sh
+          node .github/scripts/set-release-version.cjs "$version"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "release: $version"
+          git tag "v$version"
+          gh auth setup-git
+          git push origin "v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  bundle:
+    name: Bundle
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.tag.outputs.version }}
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - run: cp .env.example .env
+      - run: vp run build:desktop:bundle
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+      - run: cp apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: Desktop Linux x64
+    needs: [tag, bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      label: Linux x64
+      runner: ubuntu-24.04
+      platform: linux
+      target: AppImage
+      arch: x64
+      rust_target: x86_64-unknown-linux-gnu
+      resource_key: linux-x64
+      cli_archive: true
+      launch_check: true
+      relay_client_tracing: false
+      release_channel: stable
+      version: ${{ needs.tag.outputs.version }}
+      ref: v${{ needs.tag.outputs.version }}
+      clerk_publishable_key: ${{ needs.tag.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ needs.tag.outputs.T3CODE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ needs.tag.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ needs.tag.outputs.T3CODE_RELAY_URL }}
+
+  windows:
+    name: Desktop Windows x64
+    needs: [tag, bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      label: Windows x64
+      runner: ubuntu-24.04
+      verify_runner: windows-2025
+      platform: win
+      target: nsis
+      arch: x64
+      rust_target: x86_64-pc-windows-msvc
+      resource_key: win32-x64
+      relay_client_tracing: false
+      release_channel: stable
+      version: ${{ needs.tag.outputs.version }}
+      ref: v${{ needs.tag.outputs.version }}
+      clerk_publishable_key: ${{ needs.tag.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ needs.tag.outputs.T3CODE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ needs.tag.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ needs.tag.outputs.T3CODE_RELAY_URL }}
+
+  publish:
+    name: Publish
+    needs: [check, tag, linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{desktop,cli}-*"
+          merge-multiple: true
+          path: assets
+      - name: Publish the release, or leave a draft when this is not main
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.tag.outputs.version }}
+          DRAFT: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          mv latest-win-x64.yml latest.yml
+          yq -i 'del(.files[] | select(.url == "*.deb"))' latest-linux.yml
+          rm -f builder-debug.yml ./*.deb
+          sha256sum t3-*.tar.gz > SHA256SUMS
+          gh api "repos/$GH_REPO/contents/scripts/install.sh?ref=$TAG" -H 'Accept: application/vnd.github.raw' > install.sh
+          gh release create "$TAG" ./* --verify-tag --draft="$DRAFT" --latest --title "${TAG#v}" \
+            --notes 'Unofficial fork of T3 Code, not affiliated with, endorsed by or maintained by T3 Tools, Inc.'
