@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { Allowance } from "../cargo/Allowance.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
@@ -1167,7 +1168,8 @@ const make = Effect.gen(function* () {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      const paths = [":/", ...(yield* (yield* Allowance).exclude(topLevel))];
+      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ...paths], { env });
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
@@ -1408,6 +1410,7 @@ const make = Effect.gen(function* () {
       asked.push(packed);
     }
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
+    const { bundleArgs = [], known, maxBytes = MAX_HANDOFF_BUNDLE_BYTES } = yield* Allowance;
     const bundle = Effect.fn("HandoffGit.bundle")(function* (extras: ReadonlyArray<HandoffExtra>) {
       const refs = [
         { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
@@ -1440,11 +1443,13 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           // Only what the base remote lacks: the peer fetches the rest from it.
           git(topLevel, [
+            ...bundleArgs,
             "bundle",
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            ...(known?.map((commit) => `^${commit}`) ??
+              (remote === null ? [] : ["--not", `--remotes=${remote}`])),
           ]),
         ),
         Effect.ensuring(
@@ -1474,7 +1479,7 @@ const make = Effect.gen(function* () {
     let extras = asked;
     let bundleBytes = yield* bundle(extras);
     // The thread's own work moves even when the subagents' work does not fit beside it.
-    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES && extras.some((extra) => extra.commit !== null)) {
+    if (bundleBytes > maxBytes && extras.some((extra) => extra.commit !== null)) {
       extras = extras.map((extra) =>
         extra.commit === null
           ? extra
@@ -1488,7 +1493,7 @@ const make = Effect.gen(function* () {
       );
       bundleBytes = yield* bundle(extras);
     }
-    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
+    if (bundleBytes > maxBytes) {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });
     }

@@ -453,8 +453,6 @@ export function buildSidebarThreadMenuItems(
           {
             id: "continue-elsewhere" as const,
             label: resolve(msg("Continue on another machine…")),
-            // A move waits for nothing: the server refuses one while a turn runs.
-            disabled: state.isRunning,
           },
         ]
       : []),
@@ -644,8 +642,6 @@ export function buildThreadActionMenuItems(
             id: "continue-elsewhere" as const,
             label: resolve(msg("Continue on another machine…")),
             icon: "monitor-up",
-            // A move waits for nothing: the server refuses one while a turn runs.
-            disabled: state.isRunning,
           },
         ]
       : []),
