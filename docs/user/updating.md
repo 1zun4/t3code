@@ -12,6 +12,8 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 - Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 
+The desktop app and background services also install a new Stable release on their own after 15 idle minutes: no thread running or waiting, no busy terminal and nobody using the app. A release that failed there before waits for your click.
+
 ## Switch between Stable and Nightly
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
