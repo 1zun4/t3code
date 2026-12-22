@@ -28,11 +28,14 @@ swap scripts/build-desktop-artifact.ts 'author: "T3 Tools"' "author: \"${repo%/*
 swap scripts/build-desktop-artifact.ts '"T3 Code is an open-source' \
   "\"$name is an unofficial fork of T3 Code, not affiliated with T3 Tools, Inc. It is an open-source"
 sed -i '/█/d' scripts/install.sh
+sed -i -E '/^    "[ #^_]+",?$/d' scripts/install.ps1
 swap scripts/install.sh 'T3 Code' "$name"
+swap scripts/install.ps1 'T3 Code' "$name"
 
 swap packages/shared/src/cliRelease.ts '"pingdotgg/t3code"' "\"$repo\""
 swap apps/desktop/src/app/DesktopStartupRecovery.ts 'https://github.com/pingdotgg/t3code/' "https://github.com/$repo/"
 swap scripts/install.sh 'repo="pingdotgg/t3code"' "repo=\"$repo\""
+swap scripts/install.ps1 'repo = "pingdotgg/t3code"' "repo = \"$repo\""
 
 cat >apps/web/src/components/T3Wordmark.tsx <<'TSX'
 import type { SVGProps } from "react";

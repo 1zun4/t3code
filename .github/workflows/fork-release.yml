@@ -126,6 +126,7 @@ jobs:
       arch: x64
       rust_target: x86_64-pc-windows-msvc
       resource_key: win32-x64
+      cli_archive: true
       relay_client_tracing: false
       release_channel: stable
       version: ${{ needs.tag.outputs.version }}
@@ -159,7 +160,9 @@ jobs:
           mv latest-win-x64.yml latest.yml
           yq -i 'del(.files[] | select(.url == "*.deb"))' latest-linux.yml
           rm -f builder-debug.yml ./*.deb
-          sha256sum t3-*.tar.gz > SHA256SUMS
-          gh api "repos/$GH_REPO/contents/scripts/install.sh?ref=$TAG" -H 'Accept: application/vnd.github.raw' > install.sh
+          sha256sum t3-*.tar.gz t3-*.zip > SHA256SUMS
+          for script in install.sh install.ps1; do
+            gh api "repos/$GH_REPO/contents/scripts/$script?ref=$TAG" -H 'Accept: application/vnd.github.raw' > "$script"
+          done
           gh release create "$TAG" ./* --verify-tag --draft="$DRAFT" --latest --title "${TAG#v}" \
             --notes 'Unofficial fork of T3 Code, not affiliated with, endorsed by or maintained by T3 Tools, Inc.'
