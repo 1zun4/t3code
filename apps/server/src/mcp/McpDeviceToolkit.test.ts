@@ -647,6 +647,27 @@ describe("device targeting across hosts", () => {
     );
   });
 
+  it.effect("leaves turning off a personal machine to the user", () => {
+    const agentTool = { command: "vm", guide: "Run vm help.", mayShutDown: false };
+    const state = { ...multiHostState, devices: [device, { ...macIphone, agentTool }] };
+    return run(
+      [openSession, session(macIphone.hostId, macIphone.id, macIphone.platform)],
+      ({ closed, call }) =>
+        Effect.gen(function* () {
+          for (const target of [{ deviceId: macIphone.id }, { hostId: macIphone.hostId }, {}]) {
+            const refused = yield* call("device_close", { ...target, shutdown: true });
+            expect(refused.isError).toBe(true);
+            expect(text(refused)).toContain(`Only the user turns ${macIphone.name} off`);
+          }
+          expect(closed).toEqual([]);
+          yield* call("device_close", { deviceId: device.id, shutdown: true });
+          yield* call("device_close", { deviceId: macIphone.id });
+          expect(closed.map(({ deviceId }) => deviceId)).toEqual([device.id, macIphone.id]);
+        }),
+      { state: Effect.succeed(state) },
+    );
+  });
+
   it.effect("writes a Windows launcher path as a PowerShell command", () =>
     run(
       [],

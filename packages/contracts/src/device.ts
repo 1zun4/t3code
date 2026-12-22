@@ -193,7 +193,11 @@ export type DeviceId = typeof DeviceId.Type;
 export const DeviceOs = Schema.Literals(["windows", "linux", "macos"]);
 export type DeviceOs = typeof DeviceOs.Type;
 
-export const DeviceAgentTool = Schema.Struct({ command: Schema.String, guide: Schema.String });
+export const DeviceAgentTool = Schema.Struct({
+  command: Schema.String,
+  guide: Schema.String,
+  mayShutDown: Schema.optional(Schema.Boolean),
+});
 export type DeviceAgentTool = typeof DeviceAgentTool.Type;
 
 export const DeviceSummary = Schema.Struct({

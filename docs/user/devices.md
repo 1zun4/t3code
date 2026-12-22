@@ -77,7 +77,7 @@ Any program that serves the device hub's API can add its devices, such as virtua
 
 - The token is sent as `Authorization: Bearer` and moves to the secret store the next time settings are saved.
 - Machines appear under **Machines** in the Device panel. Click, type, scroll and paste into them like any other device.
-- A hub can tell agents which command drives its devices; `device_open` then returns that instead of `agent-device`.
+- A hub can tell agents which command drives its devices; `device_open` then returns that instead of `agent-device`. It can also keep the power button to you, for a machine that is not a test device; agents can then only detach from it.
 
 ## Device tool updates
 

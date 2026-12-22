@@ -480,6 +480,24 @@ const handlers = {
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
+      if (input.shutdown === true) {
+        const sessions = yield* devices.sessionsForThread(scope.thread.threadId);
+        const personal = (yield* devices.state).devices.find(
+          (device) =>
+            device.agentTool?.mayShutDown === false &&
+            (hostId === undefined || device.hostId === hostId) &&
+            (deviceId === undefined
+              ? sessions.some(
+                  (session) => session.hostId === device.hostId && session.deviceId === device.id,
+                )
+              : device.id === deviceId),
+        );
+        if (personal !== undefined) {
+          return yield* new DeviceToolUnavailableError({
+            reason: `Only the user turns ${personal.name} off, in the Device panel. Call device_close without shutdown to detach.`,
+          });
+        }
+      }
       yield* devices.close({
         threadId: scope.thread.threadId,
         ...(hostId === undefined ? {} : { hostId }),
