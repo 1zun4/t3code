@@ -115,7 +115,8 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
-      - run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+      - run: sudo apt-get update && sudo apt-get install -y imagemagick libsecret-1-dev pkg-config xvfb
+      - run: fork/identity.sh
       - uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
