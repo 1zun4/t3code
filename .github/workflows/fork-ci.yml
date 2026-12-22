@@ -3,8 +3,6 @@ name: Fork CI
 on:
   pull_request:
     branches: [fork]
-  push:
-    branches: [next]
   workflow_call:
     inputs:
       ref:
