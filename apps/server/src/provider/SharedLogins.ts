@@ -261,7 +261,7 @@ export const layer = Layer.unwrap(
     const path = yield* Path.Path;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const saved = yield* fs
-      .readFileString(path.join(stateDir, "login-owner"))
+      .readFileString(path.join(stateDir, "main-server"))
       .pipe(Effect.orElseSucceed(() => ""));
     if (saved.trim() === "") return Layer.empty;
     const owner = EnvironmentId.make(saved.trim());

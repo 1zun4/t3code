@@ -64,7 +64,7 @@ const machine = Effect.fn(function* (name: string) {
   const config = yield* layerConfig.pipe(Layer.build);
   const { stateDir } = Context.get(config, ServerConfig.ServerConfig);
   yield* fileSystem.makeDirectory(stateDir, { recursive: true });
-  yield* fileSystem.writeFileString(path.join(stateDir, "login-owner"), owner.environmentId);
+  yield* fileSystem.writeFileString(path.join(stateDir, "main-server"), owner.environmentId);
   const services = Layer.mergeAll(
     Layer.succeedContext(config),
     ProviderRegistryMock.layer(),
