@@ -199,8 +199,9 @@ function grokInstanceEnabled(
 }
 
 function usageInstanceEnabled(
-  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
+  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config" | "usageAccess">,
 ): boolean {
+  if (instance.usageAccess === "allowed") return true;
   return instance.driver === "grok"
     ? grokInstanceEnabled(instance)
     : resolveProviderInstanceEnabled(instance);
