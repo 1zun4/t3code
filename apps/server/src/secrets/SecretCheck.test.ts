@@ -17,10 +17,14 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -30,6 +34,7 @@ import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretCheck from "./SecretCheck.ts";
+import { secretProviderFolder } from "./secretProviderDefinitions.ts";
 
 const FAKE_KIND = SecretProviderKind.make("fake");
 const secretProvider = SecretProviderId.make("personal");
@@ -250,5 +255,156 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [dependent],
       );
     }),
+  );
+
+  it.effect("says what keeps a provider closed, with or without a reference", () =>
+    Effect.gen(function* () {
+      const server = yield* setup(new Map([[wanted.reference, [undefined]]]));
+
+      assert.deepStrictEqual(yield* server.secretCheck.checkProvider(secretProvider, false), {
+        _tag: "Failed",
+        detail: "Install the Bitwarden CLI (bw) on the T3 Code server.",
+      });
+      assert.deepStrictEqual(yield* server.secretCheck.check(wanted), {
+        _tag: "Failed",
+        detail:
+          'Could not read this secret from "Personal". Install the Bitwarden CLI (bw) on the T3 Code server.',
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          ServerSettings.layerTest({
+            secretProviders: {
+              [secretProvider]: {
+                kind: SecretProviderKind.make("bitwarden"),
+                label: "Personal",
+                config: {},
+              },
+            },
+          }),
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("a ready provider is asked again for what it could not give before", () =>
+    Effect.gen(function* () {
+      const vault = new Map<string, Array<string | undefined>>([
+        [wanted.reference, [undefined]],
+        [other.reference, ["other-key"]],
+      ]);
+      const server = yield* setup(vault);
+      const changes = yield* server.registry.subscribeChanges;
+      const readsBefore = server.reads.length;
+      vault.set(wanted.reference, ["wanted-key"]);
+
+      assert.deepStrictEqual(yield* server.secretCheck.checkProvider(secretProvider, false), {
+        _tag: "Resolved",
+      });
+      yield* PubSub.take(changes);
+
+      assert.deepStrictEqual(yield* server.registry.listUnavailable, []);
+      assert.deepStrictEqual(server.reads.slice(readsBefore), [wanted.reference]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          ServerSettings.layerTest({
+            secretProviders: {
+              [secretProvider]: {
+                kind: SecretProviderKind.make("bitwarden_secrets_manager"),
+                label: "Personal",
+                config: {},
+              },
+            },
+            providerInstances: {
+              [dependent]: {
+                driver: driverKind,
+                environment: [{ name: "API_KEY_0", value: wanted, sensitive: true }],
+              },
+            },
+          }),
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => {
+              const exitCode = ChildProcessSpawner.ExitCode(0);
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.succeed(exitCode),
+                  exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(new TextEncoder().encode("[]")),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("a check that outlives its provider leaves nothing of it on disk", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { secretProvidersDir } = yield* ServerConfig.ServerConfig;
+      const spawner = ChildProcessSpawner.make(() =>
+        fileSystem
+          .makeDirectory(
+            `${secretProvidersDir}/${secretProviderFolder(secretProvider, "bitwarden")}`,
+            { recursive: true },
+          )
+          .pipe(
+            Effect.andThen(
+              settings.updateSettings({ secretProviders: { [secretProvider]: null } }),
+            ),
+            Effect.orDie,
+            Effect.andThen(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+              }),
+            ),
+          ),
+      );
+      const { secretCheck } = yield* setup(new Map()).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      yield* secretCheck.checkProvider(secretProvider, false);
+
+      assert.deepStrictEqual((yield* settings.getSettings).secretProviders, {});
+      assert.deepStrictEqual(yield* fileSystem.readDirectory(secretProvidersDir), []);
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          secretProviders: {
+            [secretProvider]: {
+              kind: SecretProviderKind.make("bitwarden"),
+              label: "Personal",
+              config: { serverUrl: "https://vault.test" },
+            },
+          },
+        }),
+      ),
+    ),
   );
 });

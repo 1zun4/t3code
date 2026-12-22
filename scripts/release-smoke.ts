@@ -53,6 +53,8 @@ const workspaceFiles = [
   "packages/provider-opencode/package.json",
   "packages/issue-tracker-jira/package.json",
   "packages/issue-tracker-linear/package.json",
+  "packages/secret-provider-bitwarden/package.json",
+  "packages/secret-provider-bitwarden-secrets-manager/package.json",
   "packages/secret-provider-core/package.json",
   "packages/secret-provider-definitions/package.json",
   "packages/secret-provider-onepassword/package.json",
