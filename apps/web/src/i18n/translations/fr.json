@@ -498,6 +498,8 @@
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
+  "2b59e04c5b03bc44": ["Utilisez une référence Bitwarden comme ", ["example"], "."],
+  "8116b30d03aa2b68": ["Utilisez une référence Bitwarden Secrets Manager comme ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
@@ -18395,6 +18397,9 @@
   "a1ec7bc698dcd42b": "URL du serveur",
   "2f6d5cdc3188d0ea": "Mot de passe du serveur",
   "68ef4fc97532f710": "Jeton d’accès",
+  "355420556bea2dd8": "ID client",
+  "2751d02415c11c11": "Secret client",
+  "28d9a5e72cd58a02": "Mot de passe principal",
   "2d451f6a5f3aa80f": "E-mail du compte Atlassian",
   "c70da95957fbc4d7": "Jeton d’API",
   "1d089571ab447acf": "Jeton",
@@ -18428,6 +18433,13 @@
   "6a1b4100eb1d93cb": "Accède à tous les dépôts accessibles à votre compte Atlassian.",
   "f747f15315fb3022": "Créer un jeton d’API",
   "733db4a56e82c7a4": "Un jeton git.cafe, utilisé avant CAFE_TOKEN et la connexion cafe, pour que GitCafe fonctionne sans connexion à la CLI.",
+  "929b853638c8de3c": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
+  "6fd2035978cdf3c1": "Laissez vide pour bitwarden.com. Les comptes de l’UE utilisent https://vault.bitwarden.eu.",
+  "be1d83b9671b9c1e": "Issu de votre clé API personnelle. Laissez la clé et l’URL du serveur vides pour utiliser le compte auquel bw est connecté sur ce serveur.",
+  "fa7ef26423173dfc": "Stocké séparément sur l’hôte. Les agents de ce serveur peuvent ouvrir tout le contenu de ce coffre, utilisez donc un compte qui ne contient que ce qu’ils peuvent voir. Laissez vide pour déverrouiller avec BW_SESSION ou l’application de bureau Bitwarden sur ce serveur.",
+  "1403e23d4df9970d": "Issu d’un compte machine. Stocké séparément sur l’hôte. Laissez vide pour utiliser BWS_ACCESS_TOKEN de l’environnement de ce serveur, qui est alors envoyé à l’URL du serveur ci-dessous.",
+  "4702b66a0a9d4d66": "Saisissez une adresse commençant par https://, ou laissez le champ vide.",
+  "2161285771fef3d2": "Saisissez le client_id d’une clé API personnelle. Il commence par user.",
   "cac6fd72a138de86": "p. ex. --chrome",
   "517b443f80c8d58e": "p. ex. 300000",
   "f3d4fabbd2a83a79": "Facultatif",
@@ -19044,22 +19056,25 @@
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
   "7b421fa00833aeca": "Saisissez un nom.",
-  "ee817488b5716bc0": "Saisissez le compte 1Password.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
+  "560e546c9dd13e52": "Ce champ est obligatoire.",
   "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
-  "a6163bffd6001d73": "Ajouter un fournisseur 1Password",
   "bb3d45845cb2f870": "Personnel",
   "bfea440b9c1f4c9d": "Enregistrer les modifications",
-  "8fce5b783b71ed3f": [
-    "Les variables de fournisseur sur ",
+  "9dd7b921a339e5e4": [
+    "Les identifiants sur ",
     {
       "i": 1,
       "v": "v"
     },
-    " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI op sur ce serveur au démarrage d’un fournisseur."
+    " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sur ce serveur."
   ],
   "daf8daec701f0863": "Compte",
-  "c3d6c8494c7d4b8f": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
   "455cb08bf8dff9c6": "Valeur",
   "d80eb0fbe8db13df": ["Source de ", ["label"]],
   "d9f3b43b0caae8f3": "Impossible de joindre le serveur",
@@ -19073,7 +19088,7 @@
   "7b4a7b001b62dc5e": ["Vérifier ", ["label"]],
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
   "f4c41486b4a774b1": "Aucun fournisseur de secrets configuré.",
-  "64f4418aeb64d5dc": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
+  "66da6cf2307a8078": "Ajoutez un gestionnaire de mots de passe, puis choisissez-le comme source d’un identifiant.",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
   "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
   "4894cdf29cd39a41": [

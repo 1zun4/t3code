@@ -19,7 +19,14 @@ export const OnePasswordAccount = Schema.String.check(
 export type OnePasswordAccount = typeof OnePasswordAccount.Type;
 
 export const OnePasswordSecretProviderConfig = Schema.Struct({
-  account: OnePasswordAccount,
+  account: OnePasswordAccount.pipe(
+    Schema.annotateKey({
+      title: "Account",
+      description:
+        "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+      providerSettingsForm: { placeholder: "my.1password.com" },
+    }),
+  ),
 });
 export type OnePasswordSecretProviderConfig = typeof OnePasswordSecretProviderConfig.Type;
 

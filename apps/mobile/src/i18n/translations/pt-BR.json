@@ -4978,6 +4978,8 @@
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
+  "2b59e04c5b03bc44": ["Use uma referência do Bitwarden como ", ["example"], "."],
+  "8116b30d03aa2b68": ["Use uma referência do Bitwarden Secrets Manager como ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],

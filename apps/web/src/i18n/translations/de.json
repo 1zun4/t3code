@@ -498,6 +498,8 @@
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
+  "2b59e04c5b03bc44": ["Verwende eine Bitwarden-Referenz wie ", ["example"], "."],
+  "8116b30d03aa2b68": ["Verwende eine Bitwarden-Secrets-Manager-Referenz wie ", ["example"], "."],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],
@@ -18392,6 +18394,9 @@
   "a1ec7bc698dcd42b": "Server-URL",
   "2f6d5cdc3188d0ea": "Server-Passwort",
   "68ef4fc97532f710": "Zugriffstoken",
+  "355420556bea2dd8": "Client-ID",
+  "2751d02415c11c11": "Client-Secret",
+  "28d9a5e72cd58a02": "Master-Passwort",
   "2d451f6a5f3aa80f": "E-Mail des Atlassian-Kontos",
   "c70da95957fbc4d7": "API-Token",
   "1d089571ab447acf": "Token",
@@ -18425,6 +18430,13 @@
   "6a1b4100eb1d93cb": "Erreicht jedes Repository, auf das dein Atlassian-Konto zugreifen kann.",
   "f747f15315fb3022": "API-Token erstellen",
   "733db4a56e82c7a4": "Ein git.cafe-Token, das vor CAFE_TOKEN und dem cafe-Login verwendet wird, damit GitCafe ohne angemeldete CLI funktioniert.",
+  "929b853638c8de3c": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
+  "6fd2035978cdf3c1": "Leer lassen für bitwarden.com. EU-Konten verwenden https://vault.bitwarden.eu.",
+  "be1d83b9671b9c1e": "Aus deinem persönlichen API-Schlüssel. Lass den Schlüssel und die Server-URL leer, um das Konto zu verwenden, mit dem bw auf diesem Server angemeldet ist.",
+  "fa7ef26423173dfc": "Wird separat auf dem Host gespeichert. Agenten auf diesem Server können alles in diesem Tresor öffnen, also verwende ein Konto, das nur enthält, was sie sehen dürfen. Leer lassen, um mit BW_SESSION oder der Bitwarden-Desktop-App auf diesem Server zu entsperren.",
+  "1403e23d4df9970d": "Von einem Maschinenkonto. Wird separat auf dem Host gespeichert. Leer lassen, um BWS_ACCESS_TOKEN aus der Umgebung dieses Servers zu verwenden, das dann an die Server-URL unten geht.",
+  "4702b66a0a9d4d66": "Gib eine Adresse ein, die mit https:// beginnt, oder lass das Feld leer.",
+  "2161285771fef3d2": "Gib die client_id eines persönlichen API-Schlüssels ein. Sie beginnt mit user.",
   "cac6fd72a138de86": "z. B. --chrome",
   "517b443f80c8d58e": "z. B. 300000",
   "f3d4fabbd2a83a79": "Optional",
@@ -19014,22 +19026,25 @@
   "defe064067aaf23a": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "baae238d32303934": "Nicht festgelegt",
   "7b421fa00833aeca": "Gib einen Namen ein.",
-  "ee817488b5716bc0": "Gib das 1Password-Konto ein.",
   "75302d75e5939d6a": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
+  "560e546c9dd13e52": "Dieses Feld ist erforderlich.",
   "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
-  "a6163bffd6001d73": "1Password-Anbieter hinzufügen",
   "bb3d45845cb2f870": "Persönlich",
   "bfea440b9c1f4c9d": "Änderungen speichern",
-  "8fce5b783b71ed3f": [
-    "Anbietervariablen auf ",
+  "9dd7b921a339e5e4": [
+    "Zugangsdaten auf ",
     {
       "i": 1,
       "v": "v"
     },
-    " können Werte daraus per Name lesen. Die Werte werden beim Start eines Anbieters mit der op-CLI auf diesem Server gelesen."
+    " können Werte daraus per Name lesen. Die Werte werden mit der ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "-CLI auf diesem Server gelesen."
   ],
   "daf8daec701f0863": "Konto",
-  "c3d6c8494c7d4b8f": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
   "455cb08bf8dff9c6": "Wert",
   "d80eb0fbe8db13df": ["Quelle für ", ["label"]],
   "d9f3b43b0caae8f3": "Server nicht erreichbar",
@@ -19043,7 +19058,7 @@
   "7b4a7b001b62dc5e": [["label"], " prüfen"],
   "5207923ffaa3ba45": ["Spracheingabe · ", ["provider"]],
   "f4c41486b4a774b1": "Keine Geheimnisanbieter konfiguriert.",
-  "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
+  "66da6cf2307a8078": "Füge einen Passwortmanager hinzu und wähle ihn dann als Quelle für Zugangsdaten.",
   "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
   "c65abbd37077ac5b": ["Nicht unterstützter Anbieter (", ["kind"], ")"],
   "4894cdf29cd39a41": [

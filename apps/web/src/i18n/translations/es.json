@@ -493,6 +493,8 @@
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "2b59e04c5b03bc44": ["Usa una referencia de Bitwarden como ", ["example"], "."],
+  "8116b30d03aa2b68": ["Usa una referencia de Bitwarden Secrets Manager como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],
@@ -18300,6 +18302,9 @@
   "a1ec7bc698dcd42b": "URL del servidor",
   "2f6d5cdc3188d0ea": "Contraseña del servidor",
   "68ef4fc97532f710": "Token de acceso",
+  "355420556bea2dd8": "ID de cliente",
+  "2751d02415c11c11": "Secreto de cliente",
+  "28d9a5e72cd58a02": "Contraseña maestra",
   "2d451f6a5f3aa80f": "Correo de la cuenta de Atlassian",
   "c70da95957fbc4d7": "Token de API",
   "1d089571ab447acf": "Token",
@@ -18333,6 +18338,13 @@
   "6a1b4100eb1d93cb": "Llega a todos los repositorios a los que llega tu cuenta de Atlassian.",
   "f747f15315fb3022": "Crear un token de API",
   "733db4a56e82c7a4": "Un token de git.cafe, que se usa antes que CAFE_TOKEN y el inicio de sesión de cafe, para que GitCafe funcione sin la CLI con sesión iniciada.",
+  "929b853638c8de3c": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
+  "6fd2035978cdf3c1": "Déjalo vacío para bitwarden.com. Las cuentas de la UE usan https://vault.bitwarden.eu.",
+  "be1d83b9671b9c1e": "De tu clave de API personal. Deja la clave y la URL del servidor vacías para usar la cuenta con la que bw ha iniciado sesión en ese servidor.",
+  "fa7ef26423173dfc": "Se guarda por separado en el host. Los agentes de ese servidor pueden abrir todo lo que hay en esta bóveda, así que usa una cuenta que contenga solo lo que puedan ver. Déjalo vacío para desbloquear con BW_SESSION o con la app de escritorio de Bitwarden en ese servidor.",
+  "1403e23d4df9970d": "De una cuenta de máquina. Se guarda por separado en el host. Déjalo vacío para usar BWS_ACCESS_TOKEN del entorno de ese servidor, que entonces se envía a la URL del servidor de abajo.",
+  "4702b66a0a9d4d66": "Escribe una dirección que empiece por https:// o déjala vacía.",
+  "2161285771fef3d2": "Escribe el client_id de una clave de API personal. Empieza por user.",
   "cac6fd72a138de86": "p. ej., --chrome",
   "517b443f80c8d58e": "p. ej., 300000",
   "f3d4fabbd2a83a79": "Opcional",
@@ -18943,22 +18955,25 @@
   "defe064067aaf23a": "Secreto guardado; introduce un valor nuevo para reemplazarlo",
   "baae238d32303934": "Sin definir",
   "7b421fa00833aeca": "Introduce un nombre.",
-  "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
+  "560e546c9dd13e52": "Este campo es obligatorio.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
-  "a6163bffd6001d73": "Añadir un proveedor de 1Password",
   "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Guardar cambios",
-  "8fce5b783b71ed3f": [
-    "Las variables de proveedor de ",
+  "9dd7b921a339e5e4": [
+    "Las credenciales de ",
     {
       "i": 1,
       "v": "v"
     },
-    " pueden leer valores de él por nombre. Los valores se leen con la CLI op en ese servidor cuando se inicia un proveedor."
+    " pueden leer valores de él por nombre. Los valores se leen con la CLI de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en ese servidor."
   ],
   "daf8daec701f0863": "Cuenta",
-  "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origen de ", ["label"]],
   "d9f3b43b0caae8f3": "No se pudo contactar con el servidor",
@@ -18972,7 +18987,7 @@
   "7b4a7b001b62dc5e": ["Comprobar ", ["label"]],
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "f4c41486b4a774b1": "No hay proveedores de secretos configurados.",
-  "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
+  "66da6cf2307a8078": "Añade un gestor de contraseñas y elígelo como origen de una credencial.",
   "89f807b5e63060fe": "Alternar visibilidad de la cuenta",
   "c65abbd37077ac5b": ["Proveedor no compatible (", ["kind"], ")"],
   "4894cdf29cd39a41": [

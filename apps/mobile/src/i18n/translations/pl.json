@@ -5132,6 +5132,8 @@
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
+  "2b59e04c5b03bc44": ["Użyj odwołania Bitwarden, na przykład ", ["example"], "."],
+  "8116b30d03aa2b68": ["Użyj odwołania Bitwarden Secrets Manager, na przykład ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],

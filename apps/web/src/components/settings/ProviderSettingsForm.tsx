@@ -122,6 +122,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server URL", msg("Server URL")],
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
+  ["Account", msg("Account")],
+  ["Client ID", msg("Client ID")],
+  ["Client secret", msg("Client secret")],
+  ["Master password", msg("Master password")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
   ["Token", msg({ context: "settings field, an access token" })`Token`],
@@ -241,6 +245,42 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
       "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     ),
   ],
+  [
+    "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+    msg(
+      "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+    ),
+  ],
+  [
+    "Leave empty for bitwarden.com. EU accounts use https://vault.bitwarden.eu.",
+    msg("Leave empty for bitwarden.com. EU accounts use https://vault.bitwarden.eu."),
+  ],
+  [
+    "From your personal API key. Leave the key and the server URL empty to use the account bw is signed in to on that server.",
+    msg(
+      "From your personal API key. Leave the key and the server URL empty to use the account bw is signed in to on that server.",
+    ),
+  ],
+  [
+    "Stored separately on the host. Agents on that server can open everything in this vault, so use an account that holds only what they may see. Leave empty to unlock with BW_SESSION or the Bitwarden desktop app on that server.",
+    msg(
+      "Stored separately on the host. Agents on that server can open everything in this vault, so use an account that holds only what they may see. Leave empty to unlock with BW_SESSION or the Bitwarden desktop app on that server.",
+    ),
+  ],
+  [
+    "From a machine account. Stored separately on the host. Leave empty to use BWS_ACCESS_TOKEN from that server's environment, which then goes to the server URL below.",
+    msg(
+      "From a machine account. Stored separately on the host. Leave empty to use BWS_ACCESS_TOKEN from that server's environment, which then goes to the server URL below.",
+    ),
+  ],
+  [
+    "Enter an address that starts with https://, or leave it empty.",
+    msg("Enter an address that starts with https://, or leave it empty."),
+  ],
+  [
+    "Enter the client_id of a personal API key. It starts with user.",
+    msg("Enter the client_id of a personal API key. It starts with user."),
+  ],
   ["e.g. --chrome", msg("e.g. --chrome")],
   ["e.g. 300000", msg("e.g. 300000")],
   ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],
@@ -255,7 +295,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Local command", msg("Local command")],
 ]);
 
-function packageFieldText(text: string, resolve: MessageResolver): string {
+export function packageFieldText(text: string, resolve: MessageResolver): string {
   const entry = PACKAGE_FIELD_TEXT.get(text);
   return entry === undefined ? text : resolve(entry);
 }
