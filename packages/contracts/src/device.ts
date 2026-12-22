@@ -172,10 +172,14 @@ export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountEr
 export const DeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type DeviceId = typeof DeviceId.Type;
 
+export const DeviceOs = Schema.Literals(["windows", "linux", "macos"]);
+export type DeviceOs = typeof DeviceOs.Type;
+
 export const DeviceSummary = Schema.Struct({
   hostId: DeviceHostId,
   id: DeviceId,
   platform: DevicePlatform,
+  os: Schema.optional(DeviceOs),
   name: TrimmedNonEmptyString,
   version: Schema.String,
   booted: Schema.Boolean,

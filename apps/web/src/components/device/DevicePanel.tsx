@@ -5,7 +5,7 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Monitor, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -383,15 +383,25 @@ export function DevicePanel(props: {
                     {grouped.map((group) => (
                       <section key={group.platform} className="space-y-3">
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Smartphone className="size-4 shrink-0" />
+                          {group.platform === "pc" ? (
+                            <Monitor className="size-4 shrink-0" />
+                          ) : (
+                            <Smartphone className="size-4 shrink-0" />
+                          )}
                           <h3 className="font-medium">
-                            {group.devices.some((device) => device.physical)
-                              ? group.platform === "ios"
-                                ? gt`iOS Devices`
-                                : gt`Android Devices`
-                              : group.platform === "ios"
-                                ? gt`iOS Simulators`
-                                : gt`Android Emulators`}
+                            {group.platform === "pc" ? (
+                              <T>Machines</T>
+                            ) : group.devices.some((device) => device.physical) ? (
+                              group.platform === "ios" ? (
+                                gt`iOS Devices`
+                              ) : (
+                                gt`Android Devices`
+                              )
+                            ) : group.platform === "ios" ? (
+                              gt`iOS Simulators`
+                            ) : (
+                              gt`Android Emulators`
+                            )}
                           </h3>
                         </div>
                         <DiscoveryList>
@@ -619,10 +629,10 @@ function DeviceDiscoveryWarning(props: {
 }
 
 function groupDevices(state: DeviceServiceState) {
-  const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-  for (const platform of ["ios", "android"] as const) {
+  const groups: Array<{ platform: DevicePlatform | "pc"; devices: DeviceSummary[] }> = [];
+  for (const platform of ["pc", "ios", "android"] as const) {
     const devices = state.devices
-      .filter((device) => device.platform === platform)
+      .filter((device) => (device.os ? "pc" : device.platform) === platform)
       .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
     if (devices.length > 0) groups.push({ platform, devices });
   }
