@@ -134,7 +134,7 @@ A **No project** thread gets a new folder with its Git history, but without `nod
 
 - Stop the thread and its subagents first.
 - The project must exist there. **Add project and move** clones it when this app is connected to that machine.
-- The folder must be a Git repository with a commit, or a **No project** folder without links, nested repositories, and names with colons or backslashes.
+- The folder must be a Git repository with a commit and without other repositories or worktrees inside, or a **No project** folder without links, nested repositories, and names with colons or backslashes.
 - Up to 50 MB can move, and at most 10,000 files and folders for a **No project** thread. `.env` files and the agent's session stay here.
 - Uncommitted changes in the project's other repositories stop the move. So do commits on the branch there that this one lacks.
 

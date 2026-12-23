@@ -49,7 +49,7 @@ import * as Cargo from "./Cargo.ts";
 import { entries, git, gitLine, gitOutput, lines } from "./git.ts";
 import * as Leftovers from "./leftovers.ts";
 import * as Logbook from "./Logbook.ts";
-import { nestedRepositories } from "./nestedRepositories.ts";
+import { nestedRepositories, withoutNested } from "./nestedRepositories.ts";
 import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
 import * as Transcript from "./Transcript.ts";
@@ -1084,14 +1084,7 @@ export const packing = Effect.gen(function* () {
     | ThreadManagement.ThreadManagementService
     | VcsProcess.VcsProcess
   >();
-  const exclude = (topLevel: string) =>
-    nestedRepositories(topLevel).pipe(
-      Effect.map((nested) => nested.map((entry) => `:(top,literal,exclude)${entry}`)),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("peer-cargo.nested-repositories-not-read", { cause }).pipe(Effect.as([])),
-      ),
-      Effect.provideContext(services),
-    );
+  const exclude = yield* withoutNested;
 
   const canPack: HandoffGit.HandoffGit["Service"]["canPack"] = (cwd) =>
     Effect.flatMap(Moving, (moving) => (moving ? Effect.succeed(true) : stock.canPack(cwd)));
@@ -1099,11 +1092,7 @@ export const packing = Effect.gen(function* () {
   const pack: HandoffGit.HandoffGit["Service"]["pack"] = Effect.fn("Departure.pack")(
     function* (input) {
       const moving = yield* departing(input.handoffId);
-      if (moving === null) {
-        return yield* stock
-          .pack(input)
-          .pipe(Effect.updateService(Allowance, (allowance) => ({ ...allowance, exclude })));
-      }
+      if (moving === null) return yield* stock.pack(input);
       return yield* carry(stock, input, moving, {
         exclude,
         maxBytes: Cargo.MAX_BYTES,

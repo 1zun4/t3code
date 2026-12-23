@@ -24,6 +24,7 @@ import {
   projectAt,
   promptTo,
   read,
+  refusal,
   running,
   send,
   stagedOn,
@@ -748,12 +749,10 @@ it.live("a machine without this route gets the stock move and its refusals", () 
     yield* git(repo, "worktree", "add", "--quiet", "-b", "other", "trees/other");
     yield* write(path.join(api, "draft.ts"), "export {};\n");
 
-    const handoff = yield* laptop.handoff;
-    const refused = yield* Effect.flip(
-      handoff.start({ threadId, environmentId: box.environmentId }),
-    );
-    expect(refused.message).toContain("api");
+    expect(yield* refusal(laptop, box)).toContain("api");
     yield* git(api, "clean", "--quiet", "--force");
+    expect(yield* refusal(laptop, box)).toContain("trees/other is an embedded git repository");
+    yield* git(repo, "worktree", "remove", "trees/other");
     const moved = yield* move(laptop, box);
     expect(moved.there.thread.projectId).toBe("project:there");
     const worktree = moved.there.thread.worktreePath ?? "";
