@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: fork-release
+  group: fork-release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

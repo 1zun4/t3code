@@ -11875,6 +11875,18 @@
   "e6f93efffccbd441": "Check the host connection and network access, then retry. Your device settings are saved.",
   "c2f635b894a95b7a": "Step 1 of 2: open device",
   "6da5b0ba7637ae19": "Step 2 of 2: connect video",
+  "0ea0fc7483e72439": [
+    "Stop ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    "?"
+  ],
   "dd52aea15db9ef48": "Devices",
   "5416332145a621cd": "Opening device…",
   "aaab386121a03a5d": "Starting device…",

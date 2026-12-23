@@ -620,6 +620,59 @@ describe("device targeting across hosts", () => {
     },
   );
 
+  it.effect("hands over the tool a device brings along instead of agent-device", () => {
+    const guide = "Run vm help.";
+    const vm = { ...macIphone, os: "linux" as const, agentTool: { command: "vm", guide } };
+    const vmState = { ...multiHostState, devices: [vm] };
+    return run(
+      [session(vm.hostId, vm.id, vm.platform)],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const listed = yield* call("device_list", {});
+          expect(listed.structuredContent).toMatchObject({ devices: [{ id: vm.id, os: "linux" }] });
+          expect(text(listed)).not.toContain(guide);
+          const { structuredContent } = yield* call("device_open", { deviceId: vm.id });
+          expect(structuredContent).toMatchObject({
+            device: { id: vm.id },
+            agentDevice: { command: "vm", targetArgs: [vm.id] },
+            quickStart: `The user is watching ${vm.name} in the Device panel.\n${guide}`,
+          });
+          expect(structuredContent).not.toHaveProperty("device.agentTool");
+          const shot = yield* call("device_screenshot", {});
+          expect(shot.structuredContent).toMatchObject({ device: { id: vm.id, os: "linux" } });
+          expect(text(shot)).not.toContain(guide);
+        }),
+      {
+        state: Effect.succeed(vmState),
+        list: Effect.succeed(vmState),
+        locateDevice: () => Effect.succeedSome(vm),
+        agentTarget: () => Effect.die("A device with its own tool has no agent-device target"),
+        screenshot: () => Effect.succeed({ device: vm, png }),
+      },
+    );
+  });
+
+  it.effect("leaves turning off a personal machine to the user", () => {
+    const agentTool = { command: "vm", guide: "Run vm help.", mayShutDown: false };
+    const state = { ...multiHostState, devices: [device, { ...macIphone, agentTool }] };
+    return run(
+      [openSession, session(macIphone.hostId, macIphone.id, macIphone.platform)],
+      ({ closed, call }) =>
+        Effect.gen(function* () {
+          for (const target of [{ deviceId: macIphone.id }, { hostId: macIphone.hostId }, {}]) {
+            const refused = yield* call("device_close", { ...target, shutdown: true });
+            expect(refused.isError).toBe(true);
+            expect(text(refused)).toContain(`Only the user turns ${macIphone.name} off`);
+          }
+          expect(closed).toEqual([]);
+          yield* call("device_close", { deviceId: device.id, shutdown: true });
+          yield* call("device_close", { deviceId: macIphone.id });
+          expect(closed.map(({ deviceId }) => deviceId)).toEqual([device.id, macIphone.id]);
+        }),
+      { state: Effect.succeed(state) },
+    );
+  });
+
   it.effect("writes a Windows launcher path as a PowerShell command", () =>
     run(
       [],

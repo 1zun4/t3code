@@ -12013,6 +12013,18 @@
   "e6f93efffccbd441": "Kontrollera värdanslutningen och nätverksåtkomsten och försök sedan igen. Dina enhetsinställningar är sparade.",
   "c2f635b894a95b7a": "Steg 1 av 2: öppna enhet",
   "6da5b0ba7637ae19": "Steg 2 av 2: anslut video",
+  "0ea0fc7483e72439": [
+    "Stoppa ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " enhet"],
+        "other": [["count"], " enheter"]
+      }
+    ],
+    "?"
+  ],
   "dd52aea15db9ef48": "Enheter",
   "5416332145a621cd": "Öppnar enhet…",
   "aaab386121a03a5d": "Startar enhet…",

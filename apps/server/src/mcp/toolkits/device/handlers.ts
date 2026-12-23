@@ -365,6 +365,14 @@ const handlers = {
         after.devices.find(
           (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
         ) ?? target;
+      if (device.agentTool) {
+        const { command, guide } = device.agentTool;
+        return {
+          device,
+          agentDevice: { command, targetArgs: [device.id], session: device.id },
+          quickStart: `The user is watching ${device.name} in the Device panel.\n${guide}`,
+        };
+      }
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {
@@ -472,6 +480,24 @@ const handlers = {
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
+      if (input.shutdown === true) {
+        const sessions = yield* devices.sessionsForThread(scope.thread.threadId);
+        const personal = (yield* devices.state).devices.find(
+          (device) =>
+            device.agentTool?.mayShutDown === false &&
+            (hostId === undefined || device.hostId === hostId) &&
+            (deviceId === undefined
+              ? sessions.some(
+                  (session) => session.hostId === device.hostId && session.deviceId === device.id,
+                )
+              : device.id === deviceId),
+        );
+        if (personal !== undefined) {
+          return yield* new DeviceToolUnavailableError({
+            reason: `Only the user turns ${personal.name} off, in the Device panel. Call device_close without shutdown to detach.`,
+          });
+        }
+      }
       yield* devices.close({
         threadId: scope.thread.threadId,
         ...(hostId === undefined ? {} : { hostId }),

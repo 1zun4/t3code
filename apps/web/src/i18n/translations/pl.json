@@ -13135,6 +13135,20 @@
   "e6f93efffccbd441": "Sprawdź połączenie z hostem i dostęp do sieci, a następnie ponów próbę. Ustawienia urządzenia są zapisane.",
   "c2f635b894a95b7a": "Krok 1 z 2: otwórz urządzenie",
   "6da5b0ba7637ae19": "Krok 2 z 2: podłącz wideo",
+  "0ea0fc7483e72439": [
+    "Zatrzymać ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " urządzenia"],
+        "many": [["count"], " urządzeń"],
+        "one": [["count"], " urządzenie"],
+        "other": [["count"], " urządzeń"]
+      }
+    ],
+    "?"
+  ],
   "dd52aea15db9ef48": "Urządzenia",
   "5416332145a621cd": "Otwieranie urządzenia…",
   "aaab386121a03a5d": "Uruchamianie urządzenia…",

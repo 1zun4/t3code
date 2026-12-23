@@ -289,7 +289,7 @@ function DeviceMiniPlayer({
   const { state: deviceState } = useDeviceState(threadRef.environmentId);
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
-  const sourceSize = resolveDeviceMiniPlayerSourceSize(source.platform, screen);
+  const sourceSize = resolveDeviceMiniPlayerSourceSize(source, screen);
   const device = deviceState.devices.find(
     (entry) => entry.hostId === source.hostId && entry.id === source.deviceId,
   );
@@ -304,6 +304,7 @@ function DeviceMiniPlayer({
       hostId: source.hostId,
       deviceId: source.deviceId,
       platform: source.platform,
+      os: source.os,
       name: source.name,
     });
   };
@@ -325,6 +326,7 @@ function DeviceMiniPlayer({
           <DeviceStreamView
             environmentId={threadRef.environmentId}
             platform={source.platform}
+            os={source.os}
             deviceId={source.deviceId}
             hostId={source.hostId}
             deviceName={device?.name ?? source.name}

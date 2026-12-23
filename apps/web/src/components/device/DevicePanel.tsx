@@ -5,11 +5,12 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Monitor, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   rightPanelHostRef,
@@ -34,6 +35,7 @@ import {
 } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DeviceIcon } from "./DeviceIcon";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import {
   DeviceSetup,
@@ -164,6 +166,7 @@ export function DevicePanel(props: {
           hostId: result.value.hostId,
           deviceId: result.value.deviceId,
           platform: device.platform,
+          os: device.os,
           name: device.name,
         });
       }
@@ -197,6 +200,24 @@ export function DevicePanel(props: {
     if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));
   };
 
+  const stopAllDevices = async () => {
+    const devices = stoppable.filter((device) => !isStopping(device));
+    const confirmed = await requestConfirmDialog(
+      [
+        gt`Stop ${plural(
+          { count: devices.length },
+          {
+            one: part`${{ count: devices.length }} device`,
+            other: part`${{ count: devices.length }} devices`,
+          },
+        )}?`,
+        ...devices.map(({ name, version }) => [name, version].filter(Boolean).join(" · ")),
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (confirmed) await stopDevices(devices);
+  };
+
   const floatActive = () => {
     if (!activeDevice) return;
     usePreviewMiniPlayerStore.getState().open(props.threadRef, {
@@ -204,6 +225,7 @@ export function DevicePanel(props: {
       hostId: activeDevice.hostId,
       deviceId: activeDevice.id,
       platform: activeDevice.platform,
+      os: activeDevice.os,
       name: activeDevice.name,
     });
     useRightPanelStore.getState().close(props.threadRef);
@@ -332,6 +354,7 @@ export function DevicePanel(props: {
             />
           ) : loading ? (
             <DeviceLoadingView
+              os={pendingDevice?.os}
               name={pendingDevice?.name ?? gt`Devices`}
               description={
                 pendingDevice
@@ -383,15 +406,25 @@ export function DevicePanel(props: {
                     {grouped.map((group) => (
                       <section key={group.platform} className="space-y-3">
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Smartphone className="size-4 shrink-0" />
+                          {group.platform === "pc" ? (
+                            <Monitor className="size-4 shrink-0" />
+                          ) : (
+                            <Smartphone className="size-4 shrink-0" />
+                          )}
                           <h3 className="font-medium">
-                            {group.devices.some((device) => device.physical)
-                              ? group.platform === "ios"
-                                ? gt`iOS Devices`
-                                : gt`Android Devices`
-                              : group.platform === "ios"
-                                ? gt`iOS Simulators`
-                                : gt`Android Emulators`}
+                            {group.platform === "pc" ? (
+                              <T>Machines</T>
+                            ) : group.devices.some((device) => device.physical) ? (
+                              group.platform === "ios" ? (
+                                gt`iOS Devices`
+                              ) : (
+                                gt`Android Devices`
+                              )
+                            ) : group.platform === "ios" ? (
+                              gt`iOS Simulators`
+                            ) : (
+                              gt`Android Emulators`
+                            )}
                           </h3>
                         </div>
                         <DiscoveryList>
@@ -401,7 +434,7 @@ export function DevicePanel(props: {
                               className="flex items-center gap-3 px-3 py-3"
                             >
                               <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                                <Smartphone className="size-4" />
+                                <DeviceIcon os={device.os} className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
                                 <span className="truncate text-sm font-medium text-foreground">
@@ -412,7 +445,7 @@ export function DevicePanel(props: {
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">
-                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
+                                    {`· ${device.version} ${device.physical && !device.os ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
                                   </span>
                                 </span>
                               </div>
@@ -498,9 +531,7 @@ export function DevicePanel(props: {
                         variant="outline"
                         size="sm"
                         disabled={stoppable.every(isStopping)}
-                        onClick={() =>
-                          void stopDevices(stoppable.filter((device) => !isStopping(device)))
-                        }
+                        onClick={() => void stopAllDevices()}
                       >
                         <T>Stop all devices</T>
                       </Button>
@@ -619,10 +650,10 @@ function DeviceDiscoveryWarning(props: {
 }
 
 function groupDevices(state: DeviceServiceState) {
-  const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-  for (const platform of ["ios", "android"] as const) {
+  const groups: Array<{ platform: DevicePlatform | "pc"; devices: DeviceSummary[] }> = [];
+  for (const platform of ["pc", "ios", "android"] as const) {
     const devices = state.devices
-      .filter((device) => device.platform === platform)
+      .filter((device) => (device.os ? "pc" : device.platform) === platform)
       .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
     if (devices.length > 0) groups.push({ platform, devices });
   }

@@ -1,4 +1,4 @@
-import type { DevicePlatform, PreviewViewportSetting } from "@t3tools/contracts";
+import type { DeviceOs, DevicePlatform, PreviewViewportSetting } from "@t3tools/contracts";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
 import {
@@ -32,12 +32,12 @@ export function resolvePreviewMiniPlayerSourceSize(
 }
 
 export function resolveDeviceMiniPlayerSourceSize(
-  platform: DevicePlatform,
+  { platform, os }: { readonly platform: DevicePlatform; readonly os?: DeviceOs | undefined },
   screen: DeviceScreenSize | null,
 ): PreviewMiniPlayerSize {
   if (!screen) {
     const width = 1_000;
-    return { width, height: width / (platform === "ios" ? 9 / 19.5 : 9 / 20) };
+    return { width, height: width / (os ? 16 / 10 : platform === "ios" ? 9 / 19.5 : 9 / 20) };
   }
   const landscape =
     screen.orientation === "landscape_left" || screen.orientation === "landscape_right";
