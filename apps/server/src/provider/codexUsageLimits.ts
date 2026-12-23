@@ -109,6 +109,7 @@ function codexResetCreditsToContract(
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
   return {
+    windowIds: ["primary", "secondary"],
     availableCount: Math.max(0, summary.availableCount),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
   };

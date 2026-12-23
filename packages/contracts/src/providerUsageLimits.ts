@@ -28,12 +28,14 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
+  windowIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 
 export const ServerProviderResetCredits = Schema.Struct({
+  windowIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
   /** Pins hub redemption to the displayed credit, including retries from another client. */

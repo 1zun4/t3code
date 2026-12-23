@@ -1,5 +1,6 @@
 /** Instances sharing a login directory share credits; serialize redemptions on that directory. */
 import type { ProviderConsumeResetCreditOutcome, ServerProvider } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 interface AccountRedemptionState {
   readonly lock: Semaphore.Semaphore;
   readonly pendingKey: Ref.Ref<string | null>;
+  readonly lastReset: Ref.Ref<{ readonly creditId: string | undefined; readonly at: number }>;
 }
 
 export class ResetCreditCoordinator extends Context.Service<
@@ -22,7 +24,9 @@ export class ResetCreditCoordinator extends Context.Service<
       accountKey: string,
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
+      creditId?: string,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
+    readonly lastClaimAt: Effect.Effect<number>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
 
@@ -30,6 +34,7 @@ export class ResetCreditCoordinator extends Context.Service<
 export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const statesRef = yield* Ref.make<ReadonlyMap<string, AccountRedemptionState>>(new Map());
+  const claims = yield* Ref.make({ running: 0, endedAt: 0 });
 
   // Create account locks atomically so concurrent first redemptions cannot use separate locks.
   const stateFor = Effect.fn("ResetCreditCoordinator.stateFor")(function* (accountKey: string) {
@@ -38,6 +43,10 @@ export const make = Effect.gen(function* () {
     const candidate = {
       lock: yield* Semaphore.make(1),
       pendingKey: yield* Ref.make<string | null>(null),
+      lastReset: yield* Ref.make<{ readonly creditId: string | undefined; readonly at: number }>({
+        creditId: undefined,
+        at: -Infinity,
+      }),
     };
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
@@ -50,25 +59,46 @@ export const make = Effect.gen(function* () {
 
   const redeem: ResetCreditCoordinator["Service"]["redeem"] = Effect.fn(
     "resetCreditCoordinator.redeem",
-  )(function* (accountKey, consume, isSettled) {
+  )(function* (accountKey, consume, isSettled, creditId) {
     const state = yield* stateFor(accountKey);
     return yield* state.lock.withPermits(1)(
       Effect.gen(function* () {
+        const lastReset = yield* Ref.get(state.lastReset);
+        if (
+          lastReset.creditId === creditId &&
+          (yield* Clock.currentTimeMillis) - lastReset.at < 60_000
+        )
+          return "nothingToReset" as const;
         const existing = yield* Ref.get(state.pendingKey);
         const idempotencyKey = existing ?? (yield* random.uuidV4());
         yield* Ref.set(state.pendingKey, idempotencyKey);
-        const outcome = yield* consume(idempotencyKey).pipe(
+        const outcome = yield* Effect.acquireUseRelease(
+          Ref.update(claims, (current) => ({ ...current, running: current.running + 1 })),
+          () => consume(idempotencyKey),
+          () =>
+            Effect.flatMap(Clock.currentTimeMillis, (endedAt) =>
+              Ref.update(claims, ({ running }) => ({ running: running - 1, endedAt })),
+            ),
+        ).pipe(
           Effect.tapError((error) =>
             isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
           ),
         );
         yield* Ref.set(state.pendingKey, null);
+        if (outcome === "reset")
+          yield* Ref.set(state.lastReset, { creditId, at: yield* Clock.currentTimeMillis });
         return outcome;
       }),
     );
   });
 
-  return { redeem } satisfies ResetCreditCoordinator["Service"];
+  const lastClaimAt = Effect.zipWith(
+    Ref.get(claims),
+    Clock.currentTimeMillis,
+    ({ running, endedAt }, now) => (running > 0 ? now : endedAt),
+  );
+
+  return { redeem, lastClaimAt } satisfies ResetCreditCoordinator["Service"];
 });
 
 type UsageSnapshot = Pick<ServerProvider, "usageLimits">;

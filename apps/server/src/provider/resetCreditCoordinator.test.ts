@@ -25,6 +25,7 @@ describe("ResetCreditCoordinator", () => {
       assert.isTrue(first._tag === "Failure");
       const second = yield* redeem("acct", consume);
       assert.strictEqual(second, "reset");
+      yield* TestClock.adjust("1 minute");
       yield* redeem("acct", consume);
 
       const seen = yield* Ref.get(keys);
@@ -76,6 +77,31 @@ describe("ResetCreditCoordinator", () => {
       yield* Fiber.join(b);
 
       assert.strictEqual(yield* Ref.get(peak), 1);
+    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
+  );
+
+  it.effect("claims one reset when two callers want it at the same moment", () =>
+    Effect.gen(function* () {
+      const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+      const claimed = yield* Ref.make<ReadonlyArray<string>>([]);
+      const use = (creditId: string) =>
+        redeem(
+          "acct",
+          () =>
+            Effect.as(
+              Ref.update(claimed, (seen) => [...seen, creditId]),
+              "reset" as const,
+            ),
+          undefined,
+          creditId,
+        );
+
+      const outcomes = yield* Effect.all([use("weekly"), use("weekly"), use("session")], {
+        concurrency: "unbounded",
+      });
+
+      assert.deepStrictEqual(outcomes, ["reset", "nothingToReset", "reset"]);
+      assert.deepStrictEqual(yield* Ref.get(claimed), ["weekly", "session"]);
     }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 

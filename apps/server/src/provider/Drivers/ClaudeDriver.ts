@@ -485,6 +485,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               requestId,
             }),
           ClaudeResetCredits.isSettledClaudeResetCreditFailure,
+          grantId,
         );
       },
       Effect.provideService(HttpClient.HttpClient, httpClient),

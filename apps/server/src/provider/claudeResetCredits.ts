@@ -4,6 +4,7 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -127,6 +128,22 @@ const grantKind = (grant: typeof Grant.Type): ResetKind => {
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 };
 
+const refilledWindowIds = (grant: typeof Grant.Type): ReadonlyArray<string> => {
+  const fable = claudeScopedWindowId("Fable");
+  if (grant.gives_back_weekly) return [fable];
+  if (grant.clears?.length)
+    return grant.clears.flatMap((limit) =>
+      limit === "five_hour" || limit === "seven_day"
+        ? [limit]
+        : limit === "seven_day_overage_included"
+          ? [fable]
+          : [],
+    );
+  if (grant.type === "session") return ["five_hour"];
+  if (grant.type === "weekly") return ["seven_day"];
+  return grant.type === "full" ? ["five_hour", "seven_day"] : [];
+};
+
 export function claudeResetCreditsToContract(
   block: unknown,
   nowMs: number,
@@ -162,6 +179,7 @@ export function claudeResetCreditsToContract(
         {
           creditId: target.id,
           ...RESET_KINDS[kind],
+          windowIds: refilledWindowIds(target),
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
         },
