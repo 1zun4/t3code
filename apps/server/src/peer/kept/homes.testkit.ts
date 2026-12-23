@@ -158,9 +158,9 @@ export const serve = Effect.fnUntraced(function* (home: Home, port: number, isHu
     (file) => Effect.sync(() => NodeFS.closeSync(file)),
   );
   yield* fileSystem.remove(`${home.t3Home}/userdata/server-runtime.json`, { force: true });
-  const child = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
+  const { child, exited } = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const child = NodeChildProcess.spawn(
         process.execPath,
         [bin, "serve", "--host", "127.0.0.1", "--port", String(port)],
         {
@@ -168,11 +168,16 @@ export const serve = Effect.fnUntraced(function* (home: Home, port: number, isHu
           env,
           stdio: ["ignore", log, log],
         },
-      ),
-    ),
-    (running) => Effect.sync(() => running.kill("SIGKILL")),
+      );
+      const exited = new Promise<number | null>((done) => child.once("exit", done));
+      return { child, exited };
+    }),
+    ({ child, exited }) =>
+      Effect.suspend(() => {
+        child.kill("SIGKILL");
+        return Effect.promise(() => exited);
+      }),
   );
-  const exited = new Promise<number | null>((done) => child.once("exit", done));
   const end = (signal: NodeJS.Signals) =>
     Effect.suspend(() => {
       child.kill(signal);
