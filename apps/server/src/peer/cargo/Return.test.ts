@@ -229,7 +229,9 @@ it.live("a neighbour's work returns to its own folder and goes on to a third mac
     yield* write(path.join(apiThere, "more.ts"), "box\n");
 
     const back = yield* move(box, laptop, away.id);
-    expect(treeOf(yield* noteOn(laptop), "api")).toBe(api);
+    const note = yield* noteOn(laptop);
+    expect(treeOf(note, "api")).toBe(api);
+    expect(note).not.toContain("Stayed on Box");
     expect(yield* git(api, "log", "-1", "--format=%s", "fix/api")).toBe("api from the box");
     expect(yield* git(api, "status", "--porcelain")).toBe("?? more.ts");
     expect((yield* git(api, "worktree", "list")).split("\n")).toHaveLength(1);

@@ -489,11 +489,13 @@ const surround = Effect.fn("Departure.surround")(function* (
       if (seen.has(tree) || !(yield* fileSystem.exists(tree))) continue;
       seen.add(tree);
       spoken ??= yield* Leftovers.spokenIn(thread.id);
-      if (!(yield* Leftovers.mentions(spoken, tree, { cwd: input.cwd, home }))) {
+      const isUsed = yield* Leftovers.mentions(spoken, tree, { cwd: input.cwd, home });
+      const hasWork = Leftovers.hasWork(tree, id === "." ? sent : []);
+      if ((isUsed || tree === trees[0]) && !(yield* hasWork)) continue;
+      if (!isUsed) {
         unused.push(within(tree) ?? path.basename(tree));
         continue;
       }
-      if (!(yield* Leftovers.hasWork(tree, id === "." ? sent : []))) continue;
       repositories.push({
         ...(yield* originOf(tree, tree)),
         id: tree,
@@ -657,7 +659,7 @@ const send = Effect.fn("Departure.send")(function* (
   if (sealed.status !== 204) return yield* new DepartureError({ detail: refusalOf(sealed) });
 });
 
-export const envFiles = Effect.fn("Departure.envFiles")(function* (
+const envFiles = Effect.fn("Departure.envFiles")(function* (
   cwd: string,
   repository: ReadonlyArray<string> = [],
 ) {
@@ -675,7 +677,7 @@ export const envFiles = Effect.fn("Departure.envFiles")(function* (
   );
 });
 
-export const folderFiles = Effect.fn("Departure.folderFiles")(function* (
+const folderFiles = Effect.fn("Departure.folderFiles")(function* (
   root: string,
   empty: string,
   kind: Order["kind"],
