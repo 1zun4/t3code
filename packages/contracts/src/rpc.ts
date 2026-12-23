@@ -501,6 +501,7 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
+import { WebPushError, WebPushPublicKeyResult, WebPushSetSubscriptionInput } from "./webPush.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -718,6 +719,9 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  webPushPublicKey: "webPush.publicKey",
+  webPushSetSubscription: "webPush.setSubscription",
+  webPushSendTest: "webPush.sendTest",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2711,6 +2715,22 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsWebPushPublicKeyRpc = Rpc.make(WS_METHODS.webPushPublicKey, {
+  payload: Schema.Struct({}),
+  success: WebPushPublicKeyResult,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushSetSubscriptionRpc = Rpc.make(WS_METHODS.webPushSetSubscription, {
+  payload: WebPushSetSubscriptionInput,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushSendTestRpc = Rpc.make(WS_METHODS.webPushSendTest, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2874,6 +2894,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsWebPushPublicKeyRpc,
+  WsWebPushSetSubscriptionRpc,
+  WsWebPushSendTestRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

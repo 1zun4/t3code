@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -11,6 +11,7 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  onlyWhenNeeded: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -88,6 +89,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    notificationsOnlyWhenNeeded: state.onlyWhenNeeded,
     sidebarProjectGroupingMode: "repository",
     sidebarProjectGroupingOverrides: {},
   })) as never,
@@ -99,7 +101,9 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { threadNotificationTag } from "../threadNotifications";
 import { useUiStateStore } from "../uiStateStore";
+import { webPushStatesAtom } from "../webPush";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -227,6 +231,7 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
@@ -469,6 +474,68 @@ it("closes a completion notification once the thread is read on another client",
   state.shells.set("one", completed("2026-09-13T07:06:00.000Z"));
   expect(notification.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("stays quiet for finished turns but still alerts approvals when only notifying on need", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.onlyWhenNeeded = true;
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
+});
+
+it("leaves alerts to push in the environments this browser is subscribed to", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  app.start();
+  registry.set(webPushStatesAtom, new Map([[EnvironmentId.make("one"), "subscribed"]]));
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.tag).toBe(
+    threadNotificationTag(EnvironmentId.make("two"), ThreadId.make("thread")),
+  );
+  expect(state.sound).toHaveBeenCalledTimes(1);
+});
+
+it("alerts through the push worker in a browser without the Notification constructor", async () => {
+  await using app = setup();
+  using _notification = stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Illegal constructor");
+      }
+    },
+  );
+  using showNotification = vi
+    .spyOn(ServiceWorkerRegistration.prototype, "showNotification")
+    .mockResolvedValue(undefined);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() =>
+    expect(showNotification).toHaveBeenCalledWith(
+      "Approval needed",
+      expect.objectContaining({
+        body: "Test thread",
+        data: { environmentId: "one", threadId: "thread" },
+      }),
+    ),
+  );
+  const registration = await navigator.serviceWorker.getRegistration("/push/one/");
+  expect(showNotification.mock.contexts[0]).toBe(registration);
+  await registration?.unregister();
 });
 
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {

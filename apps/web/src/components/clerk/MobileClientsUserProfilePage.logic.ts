@@ -26,7 +26,7 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
 
 /** Components pass `useMessages()` so the detail follows a language switch. */
 export function mobileClientNotificationDetail(
-  device: RelayClientDeviceRecord,
+  device: Pick<RelayClientDeviceRecord, "notifications">,
   resolve: MessageResolver = mSource,
 ): string {
   if (!device.notifications.enabled) {

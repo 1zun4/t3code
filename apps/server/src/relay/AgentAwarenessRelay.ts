@@ -73,7 +73,7 @@ function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
   return event.threadId;
 }
 
-function shouldPublishAgentAwarenessEvent(
+export function shouldPublishAgentAwarenessEvent(
   event: OrchestrationV2DomainEvent,
   foreground: boolean,
 ): boolean {
@@ -335,7 +335,7 @@ interface SubagentWait extends SubagentRequestAwareness {
 const waitingUser = (thread: AgentAwarenessThread | null) =>
   thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
 
-function resolveAgentAwarenessRelayPublishSnapshot(input: {
+export function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
@@ -444,6 +444,79 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
     .map((thread) => thread.id);
 }
 
+export const makeSubagentRequestTracker = <E, R>(
+  readAwarenessThread: (threadId: ThreadId) => Effect.Effect<AgentAwarenessThread | null, E, R>,
+  enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void>,
+) => {
+  // Android keys alerts by phase and time. Keep each child's first alert time
+  // even when a sibling's newer request temporarily takes over the parent row.
+  const subagentRequests = new Map<ThreadId, WaitingChild>();
+
+  // The subagent helpers below are untraced: they run per event inside
+  // publishThreadUnsafe, whose span already covers them.
+  const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
+    const seen = new Set<ThreadId>([child.id]);
+    let current: AgentAwarenessThread | null = child;
+    while (
+      current?.lineage.relationshipToParent === "subagent" ||
+      current?.lineage.sideChat === true
+    ) {
+      const parentId: ThreadId | null = current.lineage.parentThreadId;
+      if (parentId === null || seen.has(parentId)) return null;
+      seen.add(parentId);
+      current = yield* readAwarenessThread(parentId);
+    }
+    return current?.id ?? null;
+  });
+
+  const trackSubagentRequest = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    threadShell: AgentAwarenessThread | null,
+  ) {
+    const requestId = waitingUser(threadShell)?.id;
+    const previous = subagentRequests.get(threadId);
+    // An unchanged wait still republishes its parent: a relink catch-up reaches it only here.
+    if (threadShell === null || requestId === undefined) {
+      if (previous === undefined) return;
+      subagentRequests.delete(threadId);
+      yield* enqueueTopLevelPublish(previous.topLevelThreadId);
+      return;
+    }
+    const topLevelThreadId =
+      previous?.topLevelThreadId ?? (yield* findTopLevelThreadId(threadShell));
+    if (topLevelThreadId === null) return;
+    if (previous === undefined) subagentRequests.set(threadId, { topLevelThreadId });
+    yield* enqueueTopLevelPublish(topLevelThreadId);
+  });
+
+  // The map can miss a child's update while publishing is off or the relay is
+  // unlinked, so each waiting child is re-read before its parent is published.
+  const currentSubagentRequestFor = Effect.fnUntraced(function* (topLevelThreadId: ThreadId) {
+    let pending: SubagentWait | null = null;
+    for (const [childId, entry] of subagentRequests) {
+      if (entry.topLevelThreadId !== topLevelThreadId) continue;
+      const child = yield* readAwarenessThread(childId);
+      const wait = waitingUser(child);
+      if (child === null || wait === null) {
+        subagentRequests.delete(childId);
+        continue;
+      }
+      // The newest wait is the one to announce.
+      if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
+        pending = {
+          child: entry,
+          requestId: wait.id,
+          updatedAt: child.updatedAt,
+          waitsForInput: wait.waitsForInput,
+        };
+      }
+    }
+    return pending;
+  });
+
+  return { trackSubagentRequest, currentSubagentRequestFor };
+};
+
 export interface AgentAwarenessSource {
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
@@ -475,9 +548,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     ThreadId,
     { readonly identity: string; readonly updatedAt: string }
   >();
-  // Android keys alerts by phase and time. Keep each child's first alert time
-  // even when a sibling's newer request temporarily takes over the parent row.
-  const subagentRequests = new Map<ThreadId, WaitingChild>();
   // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
   // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
   // as running until its TTL.
@@ -883,67 +953,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       .getAgentAwarenessSnapshot(threadId)
       .pipe(Effect.map((snapshot) => snapshot.threads[0] ?? null));
 
-  // The subagent helpers below are untraced: they run per event inside
-  // publishThreadUnsafe, whose span already covers them.
-  const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
-    const seen = new Set<ThreadId>([child.id]);
-    let current: AgentAwarenessThread | null = child;
-    while (
-      current?.lineage.relationshipToParent === "subagent" ||
-      current?.lineage.sideChat === true
-    ) {
-      const parentId: ThreadId | null = current.lineage.parentThreadId;
-      if (parentId === null || seen.has(parentId)) return null;
-      seen.add(parentId);
-      current = yield* readAwarenessThread(parentId);
-    }
-    return current?.id ?? null;
-  });
-
-  const trackSubagentRequest = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    threadShell: AgentAwarenessThread | null,
-  ) {
-    const requestId = waitingUser(threadShell)?.id;
-    const previous = subagentRequests.get(threadId);
-    // An unchanged wait still republishes its parent: a relink catch-up reaches it only here.
-    if (threadShell === null || requestId === undefined) {
-      if (previous === undefined) return;
-      subagentRequests.delete(threadId);
-      yield* enqueueTopLevelPublish(previous.topLevelThreadId);
-      return;
-    }
-    const topLevelThreadId =
-      previous?.topLevelThreadId ?? (yield* findTopLevelThreadId(threadShell));
-    if (topLevelThreadId === null) return;
-    if (previous === undefined) subagentRequests.set(threadId, { topLevelThreadId });
-    yield* enqueueTopLevelPublish(topLevelThreadId);
-  });
-
-  // The map can miss a child's update while publishing is off or the relay is
-  // unlinked, so each waiting child is re-read before its parent is published.
-  const currentSubagentRequestFor = Effect.fnUntraced(function* (topLevelThreadId: ThreadId) {
-    let pending: SubagentWait | null = null;
-    for (const [childId, entry] of subagentRequests) {
-      if (entry.topLevelThreadId !== topLevelThreadId) continue;
-      const child = yield* readAwarenessThread(childId);
-      const wait = waitingUser(child);
-      if (child === null || wait === null) {
-        subagentRequests.delete(childId);
-        continue;
-      }
-      // The newest wait is the one to announce.
-      if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
-        pending = {
-          child: entry,
-          requestId: wait.id,
-          updatedAt: child.updatedAt,
-          waitsForInput: wait.waitsForInput,
-        };
-      }
-    }
-    return pending;
-  });
+  const { trackSubagentRequest, currentSubagentRequestFor } = makeSubagentRequestTracker(
+    readAwarenessThread,
+    (threadId) => enqueueTopLevelPublish(threadId),
+  );
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
     const retry = publishRetries.get(threadId);
