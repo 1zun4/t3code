@@ -325,7 +325,7 @@ export interface DeviceStreamClient {
   /** Normalized 0..1 coordinates in the displayed frame. */
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "up") => void;
-  /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
+  readonly releaseKeys: () => void;
   readonly sendText: (text: string) => void;
   readonly sendScroll: (x: number, y: number, dx: number, dy: number) => void;
   readonly pressButton: (button: DeviceHardwareButton) => void;
@@ -443,6 +443,7 @@ export function createDeviceStreamClient(
   let stopped = true;
   let lastHomePress = -Infinity;
   let pastes = 0;
+  const heldKeys = new Set<number>();
   let socket: WebSocket | null = null;
   let controller: AbortController | null = null;
   const retryTimers = new Map<"video" | "input", ReturnType<typeof setTimeout>>();
@@ -1447,6 +1448,9 @@ export function createDeviceStreamClient(
       socket.send(payload);
   };
 
+  const sendHidKey = (type: "down" | "up", usage: number) =>
+    send(taggedJson(IOS_MSG_KEY, { type, usage }));
+
   const rawPoint = (x: number, y: number) => {
     // serve-sim streams the raw framebuffer; rotated devices need input
     // remapped into that raw space.
@@ -1507,7 +1511,10 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (usage !== null) send(taggedJson(IOS_MSG_KEY, { type: phase, usage }));
+        if (usage === null) return;
+        if (phase === "down") heldKeys.add(usage);
+        else heldKeys.delete(usage);
+        sendHidKey(phase, usage);
         return;
       }
       if (phase !== "down") return;
@@ -1518,12 +1525,23 @@ export function createDeviceStreamClient(
         send(JSON.stringify({ type: "text", text: event.key }));
       }
     },
+    releaseKeys: () => {
+      for (const usage of heldKeys) sendHidKey("up", usage);
+      heldKeys.clear();
+    },
     sendScroll: (x, y, dx, dy) => {
-      if (avcc && !serveSimOnly) send(taggedJson(IOS_MSG_SCROLL, { ...rawPoint(x, y), dx, dy }));
+      if (!avcc || serveSimOnly) return;
+      const from = rawPoint(x, y);
+      const to = rawPoint(x + dx, y + dy);
+      send(taggedJson(IOS_MSG_SCROLL, { ...from, dx: to.x - from.x, dy: to.y - from.y }));
     },
     sendText: (text) => {
       if (avcc) {
-        if (text && !serveSimOnly) send(taggedJson(IOS_MSG_PASTE, { requestId: ++pastes, text }));
+        if (!text || serveSimOnly) return;
+        const modifiers = [...heldKeys].filter((usage) => usage >= HID_USAGE_BY_CODE.ControlLeft!);
+        for (const usage of modifiers) sendHidKey("up", usage);
+        send(taggedJson(IOS_MSG_PASTE, { requestId: ++pastes, text }));
+        for (const usage of modifiers) sendHidKey("down", usage);
         return;
       }
       let chunk = "";
