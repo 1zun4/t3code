@@ -1,10 +1,13 @@
 import {
   CommandId,
+  ContextHandoffId,
   EventId,
   type OrchestrationV2ThreadShell,
   ProviderThreadId,
   type ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -255,6 +258,58 @@ export const adoptSession = Effect.fn("unload.adoptSession")(function* (
     }),
   );
   return placed;
+});
+
+export const leaveNote = Effect.fn("unload.leaveNote")(function* (
+  { id: threadId, providerInstanceId }: OrchestrationV2ThreadShell,
+  text: string,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const runId = IdAllocator.derive.run({ threadId, ordinal: 1 });
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`peer-cargo:note:${threadId}`),
+        type: "context-handoff.updated",
+        threadId,
+        runId,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: ContextHandoffId.make(`context-handoff:moved:${threadId}`),
+          threadId,
+          targetRunId: runId,
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make(`provider-thread:moved:${threadId}`),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "delta_since_target_last_seen",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: text,
+          history: {
+            messages: [
+              {
+                role: "user",
+                text: text.slice(0, 40_000),
+                threadId,
+                runId: null,
+                itemId: TurnItemId.make(`peer-cargo:note:${threadId}`),
+                providerThreadId: null,
+                status: "completed",
+                kind: "user_message",
+              },
+            ],
+            coverage: "What T3 Code says about the copy this thread goes on from.",
+            omittedItems: 0,
+          },
+          createdByProviderInstanceId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
 });
 
 export const placeAttachments = Effect.fn("unload.placeAttachments")(function* (

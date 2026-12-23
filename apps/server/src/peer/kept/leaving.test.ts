@@ -1,0 +1,154 @@
+import { expect, it } from "@effect/vitest";
+import { AuthSessionId, DESKTOP_UPDATE_RESTART_MARKER_FILE, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+
+import {
+  createThread,
+  idle,
+  layerTestHost,
+  send,
+  threadId,
+  threadsOn,
+  until,
+  write,
+} from "../cargo/Cargo.testkit.ts";
+import {
+  copiedMachine,
+  copiedTo,
+  isHeld,
+  landedOn,
+  letGo,
+  makeRunning,
+  relayTo,
+} from "./kept.testkit.ts";
+
+it.live("a machine that restarts itself says no goodbye and holds nothing", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { laptop, box } = yield* makeRunning();
+    const runtime = path.join(path.dirname(laptop.state), "runtime");
+    yield* write(path.join(runtime, DESKTOP_UPDATE_RESTART_MARKER_FILE), "");
+    yield* laptop.stop;
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff).toBeUndefined();
+    const machine = yield* Effect.flatMap(box.shelf, (shelf) =>
+      shelf.machine(laptop.environmentId),
+    );
+    expect(machine?.goodbye).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a machine back while its thread is being woken gets it back", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const checked = yield* Deferred.make<void>();
+    const { laptop, box } = yield* makeRunning({
+      box: {
+        pauses: { beforeWaking: "0 millis", untilAway: "0 millis" },
+        onProviderCheck: Deferred.succeed(checking, undefined).pipe(
+          Effect.andThen(Deferred.await(checked)),
+        ),
+      },
+    });
+    yield* laptop.stop;
+    yield* Deferred.await(checking);
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(true);
+    yield* laptop.restart;
+    yield* until(laptop, threadId, ({ thread }) => thread.handoff === undefined);
+    yield* letGo(box, laptop);
+    yield* Deferred.succeed(checked, undefined);
+    const waking = yield* box.waking;
+    expect(yield* waking.threads(laptop.environmentId)).toMatchObject([
+      { openedAs: null, problem: null },
+    ]);
+    expect(yield* threadsOn(box)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a main server that refuses the goodbye leaves its thread free", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning();
+    const { sessionId } = yield* copiedMachine(box, laptop);
+    yield* box.auth.revokeSession(AuthSessionId.make(sessionId));
+    yield* laptop.stop;
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff).toBeUndefined();
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread that cannot go on there says why, opens to be read and is given back", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({ box: { signedIn: false } });
+    yield* laptop.stop;
+    const { problem } = yield* copiedTo(box, laptop, (entry) => entry.problem !== null);
+    expect(problem).toBe("Codex is not signed in on Box.");
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* waking.open(laptop.environmentId, threadId);
+    expect((yield* box.orchestrator.getThreadProjection(there)).runs).toEqual([]);
+    yield* laptop.restart;
+    yield* until(laptop, threadId, ({ thread }) => thread.handoff === undefined);
+    yield* until(box, there, ({ thread }) => thread.archivedAt !== null);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a hello under way when the machine shuts down cannot undo the hold", () =>
+  Effect.gen(function* () {
+    const probing = yield* Deferred.make<void>();
+    const parting = yield* Deferred.make<void>();
+    const greeted = yield* Deferred.make<void>();
+    let isArmed = false;
+    const { laptop } = yield* makeRunning({}, (box) =>
+      relayTo(
+        box,
+        (url) => {
+          if (isArmed && !url.includes("/kept/")) {
+            isArmed = false;
+            return Effect.andThen(Deferred.succeed(probing, undefined), Deferred.await(parting));
+          }
+          return url.endsWith("/goodbye")
+            ? Deferred.succeed(parting, undefined).pipe(
+                Effect.andThen(Deferred.await(greeted)),
+                Effect.timeoutOption("1 second"),
+                Effect.asVoid,
+              )
+            : Effect.void;
+        },
+        (url) =>
+          Deferred.isDone(parting).pipe(
+            Effect.tap((isParting) =>
+              isParting && url.endsWith("/hello")
+                ? Deferred.succeed(greeted, undefined)
+                : Effect.void,
+            ),
+            Effect.as(true),
+          ),
+      ),
+    );
+    isArmed = true;
+    yield* Deferred.await(probing);
+    yield* laptop.stop;
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose copy arrived without the machine hearing of it still goes on", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    const other = ThreadId.make("thread:other");
+    const { laptop, box } = yield* makeRunning({}, (main) =>
+      relayTo(
+        main,
+        () => Effect.void,
+        (url) => Effect.sync(() => !isCut || !url.endsWith("/seal")),
+      ),
+    );
+    isCut = true;
+    yield* createThread(laptop, "project:shop", null, other);
+    yield* send(laptop, "look at the logout too", false, other);
+    yield* copiedTo(box, laptop, undefined, other);
+    yield* laptop.stop;
+    yield* idle(box, yield* landedOn(box, laptop, other));
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

@@ -1,0 +1,161 @@
+import { expect, it } from "@effect/vitest";
+import { type AuthSessionId, CommandId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+
+import {
+  asked,
+  git,
+  idle,
+  layerTestHost,
+  read,
+  rolloutOf,
+  send,
+  threadId,
+  threadsOn,
+  until,
+} from "../cargo/Cargo.testkit.ts";
+import { copiedTo, eventually, keptOn, makeCopied, makePair, recordOf } from "./kept.testkit.ts";
+
+const opened = Effect.fnUntraced(function* (options?: Parameters<typeof makeCopied>[0]) {
+  const pair = yield* makeCopied(options);
+  yield* pair.laptop.stop;
+  const waking = yield* pair.box.waking;
+  const there = yield* waking.open(pair.laptop.environmentId, threadId);
+  return { ...pair, waking, there: there.threadId };
+});
+
+it.live("a copy opens as a readable thread, and one that was only read goes away again", () =>
+  Effect.gen(function* () {
+    const { laptop, box, waking, there } = yield* opened();
+    const thread = yield* box.orchestrator.getThreadProjection(there);
+    expect(thread.runs).toEqual([]);
+    expect(thread.messages.map(({ text }) => text)).toEqual([
+      "LAPTOP_QUESTION: why does the login test flake?",
+      expect.stringMatching(
+        /^This is a copy of a thread from Laptop, as it was on \d+ \w+ \d{4}, \d\d:\d\d UTC\. Its files are from \d+ /,
+      ),
+    ]);
+    expect(thread.messages[1]?.createdAt).toEqual(thread.messages[0]?.createdAt);
+    expect(yield* waking.machines).toMatchObject([{ label: "Laptop", away: true, threadCount: 1 }]);
+    expect(yield* waking.threads(laptop.environmentId)).toMatchObject([
+      { title: "Flaky login test", projectTitle: "Shop", openedAs: there },
+    ]);
+    const again = yield* waking.open(laptop.environmentId, threadId);
+    expect(again.threadId).toBe(there);
+    yield* box.orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("command:archive"),
+      threadId: there,
+    });
+    expect(yield* waking.threads(laptop.environmentId)).toMatchObject([{ openedAs: null }]);
+    expect(yield* waking.open(laptop.environmentId, threadId)).toEqual(again);
+    expect(yield* waking.threads(laptop.environmentId)).toMatchObject([{ openedAs: there }]);
+
+    yield* laptop.restart;
+    yield* until(box, there, (found) => found.thread.archivedAt !== null);
+    expect((yield* keptOn(box, laptop))?.landed).toBeNull();
+    const own = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(own.thread.handoff).toBeUndefined();
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("whoever writes in it goes on with its session, its note and what was said since", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { laptop, box, there } = yield* opened();
+    yield* send(box, "please go on", false, there);
+    yield* idle(box, there);
+    const [turn] = yield* Ref.get(box.turns);
+    expect(turn?.text).toContain("This thread moved from Laptop (linux) to Box (linux).");
+    expect(turn?.text).toContain("Its folder was");
+    expect(turn?.text).toContain("please go on");
+    expect(yield* read(path.join(box.codexHome, rolloutOf()))).toContain("Laptop replied.");
+    const { providerThreads } = yield* box.orchestrator.getThreadProjection(there);
+    expect(providerThreads[0]?.nativeThreadRef?.nativeId).toBe(`codex:${threadId}`);
+
+    yield* laptop.restart;
+    const moved = yield* until(
+      laptop,
+      threadId,
+      ({ thread }) => thread.handoff?.state === "departed",
+    );
+    expect(moved.thread.handoff).toMatchObject({ threadId: there });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread of a provider that is not signed in there can still be read", () =>
+  Effect.gen(function* () {
+    const { box, there } = yield* opened({ box: { signedIn: false } });
+    expect((yield* threadsOn(box)).map(({ id }) => id)).toEqual([there]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("no copy opens while its machine answers or after its link was revoked", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied({
+      box: { pauses: { beforeWaking: "1 second", untilAway: "1 minute" } },
+    });
+    const waking = yield* box.waking;
+    const refused = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
+    expect(refused.message).toMatch(/^Laptop answered a moment ago\./);
+    const machine = yield* Effect.flatMap(box.shelf, (shelf) =>
+      shelf.machine(laptop.environmentId),
+    );
+    yield* box.auth.revokeSession((machine?.sessionId ?? "") as AuthSessionId);
+    const revoked = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
+    expect(revoked.message).toBe("The link from Laptop was revoked.");
+    expect(yield* waking.machines).toEqual([]);
+    const status = yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found !== null && found.problem !== null,
+    );
+    expect(status.problem).toContain("Link it again");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a copy whose files cannot be put in place opens as a conversation and says so", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { laptop, box } = yield* makeCopied();
+    yield* laptop.stop;
+    yield* fileSystem.remove((yield* recordOf(box, laptop)).folder);
+    const waking = yield* box.waking;
+    const there = yield* waking.open(laptop.environmentId, threadId);
+    const { messages } = yield* box.orchestrator.getThreadProjection(there.threadId);
+    expect(messages[0]?.text).toContain("LAPTOP_QUESTION");
+    expect(messages.at(-1)?.text).toContain("Its files could not be put in place here.");
+    yield* send(box, "go on", false, there.threadId);
+    yield* idle(box, there.threadId);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("trying a copy again reuses the project the first try made", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { repo, laptop, box } = yield* makePair();
+    yield* git(repo, "remote", "remove", "origin");
+    const taken = `${box.projects}/laptop-shop`;
+    yield* git(repo, "init", "--quiet", taken);
+    yield* git(taken, "commit", "--quiet", "--allow-empty", "-m", "another one");
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+    yield* copiedTo(box, laptop);
+    yield* laptop.stop;
+    yield* fileSystem.remove((yield* recordOf(box, laptop)).folder);
+    const waking = yield* box.waking;
+    const leaving = { threadId, parentThreadId: null, isBehind: false, newer: null };
+    yield* waking.part(laptop.environmentId, {
+      at: "2026-12-01T00:00:00.000Z",
+      boot: "boot",
+      threads: [leaving],
+    });
+    const { problem } = yield* copiedTo(box, laptop, (entry) => entry.problem !== null);
+    expect(problem).toBe("It could not go on here.");
+    yield* waking.open(laptop.environmentId, threadId);
+    const folders = yield* box.projectFolders;
+    expect(folders.filter((folder) => folder.startsWith(taken))).toEqual([`${taken}-2`]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

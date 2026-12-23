@@ -14,16 +14,16 @@ import * as Staging from "./Staging.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 
-const answer = (status: number, body: unknown) =>
+export const answer = (status: number, body: unknown) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: NO_STORE });
-const refusal = (status: number, error: string) => answer(status, { error });
+export const refusal = (status: number, error: string) => answer(status, { error });
 
 const decodeOrder = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Order));
 const encodeAnswer = Schema.encodeEffect(Schema.toCodecJson(Cargo.Answer));
 const decodeSeal = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sha256: Schema.String })),
 );
-const decodePart = Schema.decodeUnknownEffect(
+export const decodePart = Schema.decodeUnknownEffect(
   Schema.Struct({
     offset: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
     total: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
@@ -32,7 +32,7 @@ const decodePart = Schema.decodeUnknownEffect(
 const isMoveId = Schema.is(Cargo.MoveId);
 const isRefused = Schema.is(Staging.StagingRefusedError);
 
-const admitLink = Effect.gen(function* () {
+export const admitLink = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -47,18 +47,18 @@ const admitLink = Effect.gen(function* () {
     : refusal(403, "full_access_link_required");
 });
 
-const query = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
+export const query = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
   Object.fromEntries(new URLSearchParams(request.url.split("?", 2)[1] ?? "")),
 );
 
-const readBody = Effect.fnUntraced(function* (limit: number) {
+export const readBody = Effect.fnUntraced(function* (limit: number) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   return yield* request.arrayBuffer.pipe(
     Effect.map((body) => new Uint8Array(body)),
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
   );
 });
-const readText = readBody(8 * 1024 * 1024).pipe(
+export const readText = readBody(8 * 1024 * 1024).pipe(
   Effect.map((body) => new TextDecoder().decode(body)),
 );
 

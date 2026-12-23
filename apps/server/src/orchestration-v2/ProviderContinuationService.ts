@@ -284,6 +284,8 @@ export const layer = Layer.effectDiscard(
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
+        const unlessMovedAway = (error: Orchestrator.OrchestratorThreadMovedError) =>
+          error.state === "departed" ? Effect.void : Effect.fail(error);
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
         ) =>
@@ -301,6 +303,7 @@ export const layer = Layer.effectDiscard(
           yield* dispatch.pipe(
             Effect.catchTags({
               ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
+              OrchestratorThreadMovedError: unlessMovedAway,
             }),
           );
           return;
@@ -308,6 +311,7 @@ export const layer = Layer.effectDiscard(
         yield* request.dispatchIfCurrent(dispatch).pipe(
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
+            OrchestratorThreadMovedError: unlessMovedAway,
           }),
         );
       },
