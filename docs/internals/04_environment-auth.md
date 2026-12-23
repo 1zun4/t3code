@@ -49,8 +49,9 @@ model.
   are accepted, and they are checked again on connect. It identifies one browser, so never log or
   trace it.
 - **Every push must show something.** Chrome replaces a silent push with a notice of its own after a
-  few, and Safari ends the subscription after three. Only a page of the app that is in front may
-  take an alert over, so an answered request is not withdrawn from other devices. A subscription
+  few, and Safari ends the subscription after three, so the worker shows every alert there. In other
+  browsers a page of the app that is in front may take an alert over. No push withdraws an alert
+  whose request was answered elsewhere; the page closes it when the app is opened. A subscription
   belongs to one service worker scope and one server key, so the web app registers its push worker
   once per environment, in scopes no page lives in.
 
