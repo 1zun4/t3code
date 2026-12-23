@@ -1091,8 +1091,8 @@ it("opening the right panel keeps the chat on screen", async () => {
 
 it("Android's Back leads from a subagent in the panel to the list and then out of the panel", async () => {
   using _android = androidBrowser();
-  const parent = threadWithHistory("thread-parent", 1);
-  const child = { ...threadWithHistory("thread-child", 1), providerSubagentOf: parent.id };
+  const parent = threadWithHistory("thread-delegating", 1);
+  const child = { ...threadWithHistory("thread-delegated", 1), providerSubagentOf: parent.id };
   using _environment = installFakeEnvironment([parent, child]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -1111,7 +1111,7 @@ it("Android's Back leads from a subagent in the panel to the list and then out o
   const panel = page.getByRole("dialog", { name: "Workspace panel" });
   const backToList = panel.getByRole("button", { name: "Back to subagents" });
 
-  await panel.getByRole("button", { name: /^Thread thread-child/ }).click();
+  await panel.getByRole("button", { name: /^Thread thread-delegated/ }).click();
   await expect.element(backToList).toBeVisible();
   await pressBack();
   await expect.element(backToList).not.toBeInTheDocument();
