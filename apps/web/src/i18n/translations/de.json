@@ -12193,6 +12193,17 @@
   "e6f93efffccbd441": "Prüfe die Host-Verbindung und den Netzwerkzugriff und versuche es dann erneut. Deine Geräteeinstellungen sind gespeichert.",
   "c2f635b894a95b7a": "Schritt 1 von 2: Gerät öffnen",
   "6da5b0ba7637ae19": "Schritt 2 von 2: Video verbinden",
+  "0ea0fc7483e72439": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gerät"],
+        "other": [["count"], " Geräte"]
+      }
+    ],
+    " stoppen?"
+  ],
   "dd52aea15db9ef48": "Geräte",
   "5416332145a621cd": "Gerät wird geöffnet…",
   "aaab386121a03a5d": "Gerät wird gestartet…",

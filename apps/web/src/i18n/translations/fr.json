@@ -12141,6 +12141,18 @@
   "e6f93efffccbd441": "Vérifiez la connexion à l’hôte et l’accès réseau, puis réessayez. Vos paramètres d’appareil sont enregistrés.",
   "c2f635b894a95b7a": "Étape 1 sur 2 : ouvrir l’appareil",
   "6da5b0ba7637ae19": "Étape 2 sur 2 : connecter la vidéo",
+  "0ea0fc7483e72439": [
+    "Arrêter ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " appareil"],
+        "other": [["count"], " appareils"]
+      }
+    ],
+    " ?"
+  ],
   "dd52aea15db9ef48": "Appareils",
   "5416332145a621cd": "Ouverture de l’appareil…",
   "aaab386121a03a5d": "Démarrage de l’appareil…",

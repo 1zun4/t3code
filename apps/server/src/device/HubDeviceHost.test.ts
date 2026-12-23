@@ -27,6 +27,14 @@ const image = {
   physical: false,
 };
 
+const ownPc = {
+  ...image,
+  id: "own-pc",
+  name: "Own PC",
+  agentTool: { ...image.agentTool, mayShutDown: false },
+  booted: true,
+};
+
 const fakeHub = () => {
   let running = false;
   const requests: Array<string> = [];
@@ -34,7 +42,7 @@ const fakeHub = () => {
     "GET /api/devices": () => ({
       simulators: running
         ? [image, { ...image, id: "win-1", name: "Windows 11 (win-1)", booted: true }]
-        : [image],
+        : [image, ownPc],
       emulators: [],
     }),
     "POST /api/devices/boot": () => {
@@ -77,12 +85,13 @@ describe("HubDeviceHost", () => {
       );
       const { devices } = yield* host.ensureAgentReady(() => Effect.void);
 
-      const [stopped] = (yield* devices.list).devices;
+      const [stopped, personal] = (yield* devices.list).devices;
       expect(stopped).toEqual(image);
+      expect(personal).toEqual({ ...ownPc, physical: true });
       expect(yield* devices.boot(stopped!)).toBe("win-1");
       expect((yield* devices.list).devices.map((device) => device.id)).toContain("win-1");
       yield* devices.shutdown({ id: "win-1", platform: "ios" });
-      expect((yield* devices.list).devices).toHaveLength(1);
+      expect((yield* devices.list).devices.map((device) => device.id)).not.toContain("win-1");
       expect(hub.requests.every((request) => request.endsWith("Bearer hub-token"))).toBe(true);
     }).pipe(Effect.provide(secretsReading("hub-token"))),
   );

@@ -12057,6 +12057,16 @@
   "e6f93efffccbd441": "Comprueba la conexión con el host y el acceso a la red, y vuelve a intentarlo. Los ajustes del dispositivo están guardados.",
   "c2f635b894a95b7a": "Paso 1 de 2: abrir el dispositivo",
   "6da5b0ba7637ae19": "Paso 2 de 2: conectar el vídeo",
+  "0ea0fc7483e72439": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Detener ", ["count"], " dispositivo?"],
+        "other": ["¿Detener ", ["count"], " dispositivos?"]
+      }
+    ]
+  ],
   "dd52aea15db9ef48": "Dispositivos",
   "5416332145a621cd": "Abriendo el dispositivo…",
   "aaab386121a03a5d": "Iniciando el dispositivo…",

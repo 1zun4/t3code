@@ -7,9 +7,10 @@ import type {
 } from "@t3tools/contracts";
 import { ArrowUpRight, CircleAlert, Monitor, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   rightPanelHostRef,
@@ -195,6 +196,24 @@ export function DevicePanel(props: {
     );
     const failure = results.find((result) => result._tag === "Failure");
     if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));
+  };
+
+  const stopAllDevices = async () => {
+    const devices = stoppable.filter((device) => !isStopping(device));
+    const confirmed = await requestConfirmDialog(
+      [
+        gt`Stop ${plural(
+          { count: devices.length },
+          {
+            one: part`${{ count: devices.length }} device`,
+            other: part`${{ count: devices.length }} devices`,
+          },
+        )}?`,
+        ...devices.map(({ name, version }) => [name, version].filter(Boolean).join(" · ")),
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (confirmed) await stopDevices(devices);
   };
 
   const floatActive = () => {
@@ -422,7 +441,7 @@ export function DevicePanel(props: {
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">
-                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
+                                    {`· ${device.version} ${device.physical && !device.os ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
                                   </span>
                                 </span>
                               </div>
@@ -508,9 +527,7 @@ export function DevicePanel(props: {
                         variant="outline"
                         size="sm"
                         disabled={stoppable.every(isStopping)}
-                        onClick={() =>
-                          void stopDevices(stoppable.filter((device) => !isStopping(device)))
-                        }
+                        onClick={() => void stopAllDevices()}
                       >
                         <T>Stop all devices</T>
                       </Button>
