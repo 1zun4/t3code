@@ -1,5 +1,6 @@
 import {
   CommandId,
+  idleCompactionOf,
   isProviderAvailable,
   MessageId,
   type OrchestrationV2Command,
@@ -210,13 +211,18 @@ const make = Effect.gen(function* () {
       recovery.resetAt !== limited.usageLimitResetAt
     )
       return null;
+    const { snoozeLimitedThreads } = yield* settings.getSettings;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const reset = Date.parse(recovery.resetAt);
     if (
       reset <= now ||
       (snoozedUntil != null &&
         DateTime.toEpochMillis(snoozedUntil) > now &&
-        !(recovery.snooze && DateTime.toEpochMillis(snoozedUntil) === reset))
+        !(
+          snoozeLimitedThreads &&
+          recovery.snooze &&
+          DateTime.toEpochMillis(snoozedUntil) === reset
+        ))
     )
       return null;
     const model = limited.latestRunModel;
@@ -224,12 +230,28 @@ const make = Effect.gen(function* () {
       (account) => account.instanceId !== limited.providerInstanceId,
     );
     if (chooseAccount(others, model, now) === undefined) return null;
-    const { thread, runs, turnItems } = yield* orchestrator.getThreadRecords(
+    const { messages, runs, thread, turnItems } = yield* orchestrator.getThreadRecords(
       limited.id,
-      ["runs", "turnItems"],
-      { turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
+      ["messages", "runs", "turnItems"],
+      { messageRunIds: [latestRunId], turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
     );
-    if (thread.modelSelection.model !== model) return null;
+    const { parentThreadId, relationshipToParent } = thread.lineage;
+    const parent =
+      relationshipToParent === "subagent" && parentThreadId !== null
+        ? (yield* orchestrator
+            .getThreadRecords(parentThreadId, [])
+            .pipe(Effect.orElseSucceed(() => null)))?.thread
+        : undefined;
+    if (
+      parent?.settledOverride === "settled" ||
+      parent?.archivedAt != null ||
+      parent?.deletedAt != null ||
+      thread.handoff?.state === "departing" ||
+      thread.handoff?.state === "departed" ||
+      messages.some((message) => idleCompactionOf(message) !== undefined) ||
+      thread.modelSelection.model !== model
+    )
+      return null;
     const spent = new Set(
       turnItems.flatMap((item) => {
         const run = runs.find((candidate) => candidate.id === item.runId);
