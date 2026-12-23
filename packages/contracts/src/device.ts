@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -213,6 +214,8 @@ export const DeviceSummary = Schema.Struct({
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
 
+const DeviceWithoutAgentTool = DeviceSummary.mapFields(Struct.omit(["agentTool"]));
+
 export const DevicePlatformAvailability = Schema.Struct({
   platform: DevicePlatform,
   available: Schema.Boolean,
@@ -311,7 +314,7 @@ const deviceServiceStateFields = {
   devices: Schema.Array(DeviceSummary),
   sessions: Schema.Array(DeviceSession),
   bootingDevices: Schema.optional(
-    Schema.Array(Schema.Struct({ ...DeviceSummary.fields, threadId: ThreadId })),
+    Schema.Array(Schema.Struct({ ...DeviceWithoutAgentTool.fields, threadId: ThreadId })),
   ),
   onboardingCompleted: Schema.Boolean,
   agentAccessEnabled: Schema.Boolean,
@@ -326,6 +329,7 @@ const deviceServiceStateFields = {
  */
 const DeviceServiceStateWire = Schema.Struct({
   ...deviceServiceStateFields,
+  devices: Schema.Array(DeviceWithoutAgentTool),
   hosts: Schema.Array(MachineDeviceHostSummary),
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
   simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
@@ -677,7 +681,7 @@ export type DeviceError = typeof DeviceError.Type;
 export const DeviceToolListResult = Schema.Struct({
   hostStatuses: DeviceHostStatuses,
   hosts: Schema.Array(DeviceHostSummary),
-  devices: Schema.Array(DeviceSummary),
+  devices: Schema.Array(DeviceWithoutAgentTool),
   open: Schema.Array(Schema.Struct({ hostId: DeviceHostId, deviceId: DeviceId })),
 });
 export type DeviceToolListResult = typeof DeviceToolListResult.Type;
@@ -700,7 +704,7 @@ export const DeviceToolOpenInput = Schema.Struct({
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
 export const DeviceToolOpenResult = Schema.Struct({
-  device: DeviceSummary,
+  device: DeviceWithoutAgentTool,
   agentDevice: Schema.Struct({
     command: Schema.String,
     targetArgs: Schema.Array(Schema.String),
@@ -721,7 +725,7 @@ export const DeviceToolTargetInput = Schema.Struct({
 export type DeviceToolTargetInput = typeof DeviceToolTargetInput.Type;
 
 export const DeviceToolScreenshotResult = Schema.Struct({
-  device: DeviceSummary,
+  device: DeviceWithoutAgentTool,
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/png"),
     data: Schema.String,

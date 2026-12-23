@@ -625,7 +625,7 @@ describe("device targeting across hosts", () => {
     const vm = { ...macIphone, os: "linux" as const, agentTool: { command: "vm", guide } };
     const vmState = { ...multiHostState, devices: [vm] };
     return run(
-      [],
+      [session(vm.hostId, vm.id, vm.platform)],
       ({ call }) =>
         Effect.gen(function* () {
           const listed = yield* call("device_list", {});
@@ -637,12 +637,17 @@ describe("device targeting across hosts", () => {
             agentDevice: { command: "vm", targetArgs: [vm.id] },
             quickStart: `The user is watching ${vm.name} in the Device panel.\n${guide}`,
           });
+          expect(structuredContent).not.toHaveProperty("device.agentTool");
+          const shot = yield* call("device_screenshot", {});
+          expect(shot.structuredContent).toMatchObject({ device: { id: vm.id, os: "linux" } });
+          expect(text(shot)).not.toContain(guide);
         }),
       {
         state: Effect.succeed(vmState),
         list: Effect.succeed(vmState),
         locateDevice: () => Effect.succeedSome(vm),
         agentTarget: () => Effect.die("A device with its own tool has no agent-device target"),
+        screenshot: () => Effect.succeed({ device: vm, png }),
       },
     );
   });

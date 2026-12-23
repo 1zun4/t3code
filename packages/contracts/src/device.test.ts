@@ -42,7 +42,19 @@ describe("device state for clients from before Expo hosts", () => {
     ],
     hostStatus: "ready" as const,
     hostStatuses: {},
-    devices: [],
+    devices: [
+      {
+        hostId: "vms",
+        id: "vm",
+        platform: "ios" as const,
+        os: "linux" as const,
+        agentTool: { command: "vm", guide: "Run vm help." },
+        name: "Build VM",
+        version: "",
+        booted: true,
+        physical: false,
+      },
+    ],
     sessions: [],
     onboardingCompleted: true,
     agentAccessEnabled: true,
@@ -54,5 +66,6 @@ describe("device state for clients from before Expo hosts", () => {
     const wire = encodeState(state);
     expect(decodeOlderState(wire).hosts.map((host) => host.id)).toEqual(["local"]);
     expect(decodeState(wire).hosts).toEqual(state.hosts);
+    expect(JSON.stringify(wire)).not.toContain("Run vm help.");
   });
 });
