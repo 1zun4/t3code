@@ -18,7 +18,6 @@ export const make = Effect.fn("HubDeviceHost.make")(function* (config: HubDevice
   let ready: DeviceHost.DeviceHostAgentReady | null = null;
 
   const ensureReady = Effect.fn("HubDeviceHost.ensureReady")(function* () {
-    if (ready) return ready;
     const hub = {
       origin: config.url.replace(/\/$/, ""),
       token: yield* requireSettingsSecret(secrets, config.token).pipe(

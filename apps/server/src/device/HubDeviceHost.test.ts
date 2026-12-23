@@ -69,16 +69,17 @@ const fakeHub = () => {
   return { http, requests };
 };
 
-const secretsReading = (value: string | undefined) =>
+const secretsReading = (read: () => string | undefined) =>
   Layer.succeed(SecretResolver.SecretResolver, {
     label: (provider) => Effect.succeed(provider),
-    read: (references) => Effect.succeed(references.map(() => value)),
+    read: (references) => Effect.sync(() => references.map(() => read())),
     invalidate: () => Effect.void,
   });
 
 describe("HubDeviceHost", () => {
-  it.effect("lists, boots and shuts down a machine with the hub's token", () =>
-    Effect.gen(function* () {
+  it.effect("lists, boots and shuts down a machine with the hub's current token", () => {
+    let token = "hub-token";
+    return Effect.gen(function* () {
       const hub = fakeHub();
       const host = yield* HubDeviceHost.make(config).pipe(
         Effect.provideService(HttpClient.HttpClient, hub.http),
@@ -93,8 +94,12 @@ describe("HubDeviceHost", () => {
       yield* devices.shutdown({ id: "win-1", platform: "ios" });
       expect((yield* devices.list).devices.map((device) => device.id)).not.toContain("win-1");
       expect(hub.requests.every((request) => request.endsWith("Bearer hub-token"))).toBe(true);
-    }).pipe(Effect.provide(secretsReading("hub-token"))),
-  );
+
+      token = "rotated";
+      yield* (yield* host.ensureReady(() => Effect.void)).devices.list;
+      expect(hub.requests.at(-1)).toMatch(/Bearer rotated$/);
+    }).pipe(Effect.provide(secretsReading(() => token)));
+  });
 
   it.effect("asks for nothing while its token cannot be read", () =>
     Effect.gen(function* () {
@@ -107,7 +112,7 @@ describe("HubDeviceHost", () => {
         hostId: "vms",
       });
       expect(hub.requests).toEqual([]);
-    }).pipe(Effect.provide(secretsReading(undefined))),
+    }).pipe(Effect.provide(secretsReading(() => undefined))),
   );
 
   it.effect("gives up on a silent hub so other hosts still list", () =>
@@ -122,6 +127,6 @@ describe("HubDeviceHost", () => {
       const listing = yield* devices.list.pipe(Effect.flip, Effect.forkChild);
       yield* TestClock.adjust("10 seconds");
       expect(yield* Fiber.join(listing)).toMatchObject({ operation: "list" });
-    }).pipe(Effect.provide(secretsReading("hub-token"))),
+    }).pipe(Effect.provide(secretsReading(() => "hub-token"))),
   );
 });
