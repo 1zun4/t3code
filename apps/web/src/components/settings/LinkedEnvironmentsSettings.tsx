@@ -197,11 +197,15 @@ function LinkedEnvironmentRow({
   const gt = useGT();
   const m = useMessages();
   const nowMinute = useNowMinute();
-  const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const copying = useCopying(environmentId, link);
+  const isCopied = copying?.text != null && !copying.failed;
+  const health = peerLinkHealth(
+    isCopied ? { ...link, status: "reachable", lastError: null } : link,
+    DateTime.makeUnsafe(nowMinute),
+  );
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
-  const copying = useCopying(environmentId, link);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>

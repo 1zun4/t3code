@@ -22,6 +22,7 @@ import "~/index.css";
 import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { keptThreadEnvironment } from "~/state/keptThreads";
+import { peerLinkEnvironment } from "~/state/peerLinks";
 import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
@@ -34,6 +35,7 @@ import {
 } from "./chat/ThreadHandoffBanner";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { KeptThreadsSettings } from "./settings/KeptThreadsSettings";
+import { LinkedEnvironmentsSettings } from "./settings/LinkedEnvironmentsSettings";
 import { MainServerMenu, UnlinkedMainServer, useCopying } from "./settings/MainServerSettings";
 import { toastManager } from "./ui/toast";
 
@@ -70,7 +72,20 @@ interface State {
   readonly keptThreads?: boolean;
   readonly mainServer?: EnvironmentId;
   readonly permitted?: boolean;
+  readonly links?: ReadonlyArray<PeerLinkSummary>;
 }
+
+const linkTo = (access: PeerLinkSummary["access"]): PeerLinkSummary => ({
+  environmentId: server,
+  label: "server",
+  urls: [],
+  access,
+  linkedAt: ago(60),
+  expiresAt: ago(-60),
+  lastReachedAt: null,
+  lastError: null,
+  status: "reachable",
+});
 
 async function show(ui: ReactNode, state: State) {
   await using stack = new AsyncDisposableStack();
@@ -98,6 +113,7 @@ async function show(ui: ReactNode, state: State) {
     environmentId: server,
     threadId: opened.threadId,
   });
+  const links = peerLinkEnvironment.list({ environmentId: desktop, input: {} });
   const registry = AtomRegistry.make({
     initialValues: [
       [
@@ -119,11 +135,13 @@ async function show(ui: ReactNode, state: State) {
           [keptThreadEnvironment.list({ environmentId: server, input }), list, seeded] as const,
       ),
       [openedShell, {}, seeded],
+      [links, AsyncResult.success({ links: state.links ?? [] }), seeded],
     ],
   });
   stack.defer(() => registry.dispose());
   registry.mount(openedShell);
   stack.use(vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) => registry.get(atom)));
+  stack.use(vi.spyOn(registry, "refresh").mockReturnValue());
   const open = stack.use(
     vi.spyOn(keptThreadEnvironment.open, "run").mockReturnValue(Effect.succeed(opened)),
   );
@@ -245,17 +263,7 @@ describe("threads kept on the main server", () => {
 
 describe("main server", () => {
   function Linked({ access }: { readonly access: PeerLinkSummary["access"] }) {
-    const link: PeerLinkSummary = {
-      environmentId: server,
-      label: "server",
-      urls: [],
-      access,
-      linkedAt: ago(60),
-      expiresAt: ago(-60),
-      lastReachedAt: null,
-      lastError: null,
-      status: "reachable",
-    };
+    const link = linkTo(access);
     const copying = useCopying(desktop, link);
     return (
       <>
@@ -310,6 +318,27 @@ describe("main server", () => {
   ])("says how copying stands: $says", async ({ says, ...copying }) => {
     await using app = await show(<Linked access="full-access" />, { mainServer: server, copying });
     await expect.element(app.screen.getByText(says)).toBeVisible();
+  });
+
+  it.each([
+    { problem: null, says: "Full access · Reachable" },
+    { problem: "server did not answer.", says: "Full access · No answer" },
+  ])("shows a link last seen away as it is, when copying says $problem", async (row) => {
+    const link = { ...linkTo("full-access"), expiresAt: DateTime.add(noon, { years: 10 }) };
+    await using app = await show(
+      <LinkedEnvironmentsSettings
+        environmentId={desktop}
+        environmentLabel={null}
+        isSearchTarget={false}
+      />,
+      {
+        mainServer: server,
+        permitted: false,
+        links: [{ ...link, status: "unreachable", lastError: "No answer" }],
+        copying: { copiedAt: ago(2), remaining: 0, problem: row.problem },
+      },
+    );
+    await expect.element(app.screen.getByText(row.says)).toBeVisible();
   });
 
   it("can still be dropped once its link is gone", async () => {
