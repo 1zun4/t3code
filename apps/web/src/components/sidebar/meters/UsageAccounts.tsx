@@ -3,18 +3,18 @@ import type { LimitAccount, LimitPoolWindow } from "@t3tools/shared/usageLimits"
 import { formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { CalendarIcon, ClockAlertIcon, ClockIcon, TimerResetIcon } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import { ClockAlertIcon } from "lucide-react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
 import { environmentPresentations } from "../../../state/presentation";
 import { formatRelativeElapsed, formatRelativeTimeLabel } from "../../../timestampFormat";
 import { ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
-import { limitTone, openUsageLimits } from "../../chat/ThreadDetailsUsage";
+import { openUsageLimits } from "../../chat/ThreadDetailsUsage";
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { SidebarMenuItem, useSidebarMobile } from "../../ui/sidebar";
 import { AccountChip, accountInitials } from "../../usage/UsageLimitsPooled";
-import { Cells, Meter, MeterRow, MeterSection, TextCell } from "./MeterSection";
+import { Meter, MeterLine, MeterPercent, MeterRow, MeterSection } from "./MeterSection";
 import {
   type AccountIdentity,
   collectUsageAccounts,
@@ -22,11 +22,10 @@ import {
   isStale,
   type UnreadAccount,
   usageWindows,
+  windowMinutes,
 } from "./usageAccounts.logic";
 
 const MINUTE = 60_000;
-
-const COLUMNS = { reset: TimerResetIcon, session: ClockIcon, period: CalendarIcon };
 
 export function UsageAccounts() {
   const gt = useGT();
@@ -36,7 +35,7 @@ export function UsageAccounts() {
   const identities = identifyAccounts([...accounts, ...unread]);
   if (identities.length === 0) return null;
   return (
-    <MeterSection id="usage" title={gt`Usage`} columns={COLUMNS}>
+    <MeterSection id="usage" title={gt`Usage`}>
       {accounts.map((account, index) => (
         <LimitedAccountRow key={account.key} account={account} identity={identities[index]!} />
       ))}
@@ -64,22 +63,49 @@ function LimitedAccountRow({
   const { all, quotas } = usageWindows(account, now);
   const { name, sharesName } = identity;
   const stale = isStale(account, now);
-  const describe = ({ label, members, usedPercent: used }: LimitPoolWindow) => {
+  const windows = all.map(({ id, label, members, usedPercent: used }) => {
     const resetsIn = formatResetsIn(members[0]!.window, now, m);
-    return resetsIn
-      ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
-      : gt`${{ label }}: ${{ used }}% used`;
+    return {
+      id,
+      label,
+      used,
+      resetsIn,
+      text: resetsIn
+        ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used }}% used`,
+    };
+  });
+  const fullest = quotas
+    .map((quota) => quota.fullest)
+    .toSorted((left, right) => right.usedPercent - left.usedPercent)[0];
+  const slots = (["session", "period"] as const).filter((slot) =>
+    quotas.some((quota) => quota[slot] !== null),
+  );
+  const shortLabel = (window: LimitPoolWindow) => {
+    const minutes = windowMinutes(account, window);
+    return minutes === undefined ? window.label : formatRelativeElapsed(minutes * MINUTE, m).value;
   };
   return (
     <AccountRow
       identity={identity}
       email={account.email}
       heading={account.plan ? `${name} · ${account.plan}` : name}
+      limits={windows.map(({ text }) => text)}
+      meters={
+        <span className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 whitespace-nowrap">
+          {windows.map(({ id, label, used, resetsIn }) => (
+            <Fragment key={id}>
+              <span>{label}</span>
+              <MeterPercent percent={used} />
+              <span>{resetsIn}</span>
+            </Fragment>
+          ))}
+        </span>
+      }
       details={[
         ...(sharesName && account.email
           ? [gt`Account ${{ initials: accountInitials(account.email) }}`]
           : []),
-        ...all.map(describe),
         ...(sharesName || account.environments.length > 1
           ? [
               gt`${{ label: gt`Signed in` }}: ${{ value: account.environments.map(({ label }) => label).join(", ") }}`,
@@ -92,28 +118,23 @@ function LimitedAccountRow({
       action={gt`Open usage`}
       link={<Link to="/usage" onClick={openUsageLimits} />}
       muted={stale}
+      aside={fullest && formatResetsIn(fullest.members[0]!.window, now, m, "refill")}
       alert={stale ? <ClockAlertIcon className="size-3" /> : null}
     >
-      {quotas.map(({ session, period, fullest }) => {
-        const resetsAt = fullest.resets[0]?.at ?? 0;
-        return (
-          <Cells key={fullest.id}>
-            <TextCell>
-              {resetsAt > now
-                ? formatRelativeElapsed(Math.max(MINUTE, resetsAt - now), m).value
-                : null}
-            </TextCell>
-            {Object.entries({ session, period }).map(([column, window]) => (
+      {quotas.map((quota) => (
+        <MeterLine key={quota.fullest.id} muted={stale}>
+          {slots.map((slot) => {
+            const window = quota[slot];
+            return (
               <Meter
-                key={column}
+                key={slot}
+                label={window ? shortLabel(window) : ""}
                 percent={window && window.usedPercent}
-                tone={window && limitTone(window.remainingPercent, false)}
-                strong={!stale && window === fullest}
               />
-            ))}
-          </Cells>
-        );
-      })}
+            );
+          })}
+        </MeterLine>
+      ))}
     </AccountRow>
   );
 }
@@ -151,7 +172,7 @@ function UnreadAccountRow({
         )
       }
       muted
-      status={signedOut ? gt`Sign in` : gt`Unavailable`}
+      aside={signedOut ? gt`Sign in` : gt`Unavailable`}
     />
   );
 }
@@ -160,6 +181,8 @@ function AccountRow({
   identity: { driver, name, shortName, sharesName, badge, accentColor },
   email,
   heading,
+  limits = [],
+  meters,
   details,
   action,
   link,
@@ -168,11 +191,13 @@ function AccountRow({
   readonly identity: AccountIdentity;
   readonly email?: string | undefined;
   readonly heading: string;
+  readonly limits?: readonly string[];
+  readonly meters?: ReactNode;
   readonly details: readonly string[];
   readonly action: string;
   readonly link: ReactElement;
   readonly muted: boolean;
-  readonly status?: string;
+  readonly aside?: string | null | undefined;
   readonly alert?: ReactNode;
   readonly children?: ReactNode;
 }) {
@@ -184,6 +209,7 @@ function AccountRow({
         label={
           <div className="flex flex-col gap-0.5 text-muted-foreground">
             <span className="text-foreground">{heading}</span>
+            {meters}
             {details.map((detail) => (
               <span key={detail}>{detail}</span>
             ))}
@@ -214,7 +240,7 @@ function AccountRow({
                 shortName
               )
             }
-            aria-label={[heading, ...details].join(". ")}
+            aria-label={[heading, ...limits, ...details].join(". ")}
             render={link}
             onClick={() => {
               if (isMobile) setOpenMobile(false);

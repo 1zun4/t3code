@@ -107,7 +107,7 @@ const withoutProvider = (driver: LimitAccount["driver"], name: string) => {
   return name.startsWith(provider) && name.endsWith(")") ? name.slice(provider.length, -1) : name;
 };
 
-const cutAlike = (left: string, right: string) => left.slice(0, 8) === right.slice(0, 8);
+const cutAlike = (left: string, right: string) => left.slice(0, 16) === right.slice(0, 16);
 
 export interface AccountIdentity {
   readonly driver: LimitAccount["driver"];
@@ -195,6 +195,15 @@ export function usageWindows(account: LimitAccount, now: number) {
     }),
   };
 }
+
+const KIND_MINUTES: Partial<Record<LimitPoolWindow["kind"], number>> = {
+  weekly: 7 * 24 * 60,
+  monthly: 30 * 24 * 60,
+};
+
+export const windowMinutes = (account: LimitAccount, { id, kind }: LimitPoolWindow) =>
+  account.limits.windows.find((window) => window.id === id)?.windowDurationMins ??
+  KIND_MINUTES[kind];
 
 export const isStale = (account: LimitAccount, now: number) =>
   now - Date.parse(account.limits.checkedAt) > STALE_AFTER_MS;

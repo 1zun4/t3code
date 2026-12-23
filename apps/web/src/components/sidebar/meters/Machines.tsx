@@ -9,13 +9,7 @@ import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import type { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import {
-  ClockAlertIcon,
-  CpuIcon,
-  HardDriveIcon,
-  MemoryStickIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { ClockAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { formatBytes, formatFixed } from "../../../lib/formatBytes";
@@ -27,18 +21,17 @@ import {
 } from "../../../state/presentation";
 import { serverEnvironment } from "../../../state/server";
 import { IDLE_HOST_RESOURCES_ATOM } from "../../chat/ThreadDetailsMachineLoad";
-import { UsageRow, type UsageTone } from "../../chat/ThreadDetailsUsage";
+import { UsageRow } from "../../chat/ThreadDetailsUsage";
 import { EnvironmentMachineIcon } from "../../EnvironmentMachineIcon";
 import { Button } from "../../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../ui/popover";
 import { SidebarMenuItem, useSidebarMobile } from "../../ui/sidebar";
-import { fillTone, machineLoad, percentUsed } from "./machineLoad.logic";
-import { Cells, Meter, MeterRow, MeterSection } from "./MeterSection";
+import { machineLoad, percentUsed } from "./machineLoad.logic";
+import { Meter, MeterLine, MeterRow, MeterSection, meterTone } from "./MeterSection";
 
 const readSample = (result: AsyncResult.AsyncResult<HostResourcesSnapshot, unknown>) =>
   result._tag === "Success" ? result.value : null;
 
-const COLUMNS = { cpu: CpuIcon, memory: MemoryStickIcon, disk: HardDriveIcon };
 const OS_NAMES = { darwin: "macOS", linux: "Linux", windows: "Windows", unknown: null };
 
 type Load = ReturnType<typeof machineLoad>;
@@ -64,7 +57,6 @@ export function Machines({ live }: { readonly live: boolean }) {
     <MeterSection
       id="machines"
       title={gt`Machines`}
-      columns={COLUMNS}
       foldedAlert={
         strained ? (
           <TriangleAlertIcon
@@ -141,13 +133,21 @@ function MachineRow({
   const status = failed ? gt`Unavailable` : connectionStatus;
   const readings = load
     ? [
-        [gt({ context: "machine load row label" })`CPU`, load.cpuPercent, load.cpuTone] as const,
-        [
-          gt({ context: "machine load row label" })`Memory`,
-          load.memoryPercent,
-          load.memoryTone,
-        ] as const,
-        [gt({ context: "machine load row label" })`Disk`, load.diskPercent, load.diskTone] as const,
+        {
+          name: gt({ context: "machine load row label" })`CPU`,
+          label: gt({ context: "machine load row label" })`CPU`,
+          percent: load.cpuPercent,
+        },
+        {
+          name: gt({ context: "machine load row label" })`Memory`,
+          label: gt({ context: "machine load, five letters at most" })`RAM`,
+          percent: load.memoryPercent,
+        },
+        {
+          name: gt({ context: "machine load row label" })`Disk`,
+          label: gt({ context: "machine load, five letters at most" })`Disk`,
+          percent: load.diskPercent,
+        },
       ]
     : [];
   return (
@@ -163,32 +163,29 @@ function MachineRow({
                   icon={<EnvironmentMachineIcon kind={kind} className="size-3.5" />}
                   name={label}
                   muted={!connected || failed}
-                  status={load ? null : status}
+                  aside={load ? null : status}
                   alert={
                     load && failed ? (
                       <ClockAlertIcon className="size-3" />
-                    ) : load?.memoryTone || load?.diskTone ? (
+                    ) : load?.short ? (
                       <TriangleAlertIcon className="size-3 text-warning-foreground" />
                     ) : null
                   }
                   aria-label={[
                     label,
-                    ...readings.flatMap(([name, percent]) =>
+                    ...readings.flatMap(({ name, percent }) =>
                       percent === null ? [] : [gt`${{ label: name }}: ${{ value: `${percent}%` }}`],
                     ),
                     ...(status ? [status] : []),
                   ].join(". ")}
                 >
-                  <Cells>
-                    {readings.map(([name, percent, tone]) => (
-                      <Meter
-                        key={name}
-                        percent={percent}
-                        tone={tone}
-                        strong={!failed && tone !== null}
-                      />
-                    ))}
-                  </Cells>
+                  {load ? (
+                    <MeterLine muted={failed}>
+                      {readings.map(({ name, label, percent }) => (
+                        <Meter key={name} stacked label={label} percent={percent} />
+                      ))}
+                    </MeterLine>
+                  ) : null}
                 </MeterRow>
               }
             />
@@ -283,7 +280,7 @@ function LoadDetails({
       <UsageRow
         label={gt({ context: "machine load row label" })`CPU`}
         fill={load.cpuPercent}
-        tone={load.cpuTone}
+        tone={load.cpuPercent === null ? null : meterTone(load.cpuPercent)}
         muted
         value={load.cpuPercent === null ? cpus : `${load.cpuPercent}% · ${cpus}`}
         tooltip={cpus}
@@ -298,16 +295,12 @@ function LoadDetails({
         label={gt({ context: "machine load row label" })`Memory`}
         free={snapshot.availableMemoryBytes}
         total={snapshot.totalMemoryBytes}
-        tone={load.memoryTone}
       />
       {hostAvailableMemoryBytes !== undefined && hostTotalMemoryBytes ? (
         <FillRow
           label={gt({ context: "machine load row label" })`Host memory`}
           free={hostAvailableMemoryBytes}
           total={hostTotalMemoryBytes}
-          tone={fillTone(
-            percentUsed(hostTotalMemoryBytes - hostAvailableMemoryBytes, hostTotalMemoryBytes),
-          )}
         />
       ) : null}
       {swapFreeBytes !== undefined && swapTotalBytes ? (
@@ -315,7 +308,6 @@ function LoadDetails({
           label={gt({ context: "machine load row label" })`Swap`}
           free={swapFreeBytes}
           total={swapTotalBytes}
-          tone={null}
         />
       ) : null}
       {load.disks.map((disk, index) => (
@@ -324,7 +316,6 @@ function LoadDetails({
           label={index === 0 ? gt({ context: "machine load row label" })`Disk` : disk.displayName}
           free={disk.freeBytes}
           total={disk.totalBytes}
-          tone={disk.tone}
         />
       ))}
       {hostname && hostname !== label ? (
@@ -350,22 +341,21 @@ function FillRow({
   label,
   free,
   total,
-  tone,
 }: {
   readonly label: string;
   readonly free: number;
   readonly total: number;
-  readonly tone: UsageTone;
 }) {
   const gt = useGT();
   const used = total - free;
+  const percent = percentUsed(used, total);
   return (
     <UsageRow
       label={label}
-      fill={percentUsed(used, total)}
-      tone={tone}
+      fill={percent}
+      tone={meterTone(percent)}
       muted
-      value={`${formatBytes(used)} / ${formatBytes(total)}`}
+      value={`${percent}% · ${formatBytes(used)} / ${formatBytes(total)}`}
       tooltip={gt`${{ free: formatBytes(free) }} free of ${{ total: formatBytes(total) }}`}
     />
   );
