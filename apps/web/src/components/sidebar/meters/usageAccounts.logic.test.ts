@@ -13,6 +13,7 @@ import {
   identifyAccounts,
   isStale,
   usageWindows,
+  windowMinutes,
 } from "./usageAccounts.logic";
 
 const NOW = Date.parse("2026-09-03T12:00:00.000Z");
@@ -154,8 +155,8 @@ it("tells accounts of one provider apart where their names are cut", () => {
   const names = [
     ["claudeAgent", "Claude (nova@example.com)"],
     ["claudeAgent", "Claude (admin@atlas.example)"],
-    ["antigravity", "Antigravity (nova.lane.me@example.com)"],
-    ["antigravity", "Antigravity (nova.lane.business@example.com)"],
+    ["antigravity", "Antigravity (nova.lane.atlas.me@example.com)"],
+    ["antigravity", "Antigravity (nova.lane.atlas.business@example.com)"],
     ["codex", "Codex"],
     ["codex", "Codex"],
   ] as const;
@@ -172,8 +173,8 @@ it("tells accounts of one provider apart where their names are cut", () => {
   ).toEqual([
     ["nova@example.com", undefined, false],
     ["admin@atlas.example", undefined, false],
-    ["nova.lane.me@example.com", "ME", false],
-    ["nova.lane.business@example.com", "BE", false],
+    ["nova.lane.atlas.me@example.com", "ME", false],
+    ["nova.lane.atlas.business@example.com", "BE", false],
     ["Codex", undefined, true],
     ["Codex", undefined, true],
   ]);
@@ -225,6 +226,26 @@ describe("usageWindows", () => {
     ).quotas;
     expect([quota?.session?.usedPercent, quota?.period?.usedPercent]).toEqual([0, 40]);
   });
+});
+
+it("knows how long a window is when the provider does not say so", () => {
+  const monthly = {
+    id: "go_monthly",
+    kind: "monthly",
+    label: "Go monthly",
+    usedPercent: 92,
+  } as const;
+  const { accounts } = collectUsageAccounts(
+    machines({
+      studio: [
+        provider("opencode", "opencode", {
+          usageLimits: limits({ ...session(0), windowDurationMins: 300 }, monthly),
+        }),
+      ],
+    }),
+  );
+  const { all } = usageWindows(accounts[0]!, NOW);
+  expect(all.map((window) => windowMinutes(accounts[0]!, window))).toEqual([300, 43_200]);
 });
 
 it("calls limits stale once two checks in a row were missed", () => {

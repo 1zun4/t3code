@@ -22,34 +22,29 @@ describe("machineLoad", () => {
     expect(machineLoad(snapshot(), CALM_HOST_PRESSURE)).toMatchObject({
       cpuPercent: 12,
       memoryPercent: 50,
-      memoryTone: null,
       diskPercent: 40,
-      diskTone: null,
+      short: false,
     });
   });
 
-  it("warns about memory and about any disk from 90 percent", () => {
-    const load = machineLoad(
-      snapshot({
-        availableMemoryBytes: 3 * GB,
-        disks: [
-          { mount: "/", freeBytes: 600 * GB, totalBytes: 1000 * GB, isT3Storage: true },
-          { mount: "/data", freeBytes: 50 * GB, totalBytes: 1000 * GB },
-        ],
-      }),
-      undefined,
-    );
-    expect(load).toMatchObject({ memoryTone: "warning", diskPercent: 95, diskTone: "warning" });
+  it("runs short when memory or any disk is 90 percent full", () => {
+    expect(machineLoad(snapshot({ availableMemoryBytes: 3 * GB }), undefined).short).toBe(true);
+    const disks = [
+      { mount: "/", freeBytes: 600 * GB, totalBytes: 1000 * GB, isT3Storage: true },
+      { mount: "/data", freeBytes: 50 * GB, totalBytes: 1000 * GB },
+    ];
+    expect(machineLoad(snapshot({ disks }), undefined)).toMatchObject({
+      diskPercent: 95,
+      short: true,
+    });
   });
 
-  it("follows the pressure the server reports before anything is full", () => {
-    const load = machineLoad(snapshot(), {
-      ...CALM_HOST_PRESSURE,
-      memory: "severe",
-      disk: "elevated",
-    });
-    expect(load).toMatchObject({ cpuTone: null, memoryTone: "error", diskTone: "warning" });
-    expect(load.disks.map(({ tone }) => tone)).toEqual(["warning"]);
+  it("runs short when the server reports pressure before anything is full", () => {
+    const load = (pressure: object) =>
+      machineLoad(snapshot(), { ...CALM_HOST_PRESSURE, ...pressure });
+    expect(load({ memory: "severe" }).short).toBe(true);
+    expect(load({ disk: "elevated" }).short).toBe(true);
+    expect(load({ cpu: "severe" }).short).toBe(false);
   });
 
   it("keeps the volume of T3's data when no listed disk is that volume", () => {

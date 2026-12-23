@@ -76,7 +76,7 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-export function limitTone(left: number, ahead: boolean): UsageTone {
+function limitTone(left: number, ahead: boolean): UsageTone {
   if (left <= 10) return "error";
   if (left <= 20 || ahead) return "warning";
   return null;

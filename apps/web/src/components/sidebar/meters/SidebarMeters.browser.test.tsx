@@ -57,6 +57,7 @@ const account = (
         label: "Session",
         usedPercent: session,
         resetsAt: "2026-09-03T14:30:00.000Z",
+        windowDurationMins: 300,
       },
       { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: weekly },
     ],
@@ -183,6 +184,13 @@ describe("SidebarMeters", () => {
       "server. CPU: 78%. Memory: 92%. Disk: 40%",
       "laptop. Waiting for approval",
     ]);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Personal↻ 2h 30m5h58%7d39%",
+      "Work↻ 2h 30m5h100%7d62%",
+      "studioCPU23%RAM36%Disk71%",
+      "serverCPU78%RAM92%Disk40%",
+      "laptopWaiting for approval",
+    ]);
     await screen.getByRole("link", { name: /^Work/ }).click();
     expect(screen.router!.state.location.pathname).toBe("/usage");
   });
@@ -240,7 +248,7 @@ describe("SidebarMeters", () => {
     const details = page.getByRole("dialog");
     await expect.element(details).toBeVisible();
     test.setServerLoad(AsyncResult.success(load(78, 92, 40)));
-    await expect.element(details.getByText("29.4 GB / 32.0 GB")).toBeVisible();
+    await expect.element(details.getByText("92% · 29.4 GB / 32.0 GB")).toBeVisible();
     await expect
       .poll(() => details.element().getBoundingClientRect().bottom)
       .toBeLessThanOrEqual(window.innerHeight);
