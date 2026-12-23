@@ -1510,8 +1510,8 @@ interface ThreadTerminalDrawerProps {
 
 function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute right-2 top-2 z-20">
-      <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
+    <div className="pointer-events-none absolute right-2 top-2 z-20 pointer-coarse:relative pointer-coarse:inset-auto pointer-coarse:z-30 pointer-coarse:flex pointer-coarse:justify-end pointer-coarse:[@media(max-height:18rem)]:hidden">
+      <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs pointer-coarse:border-0 pointer-coarse:shadow-none">
         {children}
       </div>
     </div>
@@ -1540,7 +1540,11 @@ function TerminalActionButton({
         render={
           <button
             type="button"
-            className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
+            className={cn(
+              className,
+              "pointer-coarse:flex pointer-coarse:h-10 pointer-coarse:min-w-10 pointer-coarse:items-center pointer-coarse:justify-center pointer-coarse:border-0 pointer-coarse:[&_svg]:size-4",
+              disabled && "opacity-64 cursor-not-allowed",
+            )}
             onClick={disabled ? undefined : onClick}
             aria-label={label}
             aria-disabled={disabled}
@@ -1690,11 +1694,13 @@ function TerminalSidebarGroup({
       {showHeader && (
         <button
           type="button"
-          className={`flex h-[22px] w-full cursor-pointer items-center gap-1 rounded px-1.5 text-2xs ${
+          className={cn(
+            "flex h-[22px] w-full cursor-pointer items-center gap-1 rounded px-1.5 text-2xs pointer-coarse:h-10",
+            !isSplitGroup && "pointer-coarse:hidden",
             isGroupActive
               ? "bg-accent/50 text-foreground"
-              : "text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-          }`}
+              : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+          )}
           onClick={() => onActiveTerminalChange(groupActiveTerminalId)}
         >
           <GroupIcon className="size-3 shrink-0" />
@@ -1714,11 +1720,12 @@ function TerminalSidebarGroup({
           return (
             <div
               key={terminalId}
+              data-active-tab={isActive}
               onClick={(event) => {
                 if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
               }}
               className={cn(
-                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
+                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs pointer-coarse:h-10",
                 isActive
                   ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -2224,9 +2231,9 @@ export default function ThreadTerminalDrawer({
 
           {hasTerminalSidebar && (
             <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
-              <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
+              <div className="flex h-[22px] items-stretch justify-end border-b border-border/70 pointer-coarse:h-10">
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
-                <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
+                <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30 pointer-coarse:w-full pointer-coarse:[&>button]:min-w-0 pointer-coarse:[&>button]:flex-1">
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
                     className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${

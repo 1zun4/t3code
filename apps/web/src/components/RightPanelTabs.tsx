@@ -587,7 +587,7 @@ function RightPanelEmptyState(props: {
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60 pointer-coarse:h-11",
                     isHighlighted(action) &&
                       "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
@@ -641,7 +641,7 @@ function RightPanelEmptyState(props: {
                     role="button"
                     tabIndex={0}
                     aria-disabled="true"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
+                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50 pointer-coarse:h-11"
                   >
                     {actionIcon(action, "size-4")}
                     <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
@@ -1265,7 +1265,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs pointer-coarse:h-10 pointer-coarse:max-w-44 pointer-coarse:pr-3 pointer-coarse:data-[active-tab=false]:pl-3",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
@@ -1833,7 +1833,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         render={
                           <Button
                             aria-label={gt`Add panel surface`}
-                            className="shrink-0"
+                            className="shrink-0 pointer-coarse:mr-2"
                             size="icon-xs"
                             variant="ghost-muted"
                           />
@@ -1919,7 +1919,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           </ScrollArea>
           {tabScrollState.hasOverflow ? (
             <div
-              className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
+              className="flex shrink-0 items-center gap-0.5 pointer-coarse:hidden [-webkit-app-region:no-drag]"
               role="group"
               aria-label={gt`Scroll panel tabs`}
             >
