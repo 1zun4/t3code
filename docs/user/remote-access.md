@@ -112,7 +112,7 @@ A thread can move to a linked machine with its conversation and its files. Choos
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. The thread moves when the agent's reply ends. Sending a message before then cancels the move. The card can also link a machine this app is connected to.
 
-Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. The end of this section lists what applies otherwise.
+Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine with a single agent continues every thread with that one. The end of this section lists what applies otherwise.
 
 - **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. On mobile, stop the reply first.
 - **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.

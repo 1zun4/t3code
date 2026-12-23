@@ -251,6 +251,17 @@ it.live("a thread goes on with the account that is signed in there", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a machine with a single provider takes threads of every other one", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith({}, { account: "cloud", driver: "acpRegistry" });
+    const handoff = yield* laptop.handoff;
+    const { state } = yield* handoff.start({ threadId, environmentId: box.environmentId });
+    expect(state).toBe("departed");
+    const [landed] = yield* threadsOn(box);
+    expect(landed?.modelSelection.instanceId).toBe("cloud");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a login that ended since the last look is noticed before anything is sent", () =>
   Effect.gen(function* () {
     const { laptop, box } = yield* shopWith({}, { signedInUntilChecked: true });

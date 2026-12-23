@@ -95,10 +95,10 @@ const make = Effect.gen(function* () {
   const provider: Destination["Service"]["provider"] = Effect.fn("Destination.provider")(
     function* (driver, instanceId, options) {
       const usable = (providers: ReadonlyArray<ServerProvider>) => {
-        const ready = providers.filter(
+        const enabled = providers.filter((candidate) => candidate.enabled);
+        const own = enabled.filter((candidate) => candidate.driver === driver);
+        const ready = (own.length === 0 && enabled.length === 1 ? enabled : own).filter(
           (candidate) =>
-            candidate.driver === driver &&
-            candidate.enabled &&
             candidate.installed &&
             isProviderAvailable(candidate) &&
             (candidate.status === "ready" || candidate.status === "warning") &&
