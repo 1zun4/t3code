@@ -41,6 +41,8 @@ Your agents run wherever the T3 Code server runs (desktop, server, or VPS). Run 
 
 Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code) app and connect it to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
+The web app also works in the phone's browser. On Android, Back closes the menu, dialog, image preview or panel on top before it returns to the previous page.
+
 ## Why does T3 Connect keep disconnecting?
 
 Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.

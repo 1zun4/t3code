@@ -142,6 +142,17 @@ describe("remoteFallbackEditors", () => {
       }),
     ).toEqual(["vscode"]);
   });
+
+  it("offers none on an Android tablet that asks for desktop sites", () => {
+    expect(
+      remoteFallbackEditors({
+        userAgent:
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        platform: "Linux armv81",
+        maxTouchPoints: 5,
+      }),
+    ).toEqual([]);
+  });
 });
 
 describe("buildRemoteOpenUrl", () => {

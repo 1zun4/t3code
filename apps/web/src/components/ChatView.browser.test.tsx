@@ -29,6 +29,7 @@ import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { androidBrowser, pressBack } from "../../test/androidBack";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -1086,6 +1087,37 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+it("Android's Back leads from a subagent in the panel to the list and then out of the panel", async () => {
+  using _android = androidBrowser();
+  const parent = threadWithHistory("thread-parent", 1);
+  const child = { ...threadWithHistory("thread-child", 1), providerSubagentOf: parent.id };
+  using _environment = installFakeEnvironment([parent, child]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(390, 844);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, parent.id), "subagents"),
+  );
+  const panel = page.getByRole("dialog", { name: "Workspace panel" });
+  const backToList = panel.getByRole("button", { name: "Back to subagents" });
+
+  await panel.getByRole("button", { name: /^Thread thread-child/ }).click();
+  await expect.element(backToList).toBeVisible();
+  await pressBack();
+  await expect.element(backToList).not.toBeInTheDocument();
+  await expect.element(panel).toBeVisible();
+  await pressBack();
+  await expect.element(panel).not.toBeInTheDocument();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

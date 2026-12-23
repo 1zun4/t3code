@@ -12,6 +12,11 @@ Don't style a raw `<button>`, `<input>`, `<select>`, or `<textarea>` to look lik
 primitive provides. Raw elements are right when the element isn't that control: semantic rows, tabs,
 resize handles, swatches, editor surfaces, anything whose behavior or geometry differs by design.
 
+Android's Back closes the layer that opened last. Dialogs, sheets and popups from `components/ui`
+take part on their own. Any other layer calls
+[`useCloseOnBack`](../../apps/web/src/hooks/useCloseOnBack.ts) while it is open, or Back leaves the
+page under it.
+
 ## Styles
 
 Style with Tailwind classes in the component that renders the element.

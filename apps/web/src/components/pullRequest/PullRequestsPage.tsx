@@ -114,7 +114,9 @@ import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { useCloseOnBack } from "~/hooks/useCloseOnBack";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { copyActiveReference } from "~/lib/copyThreadReference";
@@ -1245,6 +1247,8 @@ export function PullRequestsPage() {
     useRightPanelStore.getState().show(rightPanelRef);
     selectSurfaceInUrl(selectedPullRequestSurface);
   };
+  const narrow = useRightPanelSheetLayout();
+  useCloseOnBack(rightPanelMaximized || (rightPanelState.isOpen && narrow), toggleRightPanel);
 
   const unavailableProjects = new Map(
     listErrors.map(

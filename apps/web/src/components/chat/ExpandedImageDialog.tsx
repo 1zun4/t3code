@@ -270,10 +270,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           eventDetails.cancel();
           return;
         }
-        // While drawing, Escape cancels the drawing and nothing else closes the preview.
+        // While drawing, Escape or Back cancels the drawing and nothing else closes the preview.
         if (editing) {
           eventDetails.cancel();
-          if (eventDetails.reason === "escape-key") cancelEdit();
+          if (eventDetails.reason === "escape-key" || eventDetails.reason === "imperative-action")
+            cancelEdit();
           return;
         }
         close();
