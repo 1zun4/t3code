@@ -1,10 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import {
+  asked,
   createThread,
   idle,
   layerTestHost,
@@ -12,7 +13,7 @@ import {
   threadId,
   write,
 } from "../cargo/Cargo.testkit.ts";
-import { copiedTo, eventually, keptOn, makeRunning } from "./kept.testkit.ts";
+import { copiedTo, eventually, keptOn, makePair, makeRunning } from "./kept.testkit.ts";
 
 it.live("a message queued while its thread works is copied soon, with what is attached", () =>
   Effect.gen(function* () {
@@ -74,4 +75,42 @@ it.live(
         (found): found is NonNullable<typeof found> => found?.remaining === 0,
       );
     }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("files and session travel only for a thread that worked in the last 14 days", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makePair({ laptop: { settings: { mainServer: null } } });
+    yield* laptop.linkTo(box);
+    const now = yield* DateTime.now;
+    const askedAgo = Effect.fnUntraced(function* (days: number) {
+      const id = ThreadId.make(`thread:${days}`);
+      yield* asked(laptop, "project:shop", null, id);
+      const { runs } = yield* laptop.orchestrator.getThreadProjection(id);
+      const requestedAt = DateTime.subtract(now, { days });
+      yield* laptop.sink.write({
+        events: [
+          {
+            id: EventId.make(`event:${days}`),
+            type: "run.updated",
+            threadId: id,
+            runId: runs[0]!.id,
+            providerInstanceId: runs[0]!.providerInstanceId,
+            occurredAt: now,
+            payload: { ...runs[0]!, requestedAt },
+          },
+        ],
+      });
+      return id;
+    });
+    const lately = yield* askedAgo(13);
+    const before = yield* askedAgo(15);
+    yield* laptop.choose(box.environmentId);
+    expect(yield* copiedTo(box, laptop, undefined, lately)).toMatchObject({ isWhole: true });
+    expect((yield* keptOn(box, laptop, lately))?.folder).not.toBeNull();
+    expect(yield* copiedTo(box, laptop, undefined, before)).toMatchObject({
+      isWhole: false,
+      folder: null,
+      session: null,
+    });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

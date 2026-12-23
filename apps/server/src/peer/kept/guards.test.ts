@@ -20,9 +20,14 @@ import {
   copiedMachine,
   copiedTo,
   isHeld,
+  eventually,
+  keptOn,
   landedOn,
   makeCopied,
+  makePair,
   makeRunning,
+  minutesAhead,
+  recordOf,
   relayTo,
 } from "./kept.testkit.ts";
 import * as Wire from "./Wire.ts";
@@ -81,7 +86,8 @@ it.live("a link revoked after the goodbye wakes nothing", () =>
     yield* waking.part(other.environmentId, {
       at: "2026-12-01T00:00:00.000Z",
       boot: "boot",
-      threads: [{ threadId: later, parentThreadId: null, isBehind: false, newer: null }],
+      threads: [{ threadId: later, isBehind: false, newer: null }],
+      children: [],
     });
     const there = yield* landedOn(box, other, later);
     yield* idle(box, there);
@@ -115,5 +121,76 @@ it.live("a copy that names another machine is not stored", () =>
     const refused = yield* Effect.flip(sealFor(EnvironmentId.make("environment-other")));
     expect(refused.message).toBe("This copy belongs to another machine.");
     expect((yield* sealFor(laptop.environmentId)).threadId).toBe(threadId);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("nothing is sent over a link that has less than full access", () =>
+  Effect.gen(function* () {
+    const sent: Array<string> = [];
+    const { laptop, box } = yield* makePair({
+      laptop: {
+        onRequest: ({ url }) =>
+          Effect.sync(() => void (url.includes(Wire.ROUTE) && sent.push(url))),
+      },
+    });
+    yield* laptop.linkTo(box, "auto");
+    yield* asked(laptop, "project:shop");
+    const status = yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> =>
+        found?.problem?.includes("full access") === true,
+    );
+    yield* laptop.stop;
+    expect(sent).toEqual([]);
+    expect(status.problem).toContain("The link to Box needs full access");
+    yield* laptop.linkTo(box);
+    yield* laptop.restart;
+    yield* copiedTo(box, laptop);
+    expect(sent.length).toBeGreaterThan(0);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a settings file that cannot be read leaves the copies and the copying as they are", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied();
+    const { lastContactAt } = yield* copiedMachine(box, laptop);
+    yield* laptop.choose(null, '{ "mainServer": "environ');
+    yield* copiedMachine(box, laptop, (machine) => machine.lastContactAt > lastContactAt);
+    expect(yield* keptOn(box, laptop)).toBeDefined();
+    yield* send(laptop, "and why only on Mondays?");
+    const { stamp } = yield* copiedTo(box, laptop, (entry) => entry.stamp > lastContactAt);
+    yield* laptop.choose(null, JSON.stringify({ mainServer: box.environmentId }));
+    yield* copiedMachine(box, laptop, (machine) => machine.lastContactAt > stamp);
+    expect(yield* keptOn(box, laptop)).toBeDefined();
+    yield* laptop.choose(null);
+    yield* eventually(keptOn(box, laptop), (entry): entry is undefined => entry === undefined);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("the copies of a revoked link are deleted after an hour, and not before", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { root, repo, laptop, box } = yield* makeCopied();
+    const other = yield* makeMachine("Other", root, {
+      projects: [projectAt("project:shop", repo, { title: "Shop" })],
+      settings: { mainServer: box.environmentId },
+      rhythm: { afterRun: "50 millis", beat: "200 millis" },
+    });
+    yield* other.linkTo(box);
+    yield* asked(other, "project:shop");
+    yield* copiedTo(box, other);
+    const revoked = Effect.fnUntraced(function* (machine: typeof laptop, minutes: number) {
+      yield* machine.stop;
+      const { sessionId } = yield* copiedMachine(box, machine);
+      yield* box.auth.revokeSession(AuthSessionId.make(sessionId)).pipe(minutesAhead(minutes));
+      return fileSystem.exists((yield* recordOf(box, machine)).root);
+    });
+    const before = yield* revoked(laptop, 0);
+    const lately = yield* revoked(other, 2);
+    yield* box.restart.pipe(minutesAhead(61));
+    yield* eventually(before, (found): found is false => !found);
+    expect(yield* lately).toBe(true);
+    yield* box.restart.pipe(minutesAhead(63));
+    yield* eventually(lately, (found): found is false => !found);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

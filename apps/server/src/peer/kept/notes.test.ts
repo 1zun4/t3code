@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { idle, layerTestHost, noteOn, send, threadId } from "../cargo/Cargo.testkit.ts";
-import { copiedMachine, copiedTo, landedOn, makeRunning, recordOf } from "./kept.testkit.ts";
+import {
+  copiedMachine,
+  copiedTo,
+  landedOn,
+  makeRunning,
+  recordOf,
+  relayTo,
+} from "./kept.testkit.ts";
 
 it.live("the request and what was said after the last copy travel with the goodbye", () =>
   Effect.gen(function* () {
@@ -16,11 +23,38 @@ it.live("the request and what was said after the last copy travel with the goodb
     const { landed } = yield* copiedTo(box, laptop, (entry) => entry.landed !== null);
     const there = yield* idle(box, landed!.threadId);
     const said = there.messages.map(({ text }) => text);
+    expect(yield* noteOn(box)).toContain(`The conversation is from ${landed!.knownUntil}.`);
     expect(said).toContain("(Attached on the other machine: 1.png)");
     expect(said).toContain("and mind the clock\n\n(Attached on the other machine: 2.png)");
     expect((yield* noteOn(box)).split("Said since your session was saved")[1]).toMatch(
       /^ \([^)]+\):\n\nUser: LAPTOP_QUESTION[^\n]+\n\nUser: \(Attached[^)]+1.png\)\n\nUser: and mind the clock\n\n\(Attached[^)]+2.png\)/,
     );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("what was said last arrives although the machine did not hear of its last copy", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    const { laptop, box } = yield* makeRunning(
+      { laptop: { rhythm: { whileRunning: "1 hour" } } },
+      (main) =>
+        relayTo(
+          main,
+          () => Effect.void,
+          (url) => Effect.sync(() => !(isCut && url.endsWith("/seal"))),
+        ),
+    );
+    isCut = true;
+    yield* send(laptop, "then fix the logout", true);
+    yield* copiedTo(box, laptop, ({ waiting }) => waiting.length > 0);
+    yield* send(laptop, "and tell me when", true);
+    yield* laptop.stop;
+    const { messages } = yield* idle(box, yield* landedOn(box, laptop));
+    expect(messages.map(({ text }) => text).slice(1, 3)).toEqual([
+      "then fix the logout",
+      "and tell me when",
+    ]);
+    expect(yield* noteOn(box)).not.toContain("more was said after that");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

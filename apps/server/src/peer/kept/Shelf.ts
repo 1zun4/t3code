@@ -61,6 +61,7 @@ const Entry = Schema.Struct({
       threadId: ThreadId,
       projectId: ProjectId,
       knownUntil: IsoDateTime,
+      isReading: Schema.Boolean,
     }),
   ),
 });

@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   IsoDateTime,
   ModelSelection,
   NonNegativeInt,
@@ -25,7 +26,7 @@ export const Hello = Schema.Struct({
     Schema.Struct({
       threadId: ThreadId,
       copy: Cargo.MoveId,
-      outcome: Schema.Literals(["moved", "both"]),
+      outcome: Schema.Literals(["moved", "both", "deleted"]),
     }),
   ),
 });
@@ -37,7 +38,7 @@ export const Welcome = Schema.Struct({
     Schema.Union([
       Schema.Struct({ state: Schema.Literals(["released", "working"]), threadId: ThreadId }),
       Schema.Struct({
-        state: Schema.Literal("moved"),
+        state: Schema.Literals(["moved", "deleted"]),
         threadId: ThreadId,
         copy: Cargo.MoveId,
         movedTo: ThreadId,
@@ -114,15 +115,21 @@ export const Goodbye = Schema.Struct({
   threads: Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
-      parentThreadId: Schema.NullOr(ThreadId),
       isBehind: Schema.Boolean,
       newer: Schema.NullOr(
         Schema.Struct({
-          stamp: Schema.String,
           position: NonNegativeInt,
           messages: Schema.Array(OrchestratorMcpImportedMessage),
         }),
       ),
+    }),
+  ),
+  children: Schema.Array(
+    Schema.Struct({
+      parentThreadId: ThreadId,
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      title: Schema.String,
     }),
   ),
 });

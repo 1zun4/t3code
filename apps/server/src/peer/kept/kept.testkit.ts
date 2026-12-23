@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 
 import { EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -35,6 +36,18 @@ export const eventually = <A, E, R, B extends A>(
     Effect.retry(Schedule.spaced("50 millis")),
     Effect.timeout("30 seconds"),
     Effect.orDie,
+  );
+
+export const minutesAhead = (minutes: number) =>
+  Effect.provideServiceEffect(
+    Clock.Clock,
+    Effect.map(Clock.Clock, (clock) => {
+      const ahead = minutes * 60_000;
+      return Object.assign(Object.create(clock) as Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead,
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead),
+      });
+    }),
   );
 
 export const keptOn = (box: Machine, laptop: Machine, id = threadId) =>

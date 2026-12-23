@@ -4,30 +4,24 @@ import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   type EnvironmentId,
-  isOrchestrationV2WorkActive,
   linkOriginIsFenced,
   type OrchestrationV2ThreadHandoff,
   OrchestratorMcpImportedMessage,
   type ThreadId,
 } from "@t3tools/contracts";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import * as MainServer from "./MainServer.ts";
-import { leaveNotice, wentOnInBoth } from "./notice.ts";
+import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
 import * as Wire from "./Wire.ts";
-
-export interface Sent {
-  readonly stamp: string;
-  readonly marks: ReadonlyArray<string> | null;
-}
 
 export const markOf = ({ role, text }: OrchestratorMcpImportedMessage) =>
   `${role}:${NodeCrypto.hash("sha256", text, "base64")}`;
@@ -56,33 +50,54 @@ const setHandoff = Effect.fn("Parting.setHandoff")(function* (
   });
 });
 
+const unfinished = { subagentStatuses: ["pending", "running", "waiting"] } as const;
+
 const leaving = Effect.gen(function* () {
   const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const found = new Map<ThreadId, ThreadId | null>();
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const own = yield* environment.getEnvironmentId;
+  const found = new Set<ThreadId>();
+  const children = new Map<ThreadId, Wire.Goodbye["children"][number]>();
   const pending = (yield* recovery.continuations).map(({ threadId }) => threadId);
   for (const threadId of pending) {
     if (found.has(threadId)) continue;
-    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    const { thread, subagents } = yield* threads.getThreadRecords(
+      threadId,
+      ["subagents"],
+      unfinished,
+    );
     const { parentThreadId, relationshipToParent } = thread.lineage;
     const parent = relationshipToParent === "subagent" ? parentThreadId : null;
     if (parent !== null) {
-      const { subagents } = yield* threads.getThreadRecords(parent, ["subagents"], {
+      const { subagents: awaited } = yield* threads.getThreadRecords(parent, ["subagents"], {
+        ...unfinished,
         subagentChildThreadIds: [threadId],
       });
-      const isAwaited = subagents.some(
-        ({ status }) => status !== "idle" && isOrchestrationV2WorkActive(status),
-      );
-      if (isAwaited) pending.push(parent);
+      if (awaited.length > 0) pending.push(parent);
     }
     const isMoving = thread.handoff !== undefined && thread.handoff.state !== "failed";
     const isFenced = thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin);
-    if (!isMoving && !isFenced) found.set(threadId, parent);
+    if (isMoving || isFenced) continue;
+    found.add(threadId);
+    for (const { childThreadId, origin, prompt, remoteChild, title } of subagents) {
+      const there = remoteChild?.threadId ?? childThreadId;
+      if (origin !== "app_owned" || there === null) continue;
+      children.set(there, {
+        parentThreadId: threadId,
+        environmentId: remoteChild?.environmentId ?? own,
+        threadId: there,
+        title: title ?? prompt.trim().slice(0, 120),
+      });
+    }
   }
-  return found;
+  return { found, children: [...children.values()] };
 });
 
-const newerThan = ({ marks }: Sent, now: ReadonlyArray<OrchestratorMcpImportedMessage>) => {
+const newerThan = (
+  marks: ReadonlyArray<string> | null,
+  now: ReadonlyArray<OrchestratorMcpImportedMessage>,
+) => {
   if (marks === null) return { position: 0, messages: now };
   let position = 0;
   while (
@@ -127,8 +142,9 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
     copy,
     knownUntil,
     movedTo,
+    state,
     threadId,
-  }: Extract<Wire.Welcome["threads"][number], { readonly state: "moved" }>,
+  }: Extract<Wire.Welcome["threads"][number], { readonly copy: string }>,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { thread, messages, runs } = yield* threads.getThreadRecords(threadId, [
@@ -143,6 +159,14 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
     (startedAt < since &&
       runs.some(({ completedAt, status }) => completedAt === null && status !== "queued"));
   const isHeld = handoff?.state === "departing" && handoff.held === true;
+  if (state === "deleted") {
+    if (!isMoved && !isHeld) return { threadId, copy, outcome: "deleted" as const };
+    yield* leaveNotice(
+      threadId,
+      `kept:${copy}`,
+      `This thread went on on ${label} and was deleted there. Here it is as it was before. Send a message to continue.`,
+    );
+  }
   if (!isMoved && wentOn && !isHeld) {
     yield* leaveNotice(
       threadId,
@@ -160,7 +184,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
       threadId: movedTo,
     });
   }
-  return { threadId, copy, outcome: "moved" as const };
+  return { threadId, copy, outcome: state };
 });
 
 const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId) {
@@ -176,9 +200,16 @@ const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId
   yield* leaveNotice(
     threadId,
     `kept:${handoff.handoffId}`,
-    `This task went on on ${handoff.label}: ${formatThreadLink(handoff, thread.title)} (thread ${handoff.threadId} in environment ${handoff.environmentId}). Its result does not come here. Read it there with t3_thread_read.`,
+    `This task went on on ${handoff.label}: ${placeOf(handoff, thread.title)}. Its result does not come here. Read it there with t3_thread_read.`,
   );
   yield* threads.recoverDelegatedTask(threadId, { sourceRunId: last.id });
+});
+
+const giveBack = Effect.fn("Parting.giveBack")(function* (threadId: ThreadId, copy: string) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { thread } = yield* threads.getThreadRecords(threadId, []);
+  if (thread.handoff?.handoffId !== copy) return;
+  yield* setHandoff(threadId, `${copy}:back`, "departed", null);
 });
 
 export const settle = Effect.fn("Parting.settle")(function* (
@@ -191,7 +222,7 @@ export const settle = Effect.fn("Parting.settle")(function* (
   for (const one of welcome.threads) {
     if (one.state === "working") continue;
     yield* Effect.gen(function* () {
-      if (one.state === "moved") {
+      if ("copy" in one) {
         settled.push(yield* settleOne(main, label, startedAt, one));
         return;
       }
@@ -203,7 +234,11 @@ export const settle = Effect.fn("Parting.settle")(function* (
   }
   yield* Effect.forEach(
     settled,
-    ({ threadId }) => tellParent(threadId).pipe(Effect.ignoreCause({ log: true })),
+    ({ copy, outcome, threadId }) =>
+      tellParent(threadId).pipe(
+        Effect.andThen(outcome === "deleted" ? giveBack(threadId, copy) : Effect.void),
+        Effect.ignoreCause({ log: true }),
+      ),
     { discard: true },
   );
   return settled;
@@ -212,18 +247,18 @@ export const settle = Effect.fn("Parting.settle")(function* (
 export const goodbye = Effect.fn("Parting.goodbye")(function* (
   main: EnvironmentId,
   boot: string,
-  sentOf: (threadId: ThreadId) => Sent | undefined,
+  sentOf: (threadId: ThreadId) => ReadonlyArray<string> | null | undefined,
 ) {
   const handoffs = yield* ThreadHandoff.ThreadHandoff;
   const random = yield* SecureRandom.SecureRandom;
   const parting = Effect.gen(function* () {
-    const found = yield* leaving;
+    const { found, children } = yield* leaving;
     let room = NEWER_BYTES;
     const named: Array<Wire.Goodbye["threads"][number]> = [];
-    for (const [threadId, parentThreadId] of found) {
+    for (const threadId of found) {
       const sent = sentOf(threadId);
       if (sent === undefined) {
-        named.push({ threadId, parentThreadId, isBehind: true, newer: null });
+        named.push({ threadId, isBehind: true, newer: null });
         continue;
       }
       const now = yield* handoffs.transcript(threadId);
@@ -232,16 +267,11 @@ export const goodbye = Effect.fn("Parting.goodbye")(function* (
       const bytes = isCurrent ? 0 : Buffer.byteLength(encodeMessages(newer.messages));
       const fits = bytes <= room;
       if (fits) room -= bytes;
-      named.push({
-        threadId,
-        parentThreadId,
-        isBehind: !fits,
-        newer: fits && !isCurrent ? { stamp: sent.stamp, ...newer } : null,
-      });
+      named.push({ threadId, isBehind: !fits, newer: fits && !isCurrent ? newer : null });
     }
-    return named;
+    return { named, children };
   });
-  const [server, named] = yield* Effect.all([MainServer.connect(main), parting], {
+  const [server, { named, children }] = yield* Effect.all([MainServer.connect(main), parting], {
     concurrency: 2,
   }).pipe(Effect.timeout("1500 millis"));
   if (named.length === 0) return [];
@@ -266,7 +296,7 @@ export const goodbye = Effect.fn("Parting.goodbye")(function* (
   );
   if (held.length === 0) return [];
   const at = DateTime.formatIso(yield* DateTime.now);
-  const body = yield* encodeGoodbye({ at, boot, threads: held });
+  const body = yield* encodeGoodbye({ at, boot, threads: held, children });
   const { accepted } = yield* server.post("goodbye", body).pipe(
     Effect.flatMap(decodeFarewell),
     Effect.timeout("2 seconds"),

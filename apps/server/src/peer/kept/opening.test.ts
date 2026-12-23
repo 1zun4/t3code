@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { type AuthSessionId, CommandId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -17,7 +19,15 @@ import {
   threadsOn,
   until,
 } from "../cargo/Cargo.testkit.ts";
-import { copiedTo, eventually, keptOn, makeCopied, makePair, recordOf } from "./kept.testkit.ts";
+import {
+  copiedTo,
+  eventually,
+  keptOn,
+  makeCopied,
+  makePair,
+  minutesAhead,
+  recordOf,
+} from "./kept.testkit.ts";
 
 const opened = Effect.fnUntraced(function* (options?: Parameters<typeof makeCopied>[0]) {
   const pair = yield* makeCopied(options);
@@ -35,9 +45,10 @@ it.live("a copy opens as a readable thread, and one that was only read goes away
     expect(thread.messages.map(({ text }) => text)).toEqual([
       "LAPTOP_QUESTION: why does the login test flake?",
       expect.stringMatching(
-        /^This is a copy of a thread from Laptop, as it was on \d+ \w+ \d{4}, \d\d:\d\d UTC\. Its files are from \d+ /,
+        /^This is a copy of a thread from Laptop, as it was on \d+ \w+ \d{4}, \d\d:\d\d:\d\d UTC\. Its files are from \d+ /,
       ),
     ]);
+    expect(thread.turnItems.at(-1)).toMatchObject({ type: "assistant_message", delivery: "async" });
     expect(thread.messages[1]?.createdAt).toEqual(thread.messages[0]?.createdAt);
     expect(yield* waking.machines).toMatchObject([{ label: "Laptop", away: true, threadCount: 1 }]);
     expect(yield* waking.threads(laptop.environmentId)).toMatchObject([
@@ -100,7 +111,7 @@ it.live("no copy opens while its machine answers or after its link was revoked",
     });
     const waking = yield* box.waking;
     const refused = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
-    expect(refused.message).toMatch(/^Laptop answered a moment ago\./);
+    expect(refused.message).toMatch(/^Laptop may still be running\./);
     const machine = yield* Effect.flatMap(box.shelf, (shelf) =>
       shelf.machine(laptop.environmentId),
     );
@@ -113,6 +124,23 @@ it.live("no copy opens while its machine answers or after its link was revoked",
       (found): found is NonNullable<typeof found> => found !== null && found.problem !== null,
     );
     expect(status.problem).toContain("Link it again");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a main server that was off gives its machines time to answer before they are away", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied({
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "2 minutes" } },
+    });
+    yield* laptop.stop;
+    yield* box.restart.pipe(minutesAhead(5));
+    const waking = yield* box.waking;
+    expect(yield* waking.machines.pipe(minutesAhead(6))).toMatchObject([{ away: false }]);
+    const refused = yield* waking
+      .open(laptop.environmentId, threadId)
+      .pipe(Effect.flip, minutesAhead(6));
+    expect(refused.message).toMatch(/^Laptop may still be running\./);
+    expect(yield* waking.machines.pipe(minutesAhead(8))).toMatchObject([{ away: true }]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -146,16 +174,44 @@ it.live("trying a copy again reuses the project the first try made", () =>
     yield* laptop.stop;
     yield* fileSystem.remove((yield* recordOf(box, laptop)).folder);
     const waking = yield* box.waking;
-    const leaving = { threadId, parentThreadId: null, isBehind: false, newer: null };
     yield* waking.part(laptop.environmentId, {
       at: "2026-12-01T00:00:00.000Z",
       boot: "boot",
-      threads: [leaving],
+      threads: [{ threadId, isBehind: false, newer: null }],
+      children: [],
     });
     const { problem } = yield* copiedTo(box, laptop, (entry) => entry.problem !== null);
     expect(problem).toBe("It could not go on here.");
     yield* waking.open(laptop.environmentId, threadId);
     const folders = yield* box.projectFolders;
     expect(folders.filter((folder) => folder.startsWith(taken))).toEqual([`${taken}-2`]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a machine that answers while its copy is being opened keeps its thread", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const checked = yield* Deferred.make<void>();
+    const { laptop, box } = yield* makeCopied({
+      box: {
+        pauses: { beforeWaking: "1 minute", untilAway: "2 seconds" },
+        onProviderCheck: Deferred.succeed(checking, undefined).pipe(
+          Effect.andThen(Deferred.await(checked)),
+        ),
+      },
+    });
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    yield* eventually(waking.machines, (found): found is typeof found => found[0]?.away === true);
+    const opening = yield* Effect.forkScoped(
+      Effect.flip(waking.open(laptop.environmentId, threadId)),
+    );
+    yield* Deferred.await(checking);
+    yield* laptop.restart;
+    yield* eventually(waking.machines, (found): found is typeof found => found[0]?.away === false);
+    yield* Deferred.succeed(checked, undefined);
+    expect((yield* Fiber.join(opening)).message).toMatch(/^Laptop may still be running\./);
+    expect(yield* threadsOn(box)).toEqual([]);
+    expect((yield* keptOn(box, laptop))?.landed).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

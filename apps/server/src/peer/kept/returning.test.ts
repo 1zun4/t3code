@@ -144,3 +144,33 @@ it.live("a held thread goes on where it was only after its main server refused f
     yield* wentOnHere(laptop);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
+
+it.live("a thread that kept working while its main server heard nothing stays open", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    const { laptop, box } = yield* makeRunning({
+      laptop: {
+        onRequest: ({ url }) =>
+          isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void,
+      },
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "1 second" } },
+    });
+    isCut = true;
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* eventually(
+      waking.open(laptop.environmentId, threadId).pipe(Effect.orElseSucceed(() => null)),
+      (found): found is NonNullable<typeof found> => found !== null,
+    );
+    yield* send(box, "go on", false, there);
+    yield* idle(box, there);
+    isCut = false;
+    const here = yield* until(
+      laptop,
+      threadId,
+      (found) => noticesIn(found).length > 0 || found.thread.handoff !== undefined,
+    );
+    expect(here.thread.handoff).toBeUndefined();
+    expect(here.runs).toMatchObject([{ status: "running" }]);
+    yield* until(box, there, (found) => noticesIn(found).length === 1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

@@ -72,6 +72,7 @@ import * as ThreadImportService from "../../orchestration-v2/ThreadImportService
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as AuthSessions from "../../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -456,7 +457,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       ),
       Layer.provideMerge(layerHandoff),
       Layer.provide(layerSupport),
-      Layer.provide(layerEnvironment),
+      Layer.provide(Layer.merge(layerEnvironment, ManagedPolicy.layerTest())),
       Layer.provide(layerCore),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(layerClient),
@@ -554,8 +555,12 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     handoff: Effect.sync(() => current.handoff),
     forwarding: Effect.sync(() => current.forwarding),
     copying: Effect.suspend(() => current.copying.status),
-    choose: (mainServer: EnvironmentId | null) =>
-      Context.get(core, ServerSettings.ServerSettingsService).updateSettings({ mainServer }),
+    choose: (mainServer: EnvironmentId | null, file = JSON.stringify({ mainServer })) =>
+      write(path.join(home, "t3", "userdata", "settings.json"), file).pipe(
+        Effect.andThen(
+          Context.get(core, ServerSettings.ServerSettingsService).updateSettings({ mainServer }),
+        ),
+      ),
     waking: Effect.sync(() => current.waking),
     shelf: Effect.sync(() => current.shelf),
     stop: Effect.suspend(() => current.stop),

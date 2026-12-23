@@ -57,7 +57,7 @@ it.live("a machine that stops before it could report that both went on does so l
 );
 
 const leaving = { isBehind: false, newer: null };
-const goodbye = { at: "2026-12-01T00:00:00.000Z", boot: "boot" };
+const goodbye = { at: "2026-12-01T00:00:00.000Z", boot: "boot", children: [] };
 
 it.live("a thread that could not be written down is not woken, and later woken once", () =>
   Effect.gen(function* () {
@@ -73,8 +73,8 @@ it.live("a thread that could not be written down is not woken, and later woken o
     yield* waking.part(laptop.environmentId, {
       ...goodbye,
       threads: [
-        { ...leaving, threadId, parentThreadId: null },
-        { ...leaving, threadId: other, parentThreadId: null },
+        { ...leaving, threadId },
+        { ...leaving, threadId: other },
       ],
     });
     const there = yield* landedOn(box, laptop, other);
@@ -87,7 +87,7 @@ it.live("a thread that could not be written down is not woken, and later woken o
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("a parent woken on a second try is told where its child went on", () =>
+it.live("a parent woken on a second try is told where its children went on", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const child = ThreadId.make("thread:child");
@@ -98,11 +98,16 @@ it.live("a parent woken on a second try is told where its child went on", () =>
     const { messages } = yield* recordOf(box, laptop);
     yield* fileSystem.rename(messages, `${messages}.aside`);
     const waking = yield* box.waking;
+    const own = { parentThreadId: threadId, environmentId: laptop.environmentId };
     yield* waking.part(laptop.environmentId, {
       ...goodbye,
       threads: [
-        { ...leaving, threadId, parentThreadId: null },
-        { ...leaving, threadId: child, parentThreadId: threadId },
+        { ...leaving, threadId },
+        { ...leaving, threadId: child },
+      ],
+      children: [
+        { ...own, threadId: child, title: "Read the logs" },
+        { ...own, threadId: ThreadId.make("thread:behind"), title: "Ask first" },
       ],
     });
     const there = yield* landedOn(box, laptop, child);
@@ -111,9 +116,10 @@ it.live("a parent woken on a second try is told where its child went on", () =>
     yield* box.restart;
     yield* idle(box, yield* landedOn(box, laptop));
     const note = yield* noteOn(box);
-    expect(note).toContain(`goes on here as [`);
-    expect(note).toContain(there);
-    expect(note).not.toContain("stayed on Laptop. Its result");
+    expect(note).toContain('Your task "Read the logs" goes on here as [');
+    expect(note).toContain(`(thread ${there}). Wait for it with t3_thread_wait`);
+    expect(note).toContain('Your task "Ask first" did not come along: [');
+    expect(note).toContain("(thread thread:behind in environment environment-laptop)");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -135,7 +141,7 @@ it.live("a thread whose folder cannot be copied is not woken, and the machine na
     const waking = yield* box.waking;
     yield* waking.part(laptop.environmentId, {
       ...goodbye,
-      threads: [{ ...leaving, threadId, parentThreadId: null }],
+      threads: [{ ...leaving, threadId }],
     });
     const { problem } = yield* copiedTo(box, laptop, (entry) => entry.problem !== null);
     expect(problem).toBe("Its folder was never copied here, so it goes on when Laptop is back.");

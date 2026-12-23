@@ -1,5 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import { AuthSessionId, DESKTOP_UPDATE_RESTART_MARKER_FILE, ThreadId } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  CommandId,
+  DESKTOP_UPDATE_RESTART_MARKER_FILE,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -8,6 +13,8 @@ import {
   createThread,
   idle,
   layerTestHost,
+  modelSelection,
+  noteOn,
   send,
   threadId,
   threadsOn,
@@ -18,6 +25,7 @@ import {
   copiedMachine,
   copiedTo,
   isHeld,
+  keptOn,
   landedOn,
   letGo,
   makeRunning,
@@ -150,5 +158,65 @@ it.live("a thread whose copy arrived without the machine hearing of it still goe
     yield* copiedTo(box, laptop, undefined, other);
     yield* laptop.stop;
     yield* idle(box, yield* landedOn(box, laptop, other));
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a parent that goes on there alone is told that its child stayed", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({
+      laptop: { rhythm: { afterRun: "3 seconds", whileRunning: "1 hour" } },
+    });
+    const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    yield* laptop.orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("command:delegate"),
+      parentThreadId: threadId,
+      parentRunId: runs[0]!.id,
+      parentNodeId: runs[0]!.rootNodeId!,
+      title: "Read the logs",
+      task: "Read the logs of the login service",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* laptop.stop;
+    const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const child = subagents[0]!.childThreadId!;
+    expect(yield* keptOn(box, laptop, child)).toBeUndefined();
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(child))).toBe(false);
+    yield* idle(box, yield* landedOn(box, laptop));
+    const note = yield* noteOn(box);
+    expect(note).toContain('Your task "Read the logs" did not come along: [Read the logs](');
+    expect(note).toContain(`(thread ${child} in environment ${laptop.environmentId})`);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread that was held starts what was queued in it once it is given back", () =>
+  Effect.gen(function* () {
+    const { laptop } = yield* makeRunning({
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "0 millis" } },
+    });
+    yield* send(laptop, "then fix the logout", true);
+    yield* laptop.stop;
+    const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    yield* laptop.orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("command:interrupt"),
+      threadId,
+      runId: runs[0]!.id,
+    });
+    const held = yield* until(
+      laptop,
+      threadId,
+      (found) => found.runs[0]?.status === "interrupted" || found.runs[0]?.status === "cancelled",
+    );
+    expect(isHeld(held)).toBe(true);
+    expect(held.runs[1]?.status).toBe("queued");
+    yield* laptop.restart;
+    yield* until(laptop, threadId, (found) => found.runs[1]?.status === "running").pipe(
+      Effect.timeout("10 seconds"),
+    );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

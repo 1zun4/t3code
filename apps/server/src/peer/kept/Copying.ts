@@ -33,6 +33,7 @@ import type * as RepositoryIdentityResolver from "../../project/RepositoryIdenti
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import type * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
+import type * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import type * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as Cargo from "../cargo/Cargo.ts";
@@ -107,6 +108,7 @@ const make = Effect.gen(function* () {
     | HandoffGit.HandoffGit
     | HttpClient.HttpClient
     | Logbook.Logbook
+    | ManagedPolicy.ManagedPolicy
     | ManagedProjectFolders.ManagedProjectFolders
     | Path.Path
     | PeerLinks.PeerLinks
@@ -128,10 +130,11 @@ const make = Effect.gen(function* () {
   const changed = yield* Queue.sliding<void>(1);
 
   let copies = new Map<ThreadId, Wire.Kept>();
-  const sent = new Map<ThreadId, NonNullable<Parting.Sent["marks"]>>();
+  const sent = new Map<ThreadId, ReadonlyArray<string>>();
   const rests = new Map<ThreadId, { readonly until: number; readonly isWhileRunning: boolean }>();
   const askedAt = new Map<ThreadId, number>();
   const refusedAt = new Map<EnvironmentId, number>();
+  let chosen: EnvironmentId | null = null;
   let greetedOn: EnvironmentId | null = null;
   let listedOn: EnvironmentId | null = null;
   const stuck = new Map<ThreadId, string>();
@@ -141,9 +144,15 @@ const make = Effect.gen(function* () {
   let warned: string | null = null;
 
   const mainServer = Effect.gen(function* () {
-    const { mainServer: main } = yield* settings.getSettings;
-    return main === (yield* environment.getEnvironmentId) ? null : main;
-  }).pipe(Effect.orElseSucceed(() => null));
+    const current = yield* settings.getSettings;
+    const isDropped = current.mainServer === null && chosen !== null;
+    const { mainServer: main } = isDropped ? yield* ServerSettings.readServerSettingsFile : current;
+    chosen = main === (yield* environment.getEnvironmentId) ? null : main;
+    return chosen;
+  }).pipe(
+    Effect.orElseSucceed(() => chosen),
+    Effect.provideContext(services),
+  );
 
   const greet = Effect.fn("Copying.greet")(function* (server: MainServer.MainServer) {
     const { label } = yield* environment.getDescriptor;
@@ -407,10 +416,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const main = yield* mainServer;
       if (main === null || (yield* restartExpected)) return;
-      const accepted = yield* Parting.goodbye(main, boot, (threadId) => {
-        const kept = copies.get(threadId);
-        return kept && { stamp: kept.stamp, marks: sent.get(threadId) ?? null };
-      });
+      const accepted = yield* Parting.goodbye(main, boot, (threadId) =>
+        copies.has(threadId) ? (sent.get(threadId) ?? null) : undefined,
+      );
       yield* Effect.logInfo("Said goodbye to the main server", { threads: accepted.length });
     }).pipe(
       Effect.withSpan("server.shutdown.goodbye"),

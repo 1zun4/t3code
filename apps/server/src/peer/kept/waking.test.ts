@@ -103,6 +103,7 @@ it.live("a thread taken back after it was woken stays in both places, each namin
     const here = yield* until(laptop, threadId, ({ messages }) => noticed(messages));
     expect(here.thread.handoff).toBeUndefined();
     expect(here.messages.some(({ text }) => text.includes(there))).toBe(true);
+    expect(here.turnItems.at(-1)).toMatchObject({ type: "assistant_message", delivery: "async" });
     const other = yield* until(box, there, ({ messages }) => noticed(messages));
     expect(other.messages.some(({ text }) => text.includes(threadId))).toBe(true);
     yield* copiedTo(box, laptop, (entry) => entry.landed === null);

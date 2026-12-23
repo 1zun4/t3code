@@ -30,6 +30,8 @@ import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import type { ImportedHistoryMessage } from "../../orchestration-v2/importedHistory.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -40,7 +42,7 @@ import * as Destination from "../cargo/Destination.ts";
 import { Landing } from "../cargo/Landing.ts";
 import * as Staging from "../cargo/Staging.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
-import { leaveNotice, wentOnInBoth } from "./notice.ts";
+import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
 import * as Shelf from "./Shelf.ts";
 import * as Wire from "./Wire.ts";
 
@@ -55,7 +57,6 @@ const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Cargo.Manifest)
 const NO_COMMIT = "0".repeat(40);
 
 type Goodbye = NonNullable<Shelf.Machine["goodbye"]>;
-type Leaving = Goodbye["threads"][number];
 
 interface Bringing {
   readonly family: ReadonlyArray<string>;
@@ -89,6 +90,7 @@ export class Waking extends Context.Service<
 
 const isOwn = Schema.is(Schema.Union([Shelf.ShelfError, Destination.DestinationError]));
 const isKeptThreadError = Schema.is(KeptThreadError);
+const isThreadNotFound = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
 const failed = (cause: unknown) =>
   new KeptThreadError({
     message: isOwn(cause) ? cause.message : "The main server could not open its copies.",
@@ -96,7 +98,7 @@ const failed = (cause: unknown) =>
   });
 
 const spoken = (at: string) =>
-  `${DateTime.formatUtc(DateTime.makeUnsafe(at), { locale: "en-GB", dateStyle: "medium", timeStyle: "short" })} UTC`;
+  `${DateTime.formatUtc(DateTime.makeUnsafe(at), { locale: "en-GB", dateStyle: "medium", timeStyle: "medium" })} UTC`;
 
 const quotedIn = (
   messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
@@ -110,8 +112,20 @@ const quotedIn = (
   return messages.slice(asked ?? copied);
 };
 
+const newest = (goodbye: Goodbye | null, { order, takenAt }: Shelf.Entry) => {
+  const leaving = goodbye?.threads.find(({ threadId }) => threadId === order.source.threadId);
+  const isBehind = leaving?.isBehind === true;
+  const isWhole = goodbye !== null && leaving !== undefined && !isBehind;
+  return {
+    newer: leaving?.newer ?? null,
+    isBehind,
+    knownUntil: isWhole ? goodbye.at : takenAt,
+  };
+};
+
 const make = Effect.gen(function* () {
   const scope = yield* Scope.Scope;
+  const startedAt = yield* DateTime.now;
   const shelf = yield* Shelf.Shelf;
   const staging = yield* Staging.Staging;
   const destination = yield* Destination.Destination;
@@ -139,23 +153,33 @@ const make = Effect.gen(function* () {
     const quiet = yield* DateTime.now.pipe(
       Effect.map((now) => DateTime.subtractDuration(now, pauses.untilAway)),
     );
-    return goodbye !== null || DateTime.isLessThan(DateTime.makeUnsafe(lastContactAt), quiet);
+    const heardAt = DateTime.max(DateTime.makeUnsafe(lastContactAt), startedAt);
+    return goodbye !== null || DateTime.isLessThan(heardAt, quiet);
   });
 
   const shellOf = ({ landed }: Shelf.Entry) =>
     landed === null ? Effect.succeed(null) : threads.getThreadShell(landed.threadId);
 
-  const newest = ({ stamp }: Shelf.Entry, leaving: Leaving | undefined) => {
-    const newer = leaving?.newer?.stamp === stamp ? leaving.newer : null;
-    const isBehind = leaving?.isBehind === true || (leaving?.newer != null && newer === null);
-    return { newer, isBehind };
-  };
+  const landingOf = Effect.fnUntraced(function* ({ landed }: Shelf.Entry) {
+    if (landed === null) return null;
+    return yield* threads.getThreadRecords(landed.threadId, ["runs"]).pipe(
+      Effect.map(({ runs, thread }) => {
+        const isDeleted = thread.deletedAt !== null;
+        if (isDeleted) return { isDeleted, state: landed.isReading ? null : ("deleted" as const) };
+        return { isDeleted, state: runs.length > 0 ? ("moved" as const) : null };
+      }),
+      Effect.catchIf(
+        (error) => "cause" in error && isThreadNotFound(error.cause),
+        () => Effect.succeed(null),
+      ),
+    );
+  });
 
   const stage = Effect.fn("Waking.stage")(function* (
     entry: Shelf.Entry,
     sessionId: string,
     messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
-    { newer, isBehind }: ReturnType<typeof newest>,
+    { newer, isBehind, knownUntil }: ReturnType<typeof newest>,
     { family, hasFiles, isReading }: Bringing,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -198,7 +222,7 @@ const make = Effect.gen(function* () {
       title: entry.title,
       kept: {
         ...(folder === null ? {} : { bundle: folder.id }),
-        conversation: entry.takenAt,
+        conversation: knownUntil,
         folder: folder?.takenAt ?? null,
         session: entry.session?.takenAt ?? null,
         newer: quotedIn(
@@ -233,7 +257,7 @@ const make = Effect.gen(function* () {
     machine: Shelf.Machine,
     entry: Shelf.Entry,
     staged: Effect.Success<ReturnType<typeof stage>>,
-    messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    messages: ReadonlyArray<ImportedHistoryMessage>,
     knownUntil: string,
     continuationPrompt: string | undefined,
   ) {
@@ -273,7 +297,8 @@ const make = Effect.gen(function* () {
         );
     const { source } = entry.order;
     const threadId = yield* Staging.threadIdOf(source, move);
-    const landed = { copy: move, threadId, projectId, knownUntil };
+    const isReading = continuationPrompt === undefined;
+    const landed = { copy: move, threadId, projectId, knownUntil, isReading };
     yield* shelf.noteEntry({ ...entry, problem: null, landed });
     yield* imports.importThread({
       source: { ...source, handoffId: move },
@@ -291,7 +316,10 @@ const make = Effect.gen(function* () {
     return { threadId, projectId };
   }, Effect.provideContext(services));
 
-  const saidIn = Effect.fnUntraced(function* (entry: Shelf.Entry, newer: Leaving["newer"]) {
+  const saidIn = Effect.fnUntraced(function* (
+    entry: Shelf.Entry,
+    { newer }: ReturnType<typeof newest>,
+  ) {
     const messages = yield* shelf.messages(entry);
     return newer === null ? messages : [...messages.slice(0, newer.position), ...newer.messages];
   });
@@ -299,23 +327,22 @@ const make = Effect.gen(function* () {
   const bring = Effect.fn("Waking.bring")(function* <E>(
     machine: Shelf.Machine,
     entry: Shelf.Entry,
-    leaving: Leaving | undefined,
     bringing: Bringing,
     isWanted: Effect.Effect<boolean, E>,
   ) {
     const { goodbye, label, environmentId } = machine;
-    const said = newest(entry, leaving);
-    const messages = yield* saidIn(entry, said.newer);
+    const said = newest(goodbye, entry);
+    const { knownUntil } = said;
+    const messages = yield* saidIn(entry, said);
     const staged = yield* stage(entry, machine.sessionId, messages, said, bringing);
-    const isWhole = leaving !== undefined && !said.isBehind && goodbye !== null;
-    const knownUntil = isWhole ? goodbye.at : entry.takenAt;
     const files = !bringing.hasFiles
       ? "Its files could not be put in place here."
       : entry.folder === null
         ? "Its files were not copied."
         : `Its files are from ${spoken(entry.folder.takenAt)}.`;
-    const notice: OrchestratorMcpImportedMessage = {
+    const notice: ImportedHistoryMessage = {
       role: "assistant",
+      delivery: "async",
       text: bringing.isReading
         ? `This is a copy of a thread from ${label}, as it was on ${spoken(knownUntil)}. ${files} Newer changes are only on ${label}. Send a message to continue here.`
         : `This thread went on here from a copy of the one on ${label}, as it was on ${spoken(knownUntil)}. ${files} Newer changes are only on ${label}.`,
@@ -338,12 +365,12 @@ const make = Effect.gen(function* () {
   const wakeOne = Effect.fn("Waking.wakeOne")(function* (
     environmentId: EnvironmentId,
     goodbye: Goodbye,
-    leaving: Leaving,
+    threadId: ThreadId,
     family: ReadonlyArray<string>,
   ) {
     const current = Effect.gen(function* () {
       const machine = yield* shelf.machine(environmentId);
-      const entry = (yield* shelf.entries(environmentId)).get(leaving.threadId);
+      const entry = (yield* shelf.entries(environmentId)).get(threadId);
       const isStanding =
         machine?.goodbye?.boot === goodbye.boot &&
         (yield* shelf.revokedAt(machine.sessionId)) === null;
@@ -352,7 +379,9 @@ const make = Effect.gen(function* () {
     const before = yield* current;
     if (before === null) return null;
     const { entry, machine } = before;
-    if ((yield* shellOf(entry))?.latestRunId != null) return entry.landed;
+    const landing = yield* landingOf(entry);
+    if (landing?.state === "moved") return entry.landed;
+    if (landing?.state === "deleted" || entry.landed?.isReading === true) return null;
     if (entry.folder === null) {
       return yield* new Shelf.ShelfError({
         detail: `Its folder was never copied here, so it goes on when ${machine.label} is back.`,
@@ -362,54 +391,44 @@ const make = Effect.gen(function* () {
     return yield* bring(
       machine,
       entry,
-      leaving,
       bringing,
       Effect.map(current, (standing) => standing !== null),
     );
   });
 
   const wake = Effect.fn("Waking.wake")(function* (environmentId: EnvironmentId, goodbye: Goodbye) {
-    const pending = new Map(goodbye.threads.map((one) => [one.threadId, one]));
-    const families = new Map<ThreadId, Array<string>>();
-    const visit: (leaving: Leaving) => Effect.Effect<void> = Effect.fnUntraced(function* (leaving) {
-      pending.delete(leaving.threadId);
-      for (const child of goodbye.threads) {
-        if (child.parentThreadId === leaving.threadId && pending.has(child.threadId)) {
-          yield* visit(child);
-        }
-      }
-      const family = families.get(leaving.threadId) ?? [];
-      const label = Option.getOrNull(yield* Effect.option(shelf.machine(environmentId)))?.label;
-      const title = (yield* shelf.entries(environmentId).pipe(Effect.option)).pipe(
-        Option.flatMapNullishOr((known) => known.get(leaving.threadId)?.title),
-        Option.getOrElse(() => "Subagent"),
-      );
-      const landed = yield* wakeOne(environmentId, goodbye, leaving, family).pipe(
-        Effect.catchCause((cause) =>
-          Effect.gen(function* () {
-            yield* Effect.logWarning("A kept thread could not go on here", { cause });
-            const entry = (yield* shelf.entries(environmentId)).get(leaving.threadId);
-            if (entry === undefined) return null;
-            const problem = Option.match(Cause.findErrorOption(cause), {
-              onNone: () => "It could not go on here.",
-              onSome: (error) => (isOwn(error) ? error.message : "It could not go on here."),
-            });
-            yield* shelf.noteEntry({ ...entry, problem });
-            return null;
-          }).pipe(Effect.orElseSucceed(() => null)),
-        ),
-      );
-      if (leaving.parentThreadId === null) return;
-      const line =
-        landed === null
-          ? `Your task "${title}" stayed on ${label}. Its result does not come here.`
-          : `Your task "${title}" goes on here as ${formatThreadLink({ environmentId: own, threadId: landed.threadId }, title)} (thread ${landed.threadId}). Wait for it with t3_thread_wait or read it with t3_thread_read.`;
-      families.set(leaving.parentThreadId, [...(families.get(leaving.parentThreadId) ?? []), line]);
-    });
-    for (const leaving of goodbye.threads) {
-      const hasParent = leaving.parentThreadId !== null && pending.has(leaving.parentThreadId);
-      if (pending.has(leaving.threadId) && !hasParent) yield* visit(leaving);
-    }
+    const pending = new Set(goodbye.threads.map(({ threadId }) => threadId));
+    const landed = new Map<ThreadId, ThreadId>();
+    const visit: (threadId: ThreadId) => Effect.Effect<void> = Effect.fnUntraced(
+      function* (threadId) {
+        if (!pending.delete(threadId)) return;
+        const children = goodbye.children.filter((child) => child.parentThreadId === threadId);
+        for (const child of children) yield* visit(child.threadId);
+        const family = children.map((child) => {
+          const here = landed.get(child.threadId);
+          return here === undefined
+            ? `Your task "${child.title}" did not come along: ${placeOf(child, child.title)}. Its result does not come here. Read it there with t3_thread_read.`
+            : `Your task "${child.title}" goes on here as ${formatThreadLink({ environmentId: own, threadId: here }, child.title)} (thread ${here}). Wait for it with t3_thread_wait or read it with t3_thread_read.`;
+        });
+        const found = yield* wakeOne(environmentId, goodbye, threadId, family).pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              yield* Effect.logWarning("A kept thread could not go on here", { cause });
+              const entry = (yield* shelf.entries(environmentId)).get(threadId);
+              if (entry === undefined) return null;
+              const problem = Option.match(Cause.findErrorOption(cause), {
+                onNone: () => "It could not go on here.",
+                onSome: (error) => (isOwn(error) ? error.message : "It could not go on here."),
+              });
+              yield* shelf.noteEntry({ ...entry, problem });
+              return null;
+            }).pipe(Effect.orElseSucceed(() => null)),
+          ),
+        );
+        if (found !== null) landed.set(threadId, found.threadId);
+      },
+    );
+    for (const { threadId } of goodbye.threads) yield* visit(threadId);
   });
 
   const wakeLater = (environmentId: EnvironmentId, goodbye: Goodbye) =>
@@ -441,11 +460,13 @@ const make = Effect.gen(function* () {
     const entry = (yield* shelf.entries(environmentId)).get(threadId);
     if (entry?.landed?.copy !== copy) return;
     if (outcome === "moved") return yield* shelf.remove(environmentId, [threadId]);
-    yield* leaveNotice(
-      entry.landed.threadId,
-      `kept:${copy}`,
-      wentOnInBoth(label, { environmentId, threadId }, entry.title),
-    ).pipe(Effect.provideContext(services), Effect.ignoreCause({ log: true }));
+    if (outcome === "both") {
+      yield* leaveNotice(
+        entry.landed.threadId,
+        `kept:${copy}`,
+        wentOnInBoth(label, { environmentId, threadId }, entry.title),
+      ).pipe(Effect.provideContext(services), Effect.ignoreCause({ log: true }));
+    }
     yield* shelf.noteEntry({ ...entry, landed: null });
   });
 
@@ -456,17 +477,17 @@ const make = Effect.gen(function* () {
     const entry = yield* shelf.entry(environmentId, threadId);
     if (entry === null || entry.landed === null) return { state: "released" as const, threadId };
     const { landed } = entry;
-    const shell = yield* shellOf(entry);
-    if (shell !== null && shell.latestRunId !== null) {
+    const landing = yield* landingOf(entry);
+    if (landing !== null && landing.state !== null) {
       return {
-        state: "moved" as const,
+        state: landing.state,
         threadId,
         copy: landed.copy,
         movedTo: landed.threadId,
         knownUntil: landed.knownUntil,
       };
     }
-    if (shell !== null) {
+    if (landing?.isDeleted === false) {
       yield* threads.dispatch({
         type: "thread.archive",
         commandId: CommandId.make(`command:kept:${landed.copy}:archive`),
@@ -552,22 +573,22 @@ const make = Effect.gen(function* () {
           (yield* shelf.machine(environmentId).pipe(Effect.mapError(failed))) ?? machine;
         if (!(yield* isAway(latest))) {
           return yield* new KeptThreadError({
-            message: `${machine.label} answered a moment ago. This thread opens here once it has been silent for two minutes.`,
+            message: `${machine.label} may still be running. This thread opens here once it has been silent for two minutes.`,
           });
         }
         const isLeaving = latest.goodbye?.threads.some((one) => one.threadId === threadId);
-        if (isLeaving === true && entry.problem === null) {
+        const isComing = isLeaving === true && entry.problem === null;
+        if (isComing && (yield* landingOf(entry).pipe(Effect.mapError(failed))) === null) {
           return yield* new KeptThreadError({
             message: `${machine.label} shut down while this thread was working. It goes on here by itself within a few minutes.`,
           });
         }
       });
       yield* refusal;
-      const leaving = machine.goodbye?.threads.find((one) => one.threadId === threadId);
       const bringing = Effect.fnUntraced(function* (hasFiles: boolean) {
         const latest = (yield* shelf.entry(environmentId, threadId)) ?? entry;
         const how = { family: [], hasFiles, isReading: true };
-        return yield* bring(machine, latest, leaving, how, Effect.as(refusal, true));
+        return yield* bring(machine, latest, how, Effect.as(refusal, true));
       });
       const opened = yield* bringing(true).pipe(
         Effect.catchIf(
