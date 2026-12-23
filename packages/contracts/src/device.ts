@@ -3,7 +3,12 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
-import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 
 export const DevicePlatform = Schema.Literals(["ios", "android"]);
@@ -205,7 +210,7 @@ export const DeviceSummary = Schema.Struct({
   hostId: DeviceHostId,
   id: DeviceId,
   platform: DevicePlatform,
-  os: Schema.optional(DeviceOs),
+  os: ForwardCompatibleOptional(DeviceOs),
   agentTool: Schema.optional(DeviceAgentTool),
   name: TrimmedNonEmptyString,
   version: Schema.String,

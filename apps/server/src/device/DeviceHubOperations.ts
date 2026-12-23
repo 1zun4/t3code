@@ -5,6 +5,7 @@ import {
   DeviceOperationError,
   DeviceOs,
   type DevicePlatform,
+  ForwardCompatibleOptional,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -58,7 +59,7 @@ const HubDevice = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   platform: Schema.Literals(["ios", "android"]),
-  os: Schema.optional(DeviceOs),
+  os: ForwardCompatibleOptional(DeviceOs),
   agentTool: Schema.optional(DeviceAgentTool),
   booted: Schema.Boolean,
   physical: Schema.Boolean,

@@ -67,5 +67,8 @@ describe("device state for clients from before Expo hosts", () => {
     expect(decodeOlderState(wire).hosts.map((host) => host.id)).toEqual(["local"]);
     expect(decodeState(wire).hosts).toEqual(state.hosts);
     expect(JSON.stringify(wire)).not.toContain("Run vm help.");
+    expect(
+      decodeState({ ...wire, devices: [{ ...wire.devices[0], os: "plan9" }] }).devices,
+    ).toEqual([expect.not.objectContaining({ os: expect.anything() })]);
   });
 });
