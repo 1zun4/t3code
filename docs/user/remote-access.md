@@ -112,7 +112,7 @@ A thread can move to a linked machine with its conversation and its files. Choos
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. The thread moves when the agent's reply ends. Sending a message before then cancels the move. The card can also link a machine this app is connected to.
 
-Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. The end of this section lists what applies otherwise.
+Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine with a single agent continues every thread with that one. The end of this section lists what applies otherwise.
 
 - **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. On mobile, stop the reply first.
 - **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.
@@ -139,6 +139,15 @@ A **No project** thread gets a new folder with its Git history, but without `nod
 - Uncommitted changes in the project's other repositories stop the move. So do commits on the branch there that this one lacks.
 
 With less than full access the thread also arrives limited. It runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open it there and choose **Make it a normal thread**.
+
+### Keep threads on a main server
+
+Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files.
+
+- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes. If it is back sooner, nothing moves.
+- **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
+- **It is back:** threads that continued elsewhere are marked as moved. Nothing here is overwritten.
+- **Windows:** closing the desktop app or shutting down counts as just gone.
 
 ## Manage or revoke access
 

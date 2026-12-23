@@ -68,7 +68,10 @@ export class Destination extends Context.Service<
       instanceId: ProviderInstanceId,
       options?: { readonly fresh: boolean },
     ) => Effect.Effect<ProviderInstanceId, DestinationError>;
-    readonly prepare: (order: Order) => Effect.Effect<Prepared, DestinationError>;
+    readonly prepare: (
+      order: Order,
+      options?: { readonly isReading: boolean },
+    ) => Effect.Effect<Prepared, DestinationError>;
   }
 >()("t3/peer/cargo/Destination") {}
 
@@ -95,10 +98,10 @@ const make = Effect.gen(function* () {
   const provider: Destination["Service"]["provider"] = Effect.fn("Destination.provider")(
     function* (driver, instanceId, options) {
       const usable = (providers: ReadonlyArray<ServerProvider>) => {
-        const ready = providers.filter(
+        const enabled = providers.filter((candidate) => candidate.enabled);
+        const own = enabled.filter((candidate) => candidate.driver === driver);
+        const ready = (own.length === 0 && enabled.length === 1 ? enabled : own).filter(
           (candidate) =>
-            candidate.driver === driver &&
-            candidate.enabled &&
             candidate.installed &&
             isProviderAvailable(candidate) &&
             (candidate.status === "ready" || candidate.status === "warning") &&
@@ -244,7 +247,8 @@ const make = Effect.gen(function* () {
         ? Effect.succeed(
             hasKey(candidate, order.key) && subdirectoryOf(candidate) === order.subdirectory,
           )
-        : path.basename(candidate.workspaceRoot) === order.name
+        : path.basename(candidate.workspaceRoot) === order.name ||
+            (order.kind === "repository" && candidate.title === order.title)
           ? matches(candidate.workspaceRoot)
           : Effect.succeed(false),
     );
@@ -313,8 +317,12 @@ const make = Effect.gen(function* () {
   });
 
   const prepare: Destination["Service"]["prepare"] = Effect.fn("Destination.prepare")(
-    function* (order) {
-      const instanceId = yield* provider(order.driver, order.instanceId, { fresh: true });
+    function* (order, options) {
+      const instanceId = yield* provider(order.driver, order.instanceId, { fresh: true }).pipe(
+        Effect.catch((error) =>
+          options?.isReading === true ? Effect.succeed(order.instanceId) : Effect.fail(error),
+        ),
+      );
       const projectId = yield* locks.withLock(order.key ?? order.name, project(order));
       const unreadable = (cause: unknown) =>
         new DestinationError({ detail: "The project could not be read.", cause });

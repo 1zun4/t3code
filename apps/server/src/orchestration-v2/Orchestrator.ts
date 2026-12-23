@@ -8325,6 +8325,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const takeBackHeldThread = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    held: OrchestrationV2ThreadProjection["thread"],
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ): Effect.fn.Return<OrchestrationV2ThreadProjection["thread"], OrchestratorV2Error> {
+    const { handoff, ...thread } = held;
+    if (handoff?.state !== "departing" || handoff.held !== true || command.createdBy !== "user") {
+      return held;
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...thread, updatedAt: now },
+    });
+    return thread;
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -11828,9 +11851,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `This thread's move is ${current}, not ${command.expected ?? "absent"}.`,
         );
       }
-      const next = command.handoff?.state ?? null;
+      const { handoff: next } = command;
       if (
-        next === "departing" &&
+        next?.state === "departing" &&
+        next.held !== true &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
@@ -18627,7 +18651,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
+        const thread = yield* takeBackHeldThread(
+          command,
+          yield* refuseNativeSubagentMessage(command),
+          events,
+        );
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined
@@ -18892,6 +18920,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.handoff.update":
         yield* dispatchThreadHandoffUpdate(command, events);
+        if (command.handoff?.state === "departed") {
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: "The thread continues on another machine.",
+          };
+        }
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
@@ -19317,12 +19351,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
-        command.expected === "pending" &&
-        (command.handoff === null || command.handoff.state === "failed"))
+        ((command.expected === "pending" &&
+          (command.handoff === null || command.handoff.state === "failed")) ||
+          (command.expected === "departing" && command.handoff === null)))
     ) {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
+      yield* effectOutbox.notifyAvailable(["turns"]);
     }
 
     // A read after a push releases the wakes held for it, as does a stopped or unlinked watch. The
