@@ -87,7 +87,7 @@ export function MeterRow({
           {aside}
         </span>
       ) : null}
-      {alert}
+      {alert ? <span className="flex shrink-0">{alert}</span> : null}
       {children}
     </SidebarMenuButton>
   );

@@ -201,9 +201,14 @@ const KIND_MINUTES: Partial<Record<LimitPoolWindow["kind"], number>> = {
   monthly: 30 * 24 * 60,
 };
 
-export const windowMinutes = (account: LimitAccount, { id, kind }: LimitPoolWindow) =>
-  account.limits.windows.find((window) => window.id === id)?.windowDurationMins ??
-  KIND_MINUTES[kind];
+export const windowMinutes = (account: LimitAccount, { kind, members }: LimitPoolWindow) => {
+  const window = members[0]?.window;
+  return (
+    window?.windowDurationMins ??
+    account.limits.windows.find(({ id }) => id === window?.id)?.windowDurationMins ??
+    KIND_MINUTES[kind]
+  );
+};
 
 export const isStale = (account: LimitAccount, now: number) =>
   now - Date.parse(account.limits.checkedAt) > STALE_AFTER_MS;
