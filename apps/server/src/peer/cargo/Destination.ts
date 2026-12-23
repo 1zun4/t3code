@@ -17,6 +17,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -178,25 +179,24 @@ const make = Effect.gen(function* () {
     project.repositoryIdentity != null &&
     repositoryGroupingKeyOf(project.repositoryIdentity) === key;
 
-  const create = Effect.fn("Destination.create")(function* (
-    { name, url }: Pick<Repository, "name" | "url">,
-    root: string,
-  ) {
-    const label = yield* here;
-    const failed = (cause: { readonly detail: string } | { readonly message: string }) =>
-      new DestinationError({
-        detail: `${name} could not be ${url === null ? "created" : "cloned"} on ${label}. ${"detail" in cause ? cause.detail : cause.message}`,
-        cause,
-      });
-    if (url !== null) {
-      const input = { remoteUrl: url, destinationPath: root };
-      yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(Effect.mapError(failed));
-      return;
-    }
-    yield* fileSystem
-      .makeDirectory(root, { recursive: true })
-      .pipe(Effect.andThen(run(root, ["init", "--quiet"])), Effect.mapError(failed));
-  });
+  const create = Effect.fn("Destination.create")(
+    function* (url: string | null, root: string) {
+      if (url !== null) {
+        const input = { remoteUrl: url, destinationPath: root };
+        const cloned = yield* Effect.option(
+          repositories.cloneRepository(input, { timeoutMs: null }),
+        );
+        if (Option.isSome(cloned)) return;
+        yield* repositories.discardClone(root);
+      }
+      yield* fileSystem.makeDirectory(root, { recursive: true });
+      yield* run(root, ["init", "--quiet"]);
+      if (url !== null) yield* run(root, ["remote", "add", "origin", url]);
+    },
+    Effect.mapError(
+      (cause) => new DestinationError({ detail: "The repository could not be created.", cause }),
+    ),
+  );
 
   const project = Effect.fn("Destination.project")(function* (order: Order) {
     if (order.kind === "scratch") {
@@ -232,7 +232,7 @@ const make = Effect.gen(function* () {
     if (found !== undefined) return found.id;
 
     const { root, exists } = yield* locate(order, matches);
-    if (!exists && order.kind === "repository") yield* create(order, root);
+    if (!exists && order.kind === "repository") yield* create(order.url, root);
     const id = yield* random.uuidV4().pipe(Effect.orDie);
     const added = yield* projects
       .bootstrap({
@@ -252,7 +252,7 @@ const make = Effect.gen(function* () {
 
   const sibling = Effect.fn("Destination.sibling")(function* (
     repository: Repository,
-    workspaceRoot: string,
+    { workspaceRoot, trackedFolders = [] }: Project,
   ) {
     const matches = (root: string) => isSame(root, repository);
     let target: { readonly root: string; readonly exists: boolean };
@@ -260,6 +260,7 @@ const make = Effect.gen(function* () {
       const root = path.join(workspaceRoot, repository.within);
       target = { root, exists: yield* matches(root) };
     } else {
+      for (const folder of trackedFolders) if (yield* matches(folder.path)) return folder.path;
       const { key } = repository;
       const known = key === null ? undefined : (yield* registered).find((one) => hasKey(one, key));
       if (known !== undefined) return known.repositoryIdentity?.rootPath ?? known.workspaceRoot;
@@ -269,7 +270,7 @@ const make = Effect.gen(function* () {
     if (!(yield* isFree(target.root))) {
       return yield* new DestinationError({ detail: "another folder is in its place there" });
     }
-    yield* create(repository, target.root);
+    yield* create(repository.url, target.root);
     return target.root;
   });
 
@@ -290,27 +291,25 @@ const make = Effect.gen(function* () {
       const projectId = yield* locks.withLock(order.key ?? order.name, project(order));
       const unreadable = (cause: unknown) =>
         new DestinationError({ detail: "The project could not be read.", cause });
-      const { workspaceRoot } = yield* projects
+      const landing = yield* projects
         .getById(projectId)
         .pipe(Effect.flatMap(Effect.fromOption), Effect.mapError(unreadable));
       const roots: Record<string, string> = {};
       const missing: Record<string, string> = {};
       if (order.kind === "repository") {
-        roots["."] = (yield* run(workspaceRoot, ["rev-parse", "--show-toplevel"]).pipe(
+        roots["."] = (yield* run(landing.workspaceRoot, ["rev-parse", "--show-toplevel"]).pipe(
           Effect.mapError(unreadable),
         )).replace(/\r?\n$/, "");
       }
       yield* Effect.forEach(
         order.repositories,
         (repository) =>
-          locks
-            .withLock(repository.key ?? repository.name, sibling(repository, workspaceRoot))
-            .pipe(
-              Effect.match({
-                onSuccess: (root) => void (roots[repository.id] = root),
-                onFailure: (error) => void (missing[repository.id] = error.detail),
-              }),
-            ),
+          locks.withLock(repository.key ?? repository.name, sibling(repository, landing)).pipe(
+            Effect.match({
+              onSuccess: (root) => void (roots[repository.id] = root),
+              onFailure: (error) => void (missing[repository.id] = error.detail),
+            }),
+          ),
         { concurrency: 4, discard: true },
       );
       const wanted = (id: string) =>

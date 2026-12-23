@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
@@ -26,6 +27,11 @@ import * as ServerConfig from "../../config.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Cargo from "./Cargo.ts";
 import * as Destination from "./Destination.ts";
+
+export const AnswerWithin = Context.Reference<Duration.Input>(
+  "t3/peer/cargo/Staging/AnswerWithin",
+  { defaultValue: () => "25 seconds" },
+);
 
 const DISK_RESERVE_BYTES = 1024 ** 3;
 const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -107,6 +113,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const crypto = yield* Digest.Digest;
   const freeDiskBytes = yield* FreeDiskBytes;
+  const answerWithin = yield* AnswerWithin;
   const locks = yield* KeyedLock.make<string>();
   const directory = movesDirectory(config, path);
   const preparing = new Map<
@@ -224,7 +231,7 @@ const make = Effect.gen(function* () {
         return { state: "sealed", packed: sealed.manifest.packed };
       }
       const fiber = yield* locks.withLock(move, begin(move, sessionId, order));
-      const ended = yield* Fiber.await(fiber).pipe(Effect.timeoutOption("25 seconds"));
+      const ended = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(answerWithin));
       if (Option.isNone(ended)) return { state: "working" };
       preparing.delete(move);
       if (Exit.isSuccess(ended.value)) {

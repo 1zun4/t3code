@@ -172,47 +172,53 @@ it.live("work in a project's other repositories lands in worktrees of their own"
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("a plain folder of repositories moves without replacing files that differ", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const { root, publish, clone } = yield* makeWorld;
-    yield* Effect.forEach(["api", "web"], publish);
-    const suite = path.join(root, "work", "suite");
-    const api = yield* clone("api", path.join(suite, "api"));
-    yield* clone("web", path.join(suite, "web"));
-    yield* write(path.join(suite, ".env"), "MACHINE=laptop\n");
-    yield* write(path.join(suite, "docs", "plan.md"), "# plan\n");
-    yield* write(path.join(suite, "idea", "idea.md"), "# idea\n");
-    yield* git(path.join(suite, "idea"), "init", "--quiet");
-    yield* write(path.join(suite, "node_modules", "left", "index.js"), "\n");
-    const laptop = yield* makeMachine("Laptop", root, {
-      projects: [projectAt("project:suite", suite, { title: "suite" })],
-    });
-    const box = yield* makeMachine("Box", root);
-    const suiteThere = path.join(box.projects, "suite");
-    yield* write(path.join(suiteThere, ".env"), "MACHINE=box\n");
-    yield* laptop.linkTo(box);
-    yield* asked(laptop, "project:suite");
-    yield* write(path.join(api, "draft.ts"), "export {};\n");
+it.live.each(["reachable", "gone"] as const)(
+  "a plain folder of repositories moves without replacing files that differ, their remote %s",
+  (remote) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, publish, clone } = yield* makeWorld;
+      yield* Effect.forEach(["api", "web"], publish);
+      const suite = path.join(root, "work", "suite");
+      const api = yield* clone("api", path.join(suite, "api"));
+      yield* clone("web", path.join(suite, "web"));
+      yield* write(path.join(suite, ".env"), "MACHINE=laptop\n");
+      yield* write(path.join(suite, "docs", "plan.md"), "# plan\n");
+      yield* write(path.join(suite, "idea", "idea.md"), "# idea\n");
+      yield* git(path.join(suite, "idea"), "init", "--quiet");
+      yield* write(path.join(suite, "node_modules", "left", "index.js"), "\n");
+      const laptop = yield* makeMachine("Laptop", root, {
+        projects: [projectAt("project:suite", suite, { title: "suite" })],
+      });
+      const box = yield* makeMachine("Box", root);
+      const suiteThere = path.join(box.projects, "suite");
+      yield* write(path.join(suiteThere, ".env"), "MACHINE=box\n");
+      yield* laptop.linkTo(box);
+      yield* asked(laptop, "project:suite");
+      yield* write(path.join(api, "draft.ts"), "export {};\n");
+      if (remote === "gone") {
+        yield* fileSystem.remove(path.join(root, "forge"), { recursive: true });
+      }
 
-    const { there } = yield* move(laptop, box);
-    expect(there.thread.worktreePath).toBe(null);
-    const prompt = yield* promptTo(box);
-    const aside = /other contents were put in (\S+) instead/.exec(prompt)?.[1] ?? "";
-    const apiTree = /The work from api is in (\S+)\./.exec(prompt)?.[1] ?? "";
-    expect(path.dirname(aside)).toBe(suiteThere);
-    expect(yield* read(path.join(suiteThere, ".env"))).toBe("MACHINE=box\n");
-    expect(yield* read(path.join(aside, ".env"))).toBe("MACHINE=laptop\n");
-    expect((yield* fileSystem.stat(path.join(aside, ".env"))).mode & 0o777).toBe(0o600);
-    expect(yield* read(path.join(suiteThere, "docs", "plan.md"))).toBe("# plan\n");
-    expect(yield* read(path.join(suiteThere, "idea", "idea.md"))).toBe("# idea\n");
-    expect(yield* fileSystem.exists(path.join(suiteThere, "node_modules"))).toBe(false);
-    expect(yield* git(path.join(suiteThere, "web"), "status", "--porcelain")).toBe("");
-    expect(yield* git(path.join(suiteThere, "api"), "status", "--porcelain")).toBe("");
-    expect(yield* read(path.join(apiTree, "draft.ts"))).toBe("export {};\n");
-    expect(prompt).not.toContain("The work from web");
-  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+      const { there } = yield* move(laptop, box);
+      expect(there.thread.worktreePath).toBe(null);
+      const prompt = yield* promptTo(box);
+      const aside = /other contents were put in (\S+) instead/.exec(prompt)?.[1] ?? "";
+      const apiTree = /The work from api is in (\S+)\./.exec(prompt)?.[1] ?? "";
+      expect(path.dirname(aside)).toBe(suiteThere);
+      expect(yield* read(path.join(suiteThere, ".env"))).toBe("MACHINE=box\n");
+      expect(yield* read(path.join(aside, ".env"))).toBe("MACHINE=laptop\n");
+      expect((yield* fileSystem.stat(path.join(aside, ".env"))).mode & 0o777).toBe(0o600);
+      expect(yield* read(path.join(suiteThere, "docs", "plan.md"))).toBe("# plan\n");
+      expect(yield* read(path.join(suiteThere, "idea", "idea.md"))).toBe("# idea\n");
+      expect(yield* fileSystem.exists(path.join(suiteThere, "node_modules"))).toBe(false);
+      expect(yield* read(path.join(suiteThere, "web", "app.ts"))).toContain('name = "web"');
+      expect(yield* git(path.join(suiteThere, "web"), "status", "--porcelain")).toBe("");
+      expect(yield* git(path.join(suiteThere, "api"), "status", "--porcelain")).toBe("");
+      expect(yield* read(path.join(apiTree, "draft.ts"))).toBe("export {};\n");
+      expect(prompt.includes("The work from web")).toBe(remote === "gone");
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.live("a No project folder moves with its repositories and links", () =>
@@ -357,6 +363,48 @@ it.live("a repository without a remote arrives as a project of its own", () =>
     expect(yield* git(project, "log", "--format=%s", "main")).toBe("first");
     expect(yield* git(project, "status", "--porcelain")).toBe("");
     expect(yield* git(unrelated, "log", "--all", "--format=%s")).toBe("another tool");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("repositories the other machine cannot clone arrive from here", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, projects, expectWork } = yield* makeUnpushed;
+    yield* fileSystem.remove(path.join(root, "forge"), { recursive: true });
+    const laptop = yield* makeMachine("Laptop", root, { projects });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const { there } = yield* move(laptop, box);
+    yield* expectWork(box, there.thread.worktreePath);
+    expect(
+      yield* git(path.join(box.projects, "shop"), "config", "--get", "remote.origin.url"),
+    ).toBe("https://github.com/acme/shop.git");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a clone that takes long is waited for, not started again", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const questions = yield* Ref.make(0);
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+      onRequest: ({ url }) =>
+        url.endsWith("/prepare") ? Ref.update(questions, (count) => count + 1) : Effect.void,
+    });
+    const box = yield* makeMachine("Box", root, { answerWithin: "1 millis" });
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    yield* move(laptop, box);
+    expect(yield* Ref.get(questions)).toBeGreaterThan(1);
+    expect(yield* fileSystem.readDirectory(box.projects)).toEqual(["shop"]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -566,18 +614,16 @@ it.live("a move the agent asked for leaves when its turn ends", () =>
 
 it.live("a move that fails gives the queued messages back", () =>
   Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { root, publish, clone } = yield* makeWorld;
     yield* publish("shop");
     const repo = yield* clone("shop", path.join(root, "laptop-shop"));
-    yield* fileSystem.remove(path.join(root, "forge"), { recursive: true });
     const { holdTurn, started } = yield* heldTurns;
     const laptop = yield* makeMachine("Laptop", root, {
       projects: [projectAt("project:shop", repo)],
       holdTurn,
     });
-    const box = yield* makeMachine("Box", root);
+    const box = yield* makeMachine("Box", root, { freeDiskBytes: 1024 ** 3 });
     yield* laptop.linkTo(box);
     yield* running(laptop, "project:shop", started);
     yield* send(laptop, "NEXT: then fix the logout", true);
@@ -586,7 +632,7 @@ it.live("a move that fails gives the queued messages back", () =>
     const failed = yield* Effect.flip(
       handoff.start({ threadId, environmentId: box.environmentId }),
     );
-    expect(failed.message).toContain("could not be cloned on Box.");
+    expect(failed.message).toContain("There is not enough disk space there");
     yield* started;
     expect(yield* promptTo(laptop)).toContain("NEXT: then fix the logout");
     expect(yield* threadsOn(box)).toEqual([]);

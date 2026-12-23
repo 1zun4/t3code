@@ -713,7 +713,8 @@ const load = Effect.fn("Departure.load")(function* (
       stayed.push(`${name} (${reason})`);
       continue;
     }
-    if (order.kind === "folder" && !(yield* hasWork(id))) continue;
+    const isThere = (answer.commits[id] ?? []).length > 0;
+    if (order.kind === "folder" && isThere && !(yield* hasWork(id))) continue;
     const index = siblings.length + 1;
     const one = yield* Effect.result(checkout(index, id, id, []));
     if (Result.isFailure(one)) {

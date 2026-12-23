@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import { vi } from "@effect/vitest";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -82,6 +83,7 @@ import {
   layerLinkingEnvironment,
 } from "../PeerLinks.testkit.ts";
 import * as Cargo from "./layer.ts";
+import * as Staging from "./Staging.ts";
 
 class MachineApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
@@ -292,6 +294,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly signedIn?: boolean;
     readonly cargo?: boolean;
     readonly freeDiskBytes?: number;
+    readonly answerWithin?: Duration.Input;
     readonly lostImportReplies?: Ref.Ref<number>;
     readonly onImport?: Effect.Effect<void>;
     readonly onRequest?: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void>;
@@ -371,6 +374,9 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     options.freeDiskBytes === undefined
       ? Layer.empty
       : Layer.succeed(FreeDiskBytes, () => Effect.succeed(options.freeDiskBytes ?? 0)),
+    options.answerWithin === undefined
+      ? Layer.empty
+      : Layer.succeed(Staging.AnswerWithin, options.answerWithin),
   );
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
     Layer.provide(HandoffGit.layer),
