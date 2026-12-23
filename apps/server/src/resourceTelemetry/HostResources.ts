@@ -74,6 +74,7 @@ export const HostSystemProbes = Context.Reference<{
   readonly freemem: () => number;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
+  readonly uptime: () => number;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
   defaultValue: () => ({
     statfs: (path) => NodeFSP.statfs(path),
@@ -83,6 +84,7 @@ export const HostSystemProbes = Context.Reference<{
     freemem: () => NodeOS.freemem(),
     loadavg: () => NodeOS.loadavg(),
     availableParallelism: () => NodeOS.availableParallelism(),
+    uptime: () => NodeOS.uptime(),
   }),
 });
 
@@ -1291,10 +1293,16 @@ const make = Effect.fn("makeHostResources")(function* () {
     let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
     let availableMemoryBytes = probes.freemem();
+    let swap: Pick<HostResourcesSnapshot, "swapFreeBytes" | "swapTotalBytes"> = {};
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
       const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
       if (available) availableMemoryBytes = Number(available) * 1024;
+      const swapFree = /^SwapFree:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      const swapTotal = /^SwapTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      if (swapFree && swapTotal) {
+        swap = { swapFreeBytes: Number(swapFree) * 1024, swapTotalBytes: Number(swapTotal) * 1024 };
+      }
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -1304,6 +1312,10 @@ const make = Effect.fn("makeHostResources")(function* () {
         );
       availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
     }
+    const hostMemory = {
+      hostAvailableMemoryBytes: availableMemoryBytes,
+      hostTotalMemoryBytes: totalMemoryBytes,
+    };
     // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
     const agents = cgroup ? yield* agentScope.controlGroups : undefined;
     const agentsOutsideServer =
@@ -1337,6 +1349,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      ...(totalMemoryBytes < hostMemory.hostTotalMemoryBytes ? hostMemory : {}),
+      ...swap,
+      ...(platform === "win32" ? {} : { loadAverage: probes.loadavg() }),
+      uptimeSeconds: Math.round(probes.uptime()),
     };
   });
 

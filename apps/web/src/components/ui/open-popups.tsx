@@ -1,8 +1,11 @@
 import { createContext, use, useEffect, useRef, type RefObject } from "react";
 
+import { useCloseOnBack } from "../../hooks/useCloseOnBack";
+import { closeOnBack } from "../../lib/closeOnBack";
+
 type PopupActionsRef = RefObject<{ close: () => void } | null>;
 
-// One entry per mounted popup; a submenu's popup shares its root menu's actions.
+// One entry per mounted popup, a submenu's included.
 const openPopups = new Set<{ actionsRef: PopupActionsRef }>();
 const PopupActionsContext = createContext<PopupActionsRef | null>(null);
 
@@ -22,6 +25,15 @@ export function usePopupActionsRef<Actions extends { close: () => void }>(
   return actionsRef ?? localActionsRef;
 }
 
+export function useDialogActionsRef<Actions extends { close: () => void }>(props: {
+  readonly open?: boolean | undefined;
+  readonly actionsRef?: RefObject<Actions | null> | undefined;
+}): RefObject<Actions | null> {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  useCloseOnBack(props.open === true, () => actionsRef.current?.close());
+  return actionsRef;
+}
+
 export const PopupActionsProvider = PopupActionsContext;
 
 /** Rendered inside a popup's portal, so it is mounted exactly while the popup is open. */
@@ -32,8 +44,13 @@ export function OpenPopupRegistration(): null {
     if (!actionsRef) return;
     const entry = { actionsRef };
     openPopups.add(entry);
+    const ignoreBack = closeOnBack(() => {
+      ignoreBack();
+      actionsRef.current?.close();
+    });
     return () => {
       openPopups.delete(entry);
+      ignoreBack();
     };
   }, [actionsRef]);
   return null;

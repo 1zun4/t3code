@@ -1155,10 +1155,14 @@ export const ServerConfig = Schema.Struct({
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
   /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
   secretProviderSettings: Schema.optionalKey(Schema.Boolean),
+  secretProviderKinds: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ kind: Schema.String, checkable: Schema.Boolean })),
+  ),
   /** Secret settings may point at a secret provider; older servers drop the reference. */
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  mcpSecretReferences: Schema.optionalKey(Schema.Boolean),
   /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
   pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),

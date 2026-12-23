@@ -106,9 +106,11 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Home Screen widgets](./home-screen-widgets.md) — Phone widgets that agents build from your data, refreshed by scheduled tasks.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to T3 Code over MCP, plus `t3 thread` host scripting.
-- [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
+- [Secrets](./secrets.md): 1Password and Bitwarden references and private in-thread agent secret cards.
 - [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.
 - [1Password Connect](./secrets-1password-connect.md) — Headless 1Password setup with a Connect server.
+- [Bitwarden vault](./secrets-bitwarden.md): Sign-in, unlocking and `bw://` references for vault items.
+- [Bitwarden Secrets Manager](./secrets-bitwarden-secrets-manager.md): Machine account setup and `bws://` references.
 
 ### Operations, monitoring & admin
 

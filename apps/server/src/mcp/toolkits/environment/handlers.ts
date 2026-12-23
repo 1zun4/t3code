@@ -65,13 +65,16 @@ export function preferences(settings: ServerSettings) {
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
+const holdsSecret = ({ value, secret }: Pick<McpServerVariable, "value" | "secret">) =>
+  value !== "" || secret !== undefined;
+
 /** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
 function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
   const values = (variables: ReadonlyArray<McpServerVariable>) =>
     Object.fromEntries(
       variables.map((variable) => [
         variable.name,
-        variable.sensitive ? { stored: variable.value !== "" } : variable.value,
+        variable.sensitive ? { stored: holdsSecret(variable) } : variable.value,
       ]),
     );
   return {
@@ -100,7 +103,7 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                           ? {}
                           : {
                               clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
+                                ? { stored: holdsSecret(transport.oauth.clientSecret) }
                                 : transport.oauth.clientSecret.value,
                             }),
                       },
@@ -153,7 +156,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     transport !== undefined && (server.command !== undefined) === (transport.type === "stdio");
   const stored = new Set(
     (!sameTransport ? [] : transport.type === "stdio" ? transport.env : transport.headers).flatMap(
-      (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),
+      (variable) => (variable.sensitive && holdsSecret(variable) ? [variable.name] : []),
     ),
   );
   // Checked before any secretRef is used: each one is good for a single save.
@@ -170,7 +173,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const storedOAuthSecret =
     transport?.type === "http" &&
     transport.oauth?.clientSecret?.sensitive === true &&
-    transport.oauth.clientSecret.value !== "";
+    holdsSecret(transport.oauth.clientSecret);
   if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
     if ("stored" in oauthSecret && !storedOAuthSecret) {
       return yield* invalid("No OAuth client secret is stored for this server.");

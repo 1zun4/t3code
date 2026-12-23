@@ -57,6 +57,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useCloseOnBack } from "../hooks/useCloseOnBack";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -935,6 +936,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
+  const isPhone = useMediaQuery({ max: "sm", pointer: "coarse" });
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
@@ -2973,6 +2975,24 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
   });
+  const panelShowsSubagent =
+    activeRightPanelSurface?.kind === "linked-thread" ||
+    (activeRightPanelSurface?.kind === "thread" &&
+      rawChildSubagentShells.some(({ id }) => id === activeRightPanelSurface.threadId));
+  const listTabBehindSurface = rightPanelState.surfaces.find(
+    ({ kind }) =>
+      (kind === "subagents" && panelShowsSubagent) ||
+      (kind === "pull-requests" && activeRightPanelSurface?.kind === "pull-request"),
+  );
+  useCloseOnBack(rightPanelMaximized, closePreviewPanelStable);
+  useCloseOnBack(
+    !embedded &&
+      listTabBehindSurface !== undefined &&
+      (rightPanelMaximized || shouldUsePlanSidebarSheet),
+    () => {
+      if (listTabBehindSurface) activateRightPanelSurfaceStable(listTabBehindSurface);
+    },
+  );
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -3338,6 +3358,9 @@ export default function ChatView(props: ChatViewProps) {
     : EMPTY_PROVIDER_SKILLS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  useCloseOnBack(isThreadFindActive, () => {
+    if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
+  });
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4105,6 +4128,7 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showTerminalControl={!(isPhone && rightPanelOpen)}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4728,7 +4752,7 @@ export default function ChatView(props: ChatViewProps) {
                     </div>
                     <div
                       aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                      className="h-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom))+1rem)] sm:h-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom))+1.25rem)]"
                     />
                   </div>
                 </div>
@@ -4879,12 +4903,14 @@ export default function ChatView(props: ChatViewProps) {
           maximized={rightPanelMaximized}
           layoutControls={
             rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
-                <RightPanelMaximizeControl
-                  maximized={rightPanelMaximized}
-                  onToggle={toggleRightPanelMaximizedStable}
-                  shortcutLabel={rightPanelMaximizeShortcutLabel}
-                />
+              <div className="mr-px flex items-center gap-1 pointer-coarse:gap-2">
+                {isPhone ? null : (
+                  <RightPanelMaximizeControl
+                    maximized={rightPanelMaximized}
+                    onToggle={toggleRightPanelMaximizedStable}
+                    shortcutLabel={rightPanelMaximizeShortcutLabel}
+                  />
+                )}
                 {panelToggleControls}
               </div>
             ) : null

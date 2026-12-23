@@ -93,7 +93,9 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
     const keys = Object.keys(left).filter((key) => left[key] !== undefined);
     return (
       keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length &&
-      keys.every((key) => expandsTo(left[key], right[key]))
+      keys.every(
+        (key) => (key === "value" && left.secret !== undefined) || expandsTo(left[key], right[key]),
+      )
     );
   }
   return configured === routed;

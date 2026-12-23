@@ -29,6 +29,7 @@ import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { androidBrowser, pressBack } from "../../test/androidBack";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -1088,6 +1089,37 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
+it("Android's Back leads from a subagent in the panel to the list and then out of the panel", async () => {
+  using _android = androidBrowser();
+  const parent = threadWithHistory("thread-delegating", 1);
+  const child = { ...threadWithHistory("thread-delegated", 1), providerSubagentOf: parent.id };
+  using _environment = installFakeEnvironment([parent, child]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(390, 844);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, parent.id), "subagents"),
+  );
+  const panel = page.getByRole("dialog", { name: "Workspace panel" });
+  const backToList = panel.getByRole("button", { name: "Back to subagents" });
+
+  await panel.getByRole("button", { name: /^Thread thread-delegated/ }).click();
+  await expect.element(backToList).toBeVisible();
+  await pressBack();
+  await expect.element(backToList).not.toBeInTheDocument();
+  await expect.element(panel).toBeVisible();
+  await pressBack();
+  await expect.element(panel).not.toBeInTheDocument();
+});
+
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);
@@ -1112,6 +1144,39 @@ it("leaves a deleted thread's link when the environment has no other threads", a
   });
 
   expect(await leftDeletedThread).toBe("/");
+});
+
+it("the panel fills a phone's screen and stays beside the chat in a narrow desktop window", async () => {
+  await import("~/index.css");
+  const thread = threadWithHistory("thread-panel", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(390, 844);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "files"));
+  const panel = page.getByRole("dialog", { name: "Workspace panel" });
+  const maximize = panel.getByRole("button", { name: "Maximize panel" });
+  await expect.element(maximize).toBeVisible();
+  expect(panel.element().getBoundingClientRect().width).toBeLessThan(390);
+
+  const touch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await touch(true);
+  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+
+  await expect.element(maximize).not.toBeInTheDocument();
+  const { left, right } = panel.element().getBoundingClientRect();
+  expect(left).toBeLessThanOrEqual(0);
+  expect(right).toBe(390);
 });
 
 it("a delegated thread names its source by the environment's current name in both places", async () => {
@@ -1275,4 +1340,41 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("a touch on a subagent's Stop button stops it, and its row still says that it runs", async () => {
+  await import("~/index.css");
+  const touch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await touch(true);
+  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+  const parent = threadWithHistory("thread-parent", 1);
+  const child = { ...threadWithHistory("thread-child", 1), runningSubagentOf: parent.id };
+  using _environment = installFakeEnvironment([parent, child], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(390, 844);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, parent.id), "subagents"),
+  );
+
+  await expect
+    .element(page.getByRole("button", { name: /^Thread thread-child.*Running/ }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Stop subagent Thread thread-child" }).click();
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.stop", threadId: child.id }),
+    ),
+  );
 });

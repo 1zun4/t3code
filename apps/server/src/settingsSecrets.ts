@@ -7,6 +7,7 @@ import {
   HubDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+  type SecretProviderId,
   type ServerSettings,
   type SettingsSecretValue,
   SimlockDeviceHostConfig,
@@ -23,12 +24,14 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
   sourceControlHostSecretName,
   writeSecretFieldValues,
 } from "./sourceControl/sourceControlHostSecrets.ts";
+import { withoutMcpSecretReferences } from "./mcpServerSecrets.ts";
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
@@ -41,6 +44,12 @@ const providerSecretFields = new Map([
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
 ]);
+const secretProviderSecretFields = new Map<string, ReadonlyArray<string>>(
+  secretProviderDefinitions.definitions.map(({ kind, configSchema }) => [
+    kind,
+    secretSettingsFields(configSchema),
+  ]),
+);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -192,6 +201,25 @@ function mapSecretFieldGroups(
     ]),
   ) as ServerSettings["sourceControlHosts"];
 
+  const secretProviders = Object.fromEntries(
+    Object.entries(settings.secretProviders).map(([id, provider]) => {
+      const { kind, config } = provider;
+      return [
+        id,
+        Predicate.isObject(config)
+          ? {
+              ...provider,
+              config: mapFields(
+                config,
+                secretProviderSecretFields.get(kind) ?? [],
+                (field) => `secret-provider-${encode(id)}-${encode(kind)}-${encode(field)}`,
+              ),
+            }
+          : provider,
+      ];
+    }),
+  ) as ServerSettings["secretProviders"];
+
   const usageLimitSources = Object.fromEntries(
     Object.entries(settings.usageLimitSources).map(([id, source]) => [
       id,
@@ -263,6 +291,7 @@ function mapSecretFieldGroups(
     ) as ServerSettings["cloudSpeechCredentials"],
     providerInstances,
     sourceControlHosts,
+    secretProviders,
     usageLimitSources,
     textGenerators,
     easDeviceHosts,
@@ -284,7 +313,10 @@ export function withoutRemovedSecretProviderReferences(
   );
   if (removed.size === 0) return next;
   const isRemoved = (value: unknown) => isSecretReference(value) && removed.has(value.provider);
-  const fields = mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value));
+  const fields = withoutMcpSecretReferences(
+    mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value)),
+    isRemoved,
+  );
   return {
     ...fields,
     providerInstances: Object.fromEntries(
@@ -303,7 +335,7 @@ export function withoutRemovedSecretProviderReferences(
 
 /** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
 const destination = (url: unknown) => {
-  if (typeof url !== "string" || !URL.canParse(url)) return url;
+  if (typeof url !== "string" || !URL.canParse(url)) return url === "" ? undefined : url;
   const parsed = new URL(url);
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
   return parsed.href;
@@ -361,6 +393,20 @@ export function withoutRedirectedSecrets(
         ];
       }),
     ) as ServerSettings["providerInstances"],
+    secretProviders: Object.fromEntries(
+      Object.entries(next.secretProviders).map(([id, provider]) => {
+        const previous = current.secretProviders[id as SecretProviderId];
+        const saved = previous?.kind === provider.kind ? previous.config : undefined;
+        if (!Predicate.isObject(provider.config) || !Predicate.isObject(saved)) {
+          return [id, provider];
+        }
+        const config = (secretProviderSecretFields.get(provider.kind) ?? []).reduce(
+          (fields, field) => rebound(fields, saved, field, "serverUrl"),
+          provider.config,
+        );
+        return [id, { ...provider, config }];
+      }),
+    ) as ServerSettings["secretProviders"],
     usageLimitSources: Object.fromEntries(
       Object.entries(next.usageLimitSources).map(([id, source]) => [
         id,

@@ -3,6 +3,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
+  type SecretReference,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -16,6 +17,8 @@ export interface McpVariableDraft {
   readonly sensitive: boolean;
   /** The name the environment saved its secret value under; the value isn't sent to clients. */
   readonly savedAs?: string;
+  readonly secret?: SecretReference | undefined;
+  readonly unfinished?: boolean;
 }
 
 export interface McpServerDraft {
@@ -40,6 +43,8 @@ export interface McpOAuthDraft {
   readonly clientSecret: string;
   /** The environment holds a secret for this client, which clients never see. */
   readonly secretSaved: boolean;
+  readonly secret?: SecretReference | undefined;
+  readonly unfinished?: boolean;
   readonly issuer: string;
   readonly tokenEndpoint: string;
 }
@@ -60,7 +65,11 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
-    ...(variable.valueRedacted === true ? { savedAs: variable.name } : {}),
+    ...(variable.secret !== undefined
+      ? { secret: variable.secret }
+      : variable.valueRedacted === true
+        ? { savedAs: variable.name }
+        : {}),
   }));
   return {
     name,
@@ -77,12 +86,13 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
 function oauthDraftOf(
   oauth: Extract<McpServerTransport, { type: "http" }>["oauth"] | undefined,
 ): McpOAuthDraft {
+  const { value = "", valueRedacted, secret } = oauth?.clientSecret ?? {};
   return {
     manual: oauth !== undefined,
     clientId: oauth?.clientId ?? "",
-    clientSecret:
-      oauth?.clientSecret?.valueRedacted === true ? "" : (oauth?.clientSecret?.value ?? ""),
-    secretSaved: oauth?.clientSecret?.valueRedacted === true,
+    clientSecret: valueRedacted === true ? "" : value,
+    secretSaved: valueRedacted === true && secret === undefined,
+    secret,
     issuer: oauth?.issuer ?? "",
     tokenEndpoint: oauth?.tokenEndpoint ?? "",
   };
@@ -96,7 +106,7 @@ export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
   | {
-      readonly field: "issuer" | "tokenEndpoint" | "clientId";
+      readonly field: "issuer" | "tokenEndpoint" | "clientId" | "clientSecret";
       readonly reason: "invalid" | "missing";
     }
   | {
@@ -138,6 +148,7 @@ export function draftProblem(
     const { oauth } = draft;
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
+      if (oauth.unfinished === true) return { field: "clientSecret", reason: "missing" };
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
@@ -154,7 +165,9 @@ export function draftProblem(
     const key = draft.kind === "http" ? variableName.toLowerCase() : variableName;
     if (seen.has(key)) return { field: "variable", id: variable.id, reason: "duplicate" };
     seen.add(key);
-    if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable)) {
+    const empty =
+      variable.value.length === 0 && variable.sensitive && variable.secret === undefined;
+    if (variable.unfinished === true || (empty && !keepsSavedValue(variable))) {
       return { field: "variable", id: variable.id, reason: "value" };
     }
   }
@@ -163,7 +176,10 @@ export function draftProblem(
 
 function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
-  const { savedAs } = variable;
+  const { savedAs, secret } = variable;
+  if (secret !== undefined && variable.value.length === 0) {
+    return { name, value: "", sensitive: true, secret };
+  }
   if (savedAs === undefined || variable.value.length > 0) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
@@ -184,9 +200,11 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
   const clientSecret =
     oauth.clientSecret.length > 0
       ? { value: oauth.clientSecret, sensitive: true }
-      : oauth.secretSaved
-        ? { value: "", sensitive: true, valueRedacted: true }
-        : undefined;
+      : oauth.secret !== undefined
+        ? { value: "", sensitive: true, secret: oauth.secret }
+        : oauth.secretSaved
+          ? { value: "", sensitive: true, valueRedacted: true }
+          : undefined;
   return {
     clientId,
     ...(oauth.issuer.trim().length === 0 ? {} : { issuer: oauth.issuer.trim() }),

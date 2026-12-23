@@ -313,7 +313,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-        <ComposerBanner.Scroll key={activeQuestion.id}>
+        <ComposerBanner.Scroll
+          key={activeQuestion.id}
+          className="max-sm:pointer-coarse:max-h-[min(60dvh,calc(100dvh-13.5rem))]"
+        >
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <div id={questionTextId}>
               <ChatMarkdown
@@ -369,7 +372,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       ) : null}
                     </div>
                     {index < 9 ? (
-                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6 pointer-coarse:hidden">
                         <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                       </span>
                     ) : null}

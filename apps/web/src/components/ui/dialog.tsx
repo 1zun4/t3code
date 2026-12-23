@@ -21,6 +21,7 @@ import {
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
+import { useDialogActionsRef } from "~/components/ui/open-popups";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { usePortalContainer } from "./portal-container";
 
@@ -51,6 +52,7 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = useDialogActionsRef(props);
   const portalContainer = usePortalContainer();
   const ownerDoc =
     portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
@@ -69,7 +71,7 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
       <DialogOpenerContext value={opener}>
-        <DialogPrimitive.Root {...props} />
+        <DialogPrimitive.Root {...props} actionsRef={actionsRef} />
       </DialogOpenerContext>
     </ControlledOpenContext>
   );

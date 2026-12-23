@@ -92,6 +92,7 @@ function makeHostProbes(options: HostProbeOptions = {}) {
     freemem: () => 2 * 1024 ** 3,
     loadavg: () => [0, 0, 0],
     availableParallelism: () => 8,
+    uptime: () => 90_061.4,
     cpus: () => {
       const elapsed = 100 * reads++;
       const times = {
@@ -122,7 +123,9 @@ const MiB = 1024 ** 2;
 const cgroup = "/sys/fs/cgroup/t3.slice/server.scope";
 const unlimitedCgroup = {
   "/proc/self/cgroup": ["0::/t3.slice/server.scope\n"],
-  "/proc/meminfo": [`MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${2 * 1024 * 1024} kB\n`],
+  "/proc/meminfo": [
+    `MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${2 * 1024 * 1024} kB\nSwapTotal: 2048 kB\nSwapFree: 512 kB\n`,
+  ],
   [`${cgroup}/cpu.max`]: ["max 100000\n"],
   [`${cgroup}/cpu.stat`]: ["usage_usec 5000000\n"],
   [`${cgroup}/memory.max`]: ["max\n"],
@@ -206,6 +209,8 @@ describe("HostResources.layer", () => {
       assert.strictEqual(snapshot.totalMemoryBytes, GiB);
       // 600 MiB charged, of which 100 MiB is reclaimable page cache.
       assert.strictEqual(snapshot.availableMemoryBytes, GiB - 500 * MiB);
+      assert.strictEqual(snapshot.hostTotalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.hostAvailableMemoryBytes, 2 * GiB);
     }).pipe(
       Effect.provide(
         linuxHost({
@@ -247,6 +252,11 @@ describe("HostResources.layer", () => {
       assert.strictEqual(snapshot.cpuCount, 8);
       assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.25, 1e-9);
       assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+      assert.strictEqual(snapshot.hostTotalMemoryBytes, undefined);
+      assert.strictEqual(snapshot.swapTotalBytes, 2 * MiB);
+      assert.strictEqual(snapshot.swapFreeBytes, MiB / 2);
+      assert.deepStrictEqual(snapshot.loadAverage, [0, 0, 0]);
+      assert.strictEqual(snapshot.uptimeSeconds, 90_061);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup, makeHostProbes({ busy: 0.25 })))),
   );
 

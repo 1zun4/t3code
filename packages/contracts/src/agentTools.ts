@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { SecretReference } from "./secretReference.ts";
 
 /**
  * MCP servers and skill switches that T3 applies to every provider session.
@@ -54,6 +55,7 @@ export const McpServerVariable = Schema.Struct({
   storedAs: Schema.optionalKey(
     Schema.Struct({ server: TrimmedNonEmptyString, variable: TrimmedNonEmptyString }),
   ),
+  secret: Schema.optionalKey(SecretReference),
 });
 export type McpServerVariable = typeof McpServerVariable.Type;
 
@@ -88,6 +90,7 @@ export const McpServerOAuth = Schema.Struct({
       valueRedacted: Schema.optionalKey(Schema.Boolean),
       /** The server it was saved under, after a rename. */
       storedAs: Schema.optionalKey(Schema.Struct({ server: TrimmedNonEmptyString })),
+      secret: Schema.optionalKey(SecretReference),
     }),
   ),
 });
@@ -168,7 +171,8 @@ export function mcpServerVariableRecord(
 ): Record<string, string> {
   const record: Record<string, string> = {};
   for (const variable of variables) {
-    if (variable.valueRedacted === true && variable.value.length === 0) continue;
+    const withheld = variable.valueRedacted === true || variable.secret !== undefined;
+    if (withheld && variable.value.length === 0) continue;
     record[variable.name] = variable.value;
   }
   return record;

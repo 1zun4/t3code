@@ -530,6 +530,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
+    id: "sidebar-meters",
+    title: msg("Usage and machines"),
+    to: "/settings/general",
+    searchTerms: [msg("hide show sidebar limits quota accounts cpu memory disk load resources")],
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",
@@ -1734,7 +1740,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
-    searchTerms: [msg("1password vault credentials api key")],
+    searchTerms: [msg("1password vault credentials api key"), "bitwarden bw secrets manager bws"],
     secretProvidersOnly: true,
   },
   {
@@ -1742,7 +1748,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Add secret provider"),
     to: "/settings/secrets",
     targetId: "secret-providers",
-    searchTerms: [msg("new 1password vault op cli account")],
+    searchTerms: [msg("new 1password vault op cli account"), "bitwarden bw secrets manager bws"],
     secretProvidersOnly: true,
   },
   {

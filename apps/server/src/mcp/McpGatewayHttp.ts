@@ -3,6 +3,7 @@
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,7 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
-import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { routeStillAllowed } from "./mcpSecretReferences.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
@@ -94,6 +95,7 @@ const makeHandler = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const client = yield* HttpClient.HttpClient;
+  const secrets = yield* SecretResolver.SecretResolver;
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
@@ -101,7 +103,8 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
-      return gatewayStillAllows(
+      return yield* routeStillAllowed(
+        Option.some(secrets),
         yield* settings.getSettings,
         yield* projections.getThreadShell(threadId),
         upstream,

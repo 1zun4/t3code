@@ -234,6 +234,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secrets/secretProviderDefinitions.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -2423,8 +2424,13 @@ export const layerServerConfigWsRpc = (options: {
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          secretProviderKinds: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map(({ kind, check }) => ({
+            kind,
+            checkable: check !== undefined,
+          })),
           secretReferences: true,
           secretRequestReferences: true,
+          mcpSecretReferences: true,
           pastedSecretFiles: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
@@ -4363,6 +4369,8 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
+          [WS_METHODS.serverCheckSecretProvider]: ({ provider, prompt = false }) =>
+            secretCheck.checkProvider(provider, prompt),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
               traceFilePath: config.serverTracePath,

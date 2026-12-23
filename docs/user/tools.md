@@ -46,6 +46,12 @@ ask an agent to set its keys again. T3 Code reads a value you write as written: 
 file reaches the server as written. Header values and OAuth client secrets show hidden in the app,
 and the next settings save moves them to the secret store.
 
+With a [secret provider](./secrets.md) set up, a **Secret** value can also name a secret that stays
+there: in Settings → Tools, pick the provider next to the value and paste a reference. T3 Code reads
+it for the first agent session that needs it, and again after **Refresh** in Settings → Providers.
+In an `Authorization` header, a secret without a scheme goes out as `Bearer`. A server whose secret
+can't be read is left out of the session, and the server log says which value.
+
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
 them yourself. In Settings → Tools, edit the server and fill in **OAuth client**, or give that

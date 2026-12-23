@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
@@ -30,8 +31,10 @@ import {
   newVariableDraft,
   type McpServerDraft,
   type McpServerDraftProblem,
+  type McpOAuthDraft,
   type McpVariableDraft,
 } from "./mcpServerForm.logic";
+import { SecretSourceInput, useSecretSources, type SecretSource } from "./SecretSourceInput";
 
 type Mode =
   | { readonly kind: "add" }
@@ -107,6 +110,7 @@ function McpServerForm({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
+  const secretId = useId();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
@@ -123,11 +127,20 @@ function McpServerForm({
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const updateVariable = (id: number, patch: Partial<McpVariableDraft>) =>
-    update({
-      variables: draft.variables.map((variable) =>
+    setDraft((current) => ({
+      ...current,
+      variables: current.variables.map((variable) =>
         variable.id === id ? { ...variable, ...patch } : variable,
       ),
-    });
+    }));
+  const updateOAuth = (patch: Partial<McpOAuthDraft>) =>
+    setDraft((current) => ({ ...current, oauth: { ...current.oauth, ...patch } }));
+  const supportsReferences = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.mcpSecretReferences === true,
+  );
+  const configuredSources = useSecretSources(environmentId);
+  const sources = supportsReferences ? configuredSources : [];
 
   const submit = async () => {
     setAttempted(true);
@@ -284,6 +297,8 @@ function McpServerForm({
                 key={variable.id}
                 variable={variable}
                 http={http}
+                environmentId={environmentId}
+                sources={sources}
                 problem={
                   problem?.field === "variable" && problem.id === variable.id ? problem : undefined
                 }
@@ -353,22 +368,24 @@ function McpServerForm({
                       }
                     />
                   </Field>
-                  <Field label={<T>Client secret</T>}>
-                    <Input
-                      type="password"
-                      value={draft.oauth.clientSecret}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={
-                        draft.oauth.secretSaved
-                          ? gt`Saved. Type to replace it.`
-                          : gt`Only if the client has one`
-                      }
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
-                      }
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={secretId}>
+                      <T>Client secret</T>
+                    </Label>
+                    <SecretSourceInput
+                      id={secretId}
+                      value={draft.oauth.secret ?? draft.oauth.clientSecret}
+                      configured={draft.oauth.secretSaved}
+                      placeholder={gt`Only if the client has one`}
+                      aria-label={gt({ context: "OAuth client of an MCP server" })`Client secret`}
+                      sources={sources}
+                      environmentId={environmentId}
+                      onChange={(event) => updateOAuth({ clientSecret: event.target.value })}
+                      onSecretChange={(secret) => updateOAuth({ secret, clientSecret: "" })}
+                      onValidityChange={(valid) => updateOAuth({ unfinished: !valid })}
                     />
-                  </Field>
+                    {problem?.field === "clientSecret" ? <ProblemText problem={problem} /> : null}
+                  </div>
                   <Field
                     label={<T>Issuer, if not the server's own</T>}
                     problem={problem?.field === "issuer" ? problem : undefined}
@@ -471,6 +488,8 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
         );
       case "clientId":
         return <T>Enter the client ID you registered.</T>;
+      case "clientSecret":
+        return <T>Enter a value, or remove it.</T>;
       case "issuer":
       case "tokenEndpoint":
         return <T>Enter an http:// or https:// URL.</T>;
@@ -494,18 +513,25 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
 function VariableRow({
   variable,
   http,
+  environmentId,
+  sources,
   problem,
   onChange,
   onRemove,
 }: {
   readonly variable: McpVariableDraft;
   readonly http: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly sources: ReadonlyArray<SecretSource>;
   readonly problem: McpServerDraftProblem | undefined;
   readonly onChange: (patch: Partial<McpVariableDraft>) => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
   const saved = keepsSavedValue(variable);
+  const valueLabel = http
+    ? gt`Value of header ${{ name: variable.name }}`
+    : gt`Value of ${{ name: variable.name }}`;
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -521,31 +547,45 @@ function VariableRow({
           aria-invalid={problem?.reason === "name" || problem?.reason === "duplicate"}
           onChange={(event) => onChange({ name: event.target.value })}
         />
-        <Input
-          size="sm"
-          className="min-w-0 flex-1"
-          type={variable.sensitive ? "password" : "text"}
-          value={variable.value}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={saved ? gt`Saved. Type to replace it.` : gt`Value`}
-          aria-label={
-            http
-              ? gt`Value of header ${{ name: variable.name }}`
-              : gt`Value of ${{ name: variable.name }}`
-          }
-          aria-invalid={problem?.reason === "value"}
-          onChange={(event) => onChange({ value: event.target.value })}
-        />
-        <label className="flex shrink-0 items-center gap-2 text-sm">
-          <Checkbox
-            checked={variable.sensitive}
-            // A saved secret becomes plain text only once its value is typed again.
-            disabled={saved}
-            onCheckedChange={(checked) => onChange({ sensitive: checked })}
+        {variable.sensitive ? (
+          <SecretSourceInput
+            size="sm"
+            className="min-w-0 flex-1"
+            value={variable.secret ?? variable.value}
+            configured={saved}
+            placeholder={gt`Value`}
+            aria-label={valueLabel}
+            aria-invalid={problem?.reason === "value"}
+            sources={sources}
+            environmentId={environmentId}
+            onChange={(event) => onChange({ value: event.target.value })}
+            onSecretChange={(secret) => onChange({ secret, value: "" })}
+            onValidityChange={(valid) => onChange({ unfinished: !valid })}
           />
-          <T>Secret</T>
-        </label>
+        ) : (
+          <Input
+            size="sm"
+            className="min-w-0 flex-1"
+            value={variable.value}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={gt`Value`}
+            aria-label={valueLabel}
+            aria-invalid={problem?.reason === "value"}
+            onChange={(event) => onChange({ value: event.target.value })}
+          />
+        )}
+        {variable.secret === undefined && variable.unfinished !== true ? (
+          <label className="flex shrink-0 items-center gap-2 text-sm">
+            <Checkbox
+              checked={variable.sensitive}
+              // A saved secret becomes plain text only once its value is typed again.
+              disabled={saved}
+              onCheckedChange={(checked) => onChange({ sensitive: checked })}
+            />
+            <T>Secret</T>
+          </label>
+        ) : null}
         <Button
           type="button"
           size="icon-sm"

@@ -98,9 +98,13 @@ import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/c
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { useCloseOnBack } from "~/hooks/useCloseOnBack";
+import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { copyActiveReference } from "~/lib/copyThreadReference";
+import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
@@ -435,6 +439,8 @@ export function IssuesPage() {
     rightPanelRef?.threadId ?? null,
     durationMs,
   );
+  const isPhone = useMediaQuery({ max: "sm", pointer: "coarse" });
+  const rightPanelMaximized = isPhone && rightPanelState.isOpen && panelSurface !== null;
   const renderedSurface = presence.value?.activeSurface ?? null;
   const panelEnvironmentId =
     (renderedSurface?.environmentId as EnvironmentId | undefined) ??
@@ -493,6 +499,25 @@ export function IssuesPage() {
     });
   };
 
+  const linkedIssue =
+    search.tracker && search.scope && search.key && search.selectedProjectId
+      ? {
+          ...(search.selectedEnvironmentId === undefined
+            ? {}
+            : { environmentId: search.selectedEnvironmentId }),
+          projectId: search.selectedProjectId,
+          ...(search.selectedHost === undefined ? {} : { host: search.selectedHost }),
+          tracker: search.tracker,
+          scope: search.scope,
+          key: search.key,
+        }
+      : null;
+  const narrow = useRightPanelSheetLayout();
+  useCloseOnBack(narrow && rightPanelState.isOpen && panelSurface?.kind === "pull-request", () => {
+    if (rightPanelRef === null) return;
+    if (linkedIssue === null) useRightPanelStore.getState().close(rightPanelRef);
+    else useRightPanelStore.getState().openIssue(rightPanelRef, linkedIssue);
+  });
   // A link into the page names an issue before any row was pressed.
   const urlNamedIssueRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
@@ -500,7 +525,7 @@ export function IssuesPage() {
     const wasNamed = urlNamedIssueRef.current;
     urlNamedIssueRef.current = false;
     if (rightPanelRef === null) return;
-    if (!search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
+    if (linkedIssue === null) {
       // Back past the first selection: hide the issue, keeping its tab and any open pull request.
       const store = useRightPanelStore.getState();
       const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
@@ -508,25 +533,8 @@ export function IssuesPage() {
       return;
     }
     urlNamedIssueRef.current = true;
-    useRightPanelStore.getState().openIssue(rightPanelRef, {
-      ...(search.selectedEnvironmentId === undefined
-        ? {}
-        : { environmentId: search.selectedEnvironmentId }),
-      projectId: search.selectedProjectId,
-      ...(search.selectedHost === undefined ? {} : { host: search.selectedHost }),
-      tracker: search.tracker,
-      scope: search.scope,
-      key: search.key,
-    });
-  }, [
-    rightPanelRef,
-    search.tracker,
-    search.scope,
-    search.key,
-    search.selectedProjectId,
-    search.selectedHost,
-    search.selectedEnvironmentId,
-  ]);
+    useRightPanelStore.getState().openIssue(rightPanelRef, linkedIssue);
+  }, [rightPanelRef, linkedIssue]);
 
   const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
@@ -753,7 +761,13 @@ export function IssuesPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="relative flex min-h-0 flex-1">
-        <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <div
+          className={cn(
+            "@container/issue-list flex min-h-0 min-w-0 flex-col overflow-x-hidden bg-background",
+            rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          )}
+          inert={rightPanelMaximized}
+        >
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={!rightPanelState.isOpen}
@@ -882,6 +896,7 @@ export function IssuesPage() {
             ref={rightPanelTabsRef}
             mode="inline"
             open={rightPanelState.isOpen}
+            maximized={rightPanelMaximized}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"

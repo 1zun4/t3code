@@ -1281,6 +1281,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("keeps a secret provider's own token to the server and to the address it is for", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = SecretProviderId.make("work");
+      const token = "access-token-fixture";
+      const kind = "bitwarden_secrets_manager";
+      yield* fs.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          secretProviders: { [work]: { kind, label: "Work", config: { accessToken: token } } },
+        }),
+      );
+      const save = (label: string, config: object) =>
+        decodeServerSettingsPatch({ secretProviders: { [work]: { kind, label, config } } }).pipe(
+          Effect.flatMap(service.updateSettings),
+          Effect.map(({ secretProviders }) => secretProviders[work]?.config),
+        );
+
+      const saved = yield* service.getSettings;
+      assert.deepEqual(saved.secretProviders[work]?.config, { accessToken: token });
+      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+      }).secretProviders[work];
+      assert.notInclude(JSON.stringify(client), token);
+      const echoed = { ...(client?.config as object), serverUrl: "" };
+      assert.deepEqual(yield* save("Renamed", echoed), { accessToken: token, serverUrl: "" });
+      assert.notInclude(yield* fs.readFileString(serverConfig.settingsPath), token);
+
+      const elsewhere = "https://elsewhere.test";
+      assert.deepEqual(yield* save("Work", { ...echoed, serverUrl: elsewhere }), {
+        accessToken: "",
+        serverUrl: elsewhere,
+      });
+      const { secretsDir, secretProvidersDir } = serverConfig;
+      const folder = path.join(secretProvidersDir, `${work}.${kind}`);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.makeDirectory(path.join(secretProvidersDir, `${work}.one_password`));
+      yield* save("Work", { accessToken: token, serverUrl: elsewhere });
+      assert.deepEqual(yield* fs.readDirectory(secretProvidersDir), [`${work}.${kind}`]);
+      yield* service.updateSettings({ secretProviders: { [work]: null } });
+      const stored = yield* fs.readDirectory(secretsDir);
+      assert.deepEqual(
+        stored.filter((name) => name.startsWith("secret-provider-")),
+        [],
+      );
+      assert.deepEqual(yield* fs.readDirectory(secretProvidersDir), []);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -1332,6 +1384,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             maxConcurrentSessions: 2,
           },
         ],
+        mcpServers: {
+          linear: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              headers: [
+                { name: "Authorization", value: "", sensitive: true, secret: personal("MCP/key") },
+                { name: "X-Team", value: "", sensitive: true, secret: work },
+              ],
+              oauth: {
+                clientId: "client",
+                clientSecret: { value: "", sensitive: true, secret: personal("MCP/client") },
+              },
+            },
+          },
+        },
       });
 
       // An older client's save echoes a reference it cannot decode as the redacted marker.
@@ -1364,6 +1433,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         elevenlabs: "",
       });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
+      assert.deepEqual(removed.mcpServers.linear?.transport, {
+        type: "http",
+        url: "https://mcp.linear.app/mcp",
+        headers: [{ name: "X-Team", value: "", sensitive: true, secret: work }],
+        oauth: { clientId: "client" },
+      });
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
@@ -1493,6 +1568,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* serverSettings.updateSettings({ mcpServers: { gmail: gmail(secretOf(forClient)) } });
       assert.equal(secretOf(yield* serverSettings.getSettings).value, "oauth-secret");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("keeps an MCP server's secret reference when a client that knows none saves it", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secret = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/GitHub/token",
+      };
+      const save = (env: ReadonlyArray<object>) =>
+        decodeServerSettingsPatch({
+          mcpServers: { github: { transport: { type: "stdio", command: "github-mcp", env } } },
+        }).pipe(
+          Effect.flatMap(serverSettings.updateSettings),
+          Effect.map(({ mcpServers }) => {
+            const transport = mcpServers.github?.transport;
+            return transport?.type === "stdio" ? transport.env : [];
+          }),
+        );
+      const variable = { name: "TOKEN", value: "", sensitive: true };
+
+      yield* save([{ ...variable, value: "literal-fixture" }]);
+      assert.deepEqual(yield* save([{ ...variable, secret }]), [{ ...variable, secret }]);
+      const stored = yield* fileSystem.readDirectory(serverConfig.secretsDir);
+      assert.deepEqual(
+        stored.filter((name) => name.startsWith("mcp-env-")),
+        [],
+      );
+
+      const client = ServerSettingsModule.redactServerSettingsForClient(
+        yield* serverSettings.getSettings,
+        { secretReferences: true },
+      ).mcpServers.github?.transport;
+      const [sent] = client?.type === "stdio" ? client.env : [];
+      assert.deepEqual(sent, { ...variable, valueRedacted: true, secret });
+      const { secret: _unknown, ...echoed } = sent!;
+      assert.deepEqual(yield* save([echoed]), [{ ...variable, secret }]);
+      assert.deepEqual(yield* save([{ ...variable, value: "typed-fixture", secret }]), [
+        { ...variable, value: "typed-fixture", valueRedacted: true },
+      ]);
+    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("moves an MCP secret when its server or variable is renamed", () =>

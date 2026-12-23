@@ -1,4 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -55,6 +59,7 @@ import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useHasSoftwareKeyboard } from "~/hooks/useSoftwareKeyboardOpen";
 import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
@@ -65,6 +70,7 @@ import {
 import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
+import { TerminalKeyRow } from "./TerminalKeyRow";
 import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
@@ -521,6 +527,7 @@ interface TerminalViewportProps {
   autoFocus?: boolean;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
+  releaseCtrl?: () => boolean;
 }
 
 interface TerminalLaunchLocation {
@@ -556,6 +563,7 @@ function TerminalSessionViewport({
   autoFocus = false,
   visible,
   keybindings,
+  releaseCtrl,
 }: TerminalViewportProps) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
@@ -590,6 +598,9 @@ function TerminalSessionViewport({
   const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const readHostname = useEffectEvent(() => hostname);
   const readHomeDirectory = useEffectEvent(() => homeDirectory);
+  const hostOs = useAtomValue(configAtom, (config) => config?.environment.platform.os);
+  const readHostPlatform = useEffectEvent(() => hostPlatformFromOs(hostOs ?? null) ?? "unknown");
+  const takeHeldCtrl = useEffectEvent(() => releaseCtrl?.() ?? false);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
     canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
@@ -1292,7 +1303,20 @@ function TerminalSessionViewport({
       }
 
       function handleData(data: string): void {
-        void sendTerminalInput(data, readMessages()(msg("Terminal write failed")));
+        const typed =
+          data.length === 1 && takeHeldCtrl()
+            ? resolveModifiedTerminalInput({
+                data,
+                modifier: "ctrl",
+                hostPlatform: readHostPlatform(),
+              })
+            : ({ kind: "write", data } as const);
+        if (typed.kind === "paste") {
+          clearSelectionAction();
+          void pasteFromClipboard(selectionActionRequestIdRef.current);
+          return;
+        }
+        void sendTerminalInput(typed.data, readMessages()(msg("Terminal write failed")));
       }
 
       const themeObserver = new MutationObserver(() => {
@@ -1510,8 +1534,8 @@ interface ThreadTerminalDrawerProps {
 
 function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute right-2 top-2 z-20">
-      <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
+    <div className="pointer-events-none absolute right-2 top-2 z-20 pointer-coarse:relative pointer-coarse:inset-auto pointer-coarse:z-30 pointer-coarse:flex pointer-coarse:justify-end pointer-coarse:[@media(max-height:18rem)]:hidden">
+      <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs pointer-coarse:border-0 pointer-coarse:shadow-none">
         {children}
       </div>
     </div>
@@ -1540,7 +1564,11 @@ function TerminalActionButton({
         render={
           <button
             type="button"
-            className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
+            className={cn(
+              className,
+              "pointer-coarse:flex pointer-coarse:h-10 pointer-coarse:min-w-10 pointer-coarse:items-center pointer-coarse:justify-center pointer-coarse:border-0 pointer-coarse:[&_svg]:size-4",
+              disabled && "opacity-64 cursor-not-allowed",
+            )}
             onClick={disabled ? undefined : onClick}
             aria-label={label}
             aria-disabled={disabled}
@@ -1576,6 +1604,7 @@ function TerminalSplitPanes({
   onAddTerminalContext,
   visible,
   keybindings,
+  releaseCtrl,
 }: {
   terminalIds: readonly string[];
   splitDirection: "horizontal" | "vertical";
@@ -1590,6 +1619,7 @@ function TerminalSplitPanes({
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
+  releaseCtrl: () => boolean;
 }) {
   const gt = useGT();
   return (
@@ -1610,6 +1640,7 @@ function TerminalSplitPanes({
         return (
           <div
             key={terminalId}
+            data-active-terminal={terminalId === activeTerminalId}
             className={`min-h-0 min-w-0 ${
               splitDirection === "vertical"
                 ? "border-t first:border-t-0"
@@ -1639,6 +1670,7 @@ function TerminalSplitPanes({
                 onAddTerminalContext={onAddTerminalContext}
                 visible={visible}
                 keybindings={keybindings}
+                releaseCtrl={releaseCtrl}
               />
             </div>
           </div>
@@ -1690,11 +1722,13 @@ function TerminalSidebarGroup({
       {showHeader && (
         <button
           type="button"
-          className={`flex h-[22px] w-full cursor-pointer items-center gap-1 rounded px-1.5 text-2xs ${
+          className={cn(
+            "flex h-[22px] w-full cursor-pointer items-center gap-1 rounded px-1.5 text-2xs pointer-coarse:h-10",
+            !isSplitGroup && "pointer-coarse:hidden",
             isGroupActive
               ? "bg-accent/50 text-foreground"
-              : "text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-          }`}
+              : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+          )}
           onClick={() => onActiveTerminalChange(groupActiveTerminalId)}
         >
           <GroupIcon className="size-3 shrink-0" />
@@ -1714,11 +1748,12 @@ function TerminalSidebarGroup({
           return (
             <div
               key={terminalId}
+              data-active-tab={isActive}
               onClick={(event) => {
                 if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
               }}
               className={cn(
-                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
+                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs pointer-coarse:h-10",
                 isActive
                   ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -1786,6 +1821,8 @@ export default function ThreadTerminalDrawer({
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
+  const hasSoftwareKeyboard = useHasSoftwareKeyboard();
+  const [ctrlHeld, setCtrlHeld] = useState(false);
   const terminalArea = workspaceAreaProps("terminal", 5, gt`Terminal`);
   const isPanel = mode === "panel";
   const [advancedTypography] = useLocalStorage(
@@ -1996,6 +2033,32 @@ export default function ThreadTerminalDrawer({
     });
   };
 
+  const releaseCtrl = () => {
+    setCtrlHeld(false);
+    return ctrlHeld;
+  };
+  const activeInput = () =>
+    drawerRef.current?.querySelector<HTMLTextAreaElement>(
+      "[data-active-terminal=true] [data-workspace-focus-default]",
+    );
+  const sendPendingWord = () => {
+    const input = activeInput();
+    if (!input?.value) return;
+    input.blur();
+    input.focus({ preventScroll: true });
+  };
+  const pressKey = (key: string) => {
+    sendPendingWord();
+    const input = activeInput();
+    const press = { key, code: key, ctrlKey: releaseCtrl(), bubbles: true, cancelable: true };
+    input?.dispatchEvent(new KeyboardEvent("keydown", press));
+    input?.dispatchEvent(new KeyboardEvent("keyup", press));
+  };
+  const holdCtrl = (held: boolean) => {
+    sendPendingWord();
+    setCtrlHeld(held);
+  };
+
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -2204,7 +2267,12 @@ export default function ThreadTerminalDrawer({
             hasTerminalSidebar && "gap-1.5",
           )}
         >
-          <div className="min-w-0 flex-1">
+          <div
+            className="min-w-0 flex-1"
+            onInput={({ nativeEvent }) => {
+              if (ctrlHeld && nativeEvent.isComposing) sendPendingWord();
+            }}
+          >
             <TerminalSplitPanes
               terminalIds={visibleTerminalIds}
               splitDirection={splitDirection}
@@ -2219,14 +2287,15 @@ export default function ThreadTerminalDrawer({
               onAddTerminalContext={onAddTerminalContext}
               visible={visible}
               keybindings={keybindings}
+              releaseCtrl={releaseCtrl}
             />
           </div>
 
           {hasTerminalSidebar && (
             <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
-              <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
+              <div className="flex h-[22px] items-stretch justify-end border-b border-border/70 pointer-coarse:h-10">
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
-                <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
+                <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30 pointer-coarse:w-full pointer-coarse:[&>button]:min-w-0 pointer-coarse:[&>button]:flex-1">
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
                     className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${
@@ -2290,6 +2359,9 @@ export default function ThreadTerminalDrawer({
           )}
         </div>
       </div>
+      {hasSoftwareKeyboard && canOperateTerminal ? (
+        <TerminalKeyRow ctrlHeld={ctrlHeld} onCtrlHeldChange={holdCtrl} onPress={pressKey} />
+      ) : null}
     </aside>
   );
 }

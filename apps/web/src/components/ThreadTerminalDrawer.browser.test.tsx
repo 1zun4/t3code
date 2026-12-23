@@ -20,7 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -89,10 +89,10 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
+const createFakeSurface = (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions): object =>
   new Proxy(
     {
-      input: document.createElement("textarea"),
+      input: mount.appendChild(document.createElement("textarea")),
       focus: () => {
         if (fixture.emitFocusInput) options.onData("\u001b[I");
       },
@@ -120,7 +120,7 @@ vi.mock("@t3tools/terminal-ghostty/surface", () => ({
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
-          resolve(createFakeSurface(options));
+          resolve(createFakeSurface(mount, options));
         });
       }),
   },
@@ -441,6 +441,86 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
     vi.runOnlyPendingTimers();
   });
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
+});
+
+async function emulateTouch() {
+  const touch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await touch(true);
+  return { [Symbol.asyncDispose]: () => touch(false) };
+}
+
+it("sends the touch keys to the active split and holds Ctrl for the next key", async () => {
+  await using _touch = await emulateTouch();
+  const { other: threadRef } = setup();
+  await using screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onCloseTerminal={() => {}}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const pressed: Array<string> = [];
+  fixture.surfaceMounts[0]!.addEventListener("keydown", () => pressed.push("other split"));
+  fixture.surfaceMounts[1]!.addEventListener("keydown", (event) => {
+    pressed.push(`${event.ctrlKey ? "Ctrl+" : ""}${event.key}`);
+  });
+  const key = (name: string) =>
+    screen.getByRole("toolbar", { name: "Terminal" }).getByRole("button", { name, exact: true });
+
+  await key("Esc").click();
+  await key("Ctrl").click();
+  await expect.element(key("Ctrl")).toHaveAttribute("aria-pressed", "true");
+  await key("Left").click();
+  await expect.element(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
+  await key("Tab").click();
+  expect(pressed).toEqual(["Escape", "Ctrl+ArrowLeft", "Tab"]);
+
+  await key("Ctrl").click();
+  await act(() => fixture.typeIntoSurface!("\u001b[I"));
+  await act(() => fixture.typeIntoSurface!("c"));
+  await act(() => fixture.typeIntoSurface!("c"));
+  await key("Ctrl").click();
+  await act(() => fixture.typeIntoSurface!("v"));
+  await act(() => fixture.typeIntoSurface!("d"));
+  await vi.waitFor(() =>
+    expect(fixture.writes.map(({ data }) => data)).toEqual(["\u001b[I", "\u0003", "c", "d"]),
+  );
+});
+
+it("sends the word the on-screen keyboard still holds before a touch key", async () => {
+  await using _touch = await emulateTouch();
+  const { other: threadRef } = setup();
+  await using screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const input = fixture.surfaceMounts.at(-1)!.querySelector("textarea")!;
+  const received: Array<string> = [];
+  input.addEventListener("compositionend", ({ data }) => received.push(data));
+  input.addEventListener("keydown", ({ key }) => received.push(key));
+  input.focus();
+  const compose = (text: string) =>
+    cdp().send("Input.imeSetComposition", {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+
+  await compose("cat REA");
+  await screen.getByRole("button", { name: "Tab", exact: true }).click();
+  await compose("git sta");
+  await screen.getByRole("button", { name: "Ctrl", exact: true }).click();
+  await compose("u");
+
+  await vi.waitFor(() => expect(received).toEqual(["cat REA", "Tab", "git sta", "u"]));
+  expect(document.activeElement).toBe(input);
 });
 
 // Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.

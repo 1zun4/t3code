@@ -2,6 +2,7 @@
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -19,6 +20,7 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -31,6 +33,7 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     untrusted: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
+    secretUnreadable: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -154,8 +157,10 @@ const sameIdentifier = (left: string, right: string) =>
 
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
-const configuredSecret = (server: ResolvedMcpServer) =>
-  configuredOAuth(server)?.clientSecret?.value || undefined;
+const holdsConfiguredSecret = (server: ResolvedMcpServer) => {
+  const clientSecret = configuredOAuth(server)?.clientSecret;
+  return Boolean(clientSecret?.value) || clientSecret?.secret !== undefined;
+};
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -164,7 +169,7 @@ const configuredSecret = (server: ResolvedMcpServer) =>
 const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
   const pinned = configuredOAuth(server)?.issuer;
   if (pinned !== undefined) return sameIdentifier(pinned, issuer);
-  if (configuredSecret(server) === undefined || server.transport.type !== "http") return true;
+  if (!holdsConfiguredSecret(server) || server.transport.type !== "http") return true;
   return new URL(issuer).origin === new URL(server.transport.url).origin;
 };
 
@@ -178,7 +183,7 @@ const tokenEndpointTrusted = (server: ResolvedMcpServer, issuer: string, endpoin
   const pinned = configuredOAuth(server)?.tokenEndpoint;
   // Exactly the pinned address: secrets go where the request goes, slash and all.
   if (pinned !== undefined) return URL.canParse(pinned) && new URL(pinned).href === endpoint;
-  if (configuredSecret(server) === undefined) return true;
+  if (!holdsConfiguredSecret(server)) return true;
   return new URL(endpoint).origin === new URL(issuer).origin;
 };
 
@@ -274,6 +279,7 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
+  const secrets = yield* SecretResolver.SecretResolver;
   const pending = new Map<string, PendingSignIn>();
   const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
   // Per server, so one slow sign-in server never holds another server's requests.
@@ -421,10 +427,30 @@ const make = Effect.gen(function* () {
       Effect.ignore,
     );
 
+  const configuredSecret = Effect.fn("McpClientOAuth.configuredSecret")(function* (
+    server: ResolvedMcpServer,
+    askAgain = false,
+  ) {
+    const { value, secret } = configuredOAuth(server)?.clientSecret ?? {};
+    if (secret === undefined) return value || undefined;
+    if (askAgain) yield* secrets.read([secret], { fresh: true });
+    return yield* requireSettingsSecret(secrets, secret).pipe(
+      Effect.mapError(
+        ({ provider }) =>
+          new McpClientOAuthError({
+            server: server.name,
+            detail: `Couldn't read ${server.name}'s client secret from the secret provider "${provider}". Unlock or fix it in Settings, then try again.`,
+            secretUnreadable: true,
+          }),
+      ),
+    );
+  });
+
   /** Only for a grant `readStored` matched to the current client. */
   const clientSecretOf = (server: ResolvedMcpServer, token: StoredToken) =>
-    token.issuedClientSecret ??
-    (token.configuredClient === true ? configuredSecret(server) : undefined);
+    token.issuedClientSecret === undefined && token.configuredClient === true
+      ? configuredSecret(server)
+      : Effect.succeed(token.issuedClientSecret);
 
   const tokenRequest = Effect.fn("McpClientOAuth.tokenRequest")(function* (
     server: ResolvedMcpServer,
@@ -519,6 +545,7 @@ const make = Effect.gen(function* () {
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
+      yield* configuredSecret(server, true);
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
@@ -629,7 +656,7 @@ const make = Effect.gen(function* () {
         id: attempt.clientId,
         secret:
           attempt.issuedClientSecret ??
-          (attempt.configuredClient ? configuredSecret(server) : undefined),
+          (attempt.configuredClient ? yield* configuredSecret(server) : undefined),
       },
       attempt.discovery.basicAuthOnly,
     );
@@ -703,17 +730,24 @@ const make = Effect.gen(function* () {
                 yield* forget(server);
                 return undefined;
               }
-              const refreshed = yield* tokenRequest(
-                server,
-                token.tokenEndpoint,
-                {
-                  grant_type: "refresh_token",
-                  refresh_token: token.refreshToken,
-                  resource: token.resource,
-                },
-                { id: token.clientId, secret: clientSecretOf(server, token) },
-                token.basicAuth === true,
-              ).pipe(Effect.result);
+              const { refreshToken } = token;
+              const refreshed = yield* clientSecretOf(server, token).pipe(
+                Effect.interruptible,
+                Effect.flatMap((secret) =>
+                  tokenRequest(
+                    server,
+                    token.tokenEndpoint,
+                    {
+                      grant_type: "refresh_token",
+                      refresh_token: refreshToken,
+                      resource: token.resource,
+                    },
+                    { id: token.clientId, secret },
+                    token.basicAuth === true,
+                  ),
+                ),
+                Effect.result,
+              );
               if (refreshed._tag === "Failure") {
                 // The request took time: the old token must still be good now, not when it began.
                 const after = yield* Clock.currentTimeMillis;
