@@ -11,9 +11,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import sharp from "sharp";
 
+import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
+
 type IconVariant = "dev" | "nightly" | "prod";
 
 const ADAPTIVE_CANVAS = 432;
+const WEB_CANVAS = 640;
 const TEXT = { x: 15.53, y: 37, width: 94.5, height: 57 };
 const WORDMARK_FRACTION = 0.48;
 const COMPOSER_CANVAS_PT = 1024;
@@ -148,26 +151,67 @@ const renderNightlyBackground = Effect.fn("androidIcons.renderNightlyBackground"
   return yield* composite("nightly-background", background, overlays);
 });
 
+const renderWebMaskable = Effect.fn("androidIcons.renderWebMaskable")(function* (
+  layer: string,
+  background: Buffer,
+  wordmark: Buffer,
+) {
+  const canvas = yield* composite(layer, background, [{ input: wordmark }]);
+  return yield* Effect.tryPromise({
+    try: () =>
+      sharp(canvas).extract({ left: 64, top: 64, width: 512, height: 512 }).png().toBuffer(),
+    catch: (cause) => new AndroidIconRenderError({ layer, cause }),
+  });
+});
+
 const exportAndroidIcons = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repositoryRoot = path.resolve(import.meta.dirname, "..");
   const wordmark = yield* renderForeground(repositoryRoot, ADAPTIVE_CANVAS);
+  const webWordmark = yield* renderForeground(repositoryRoot, WEB_CANVAS);
+  const developmentMaskable = yield* renderWebMaskable(
+    "dev-maskable",
+    yield* renderDevelopmentBackground(repositoryRoot, WEB_CANVAS),
+    webWordmark,
+  );
   const outputs = [
-    ["android-icon-foreground.png", wordmark],
-    ["android-icon-mark.png", wordmark],
+    [`${OUTPUT_DIRECTORY}/android-icon-foreground.png`, wordmark],
+    [`${OUTPUT_DIRECTORY}/android-icon-mark.png`, wordmark],
     [
-      "android-icon-background-dev.png",
+      `${OUTPUT_DIRECTORY}/android-icon-background-dev.png`,
       yield* renderDevelopmentBackground(repositoryRoot, ADAPTIVE_CANVAS),
     ],
     [
-      "android-icon-background-nightly.png",
+      `${OUTPUT_DIRECTORY}/android-icon-background-nightly.png`,
       yield* renderNightlyBackground(repositoryRoot, ADAPTIVE_CANVAS),
     ],
+    [BRAND_ASSET_PATHS.developmentWebIconMaskablePng, developmentMaskable],
+    ["apps/web/public/icon-maskable-512x512.png", developmentMaskable],
+    [
+      BRAND_ASSET_PATHS.nightlyWebIconMaskablePng,
+      yield* renderWebMaskable(
+        "nightly-maskable",
+        yield* renderNightlyBackground(repositoryRoot, WEB_CANVAS),
+        webWordmark,
+      ),
+    ],
+    [
+      BRAND_ASSET_PATHS.productionWebIconMaskablePng,
+      yield* renderWebMaskable(
+        "prod-maskable",
+        yield* rasterize(
+          "prod-background",
+          canvasSvg(WEB_CANVAS, `<rect width="100%" height="100%" fill="#000000"/>`),
+          WEB_CANVAS,
+        ),
+        webWordmark,
+      ),
+    ],
   ] as const;
-  for (const [name, contents] of outputs) {
-    yield* fs.writeFile(path.join(repositoryRoot, OUTPUT_DIRECTORY, name), contents);
-    yield* Console.log(`wrote ${OUTPUT_DIRECTORY}/${name}`);
+  for (const [relativePath, contents] of outputs) {
+    yield* fs.writeFile(path.join(repositoryRoot, relativePath), contents);
+    yield* Console.log(`wrote ${relativePath}`);
   }
 });
 

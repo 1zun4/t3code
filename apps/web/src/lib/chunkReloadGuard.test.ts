@@ -118,6 +118,21 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     }
   });
 
+  it("leaves a missing chunk to its caller while the device is offline", () => {
+    const { page, reload } = stubWindowWithGuard();
+    vi.stubGlobal("navigator", { onLine: false });
+    try {
+      const failed = dispatchPreloadError(
+        page,
+        new TypeError("Failed to fetch dynamically imported module: highlighter.js"),
+      );
+      expect(reload).not.toHaveBeenCalled();
+      expect(failed.defaultPrevented).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("still reloads for an unrelated untracked import failing while a speculative preload is pending", async () => {
     vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();

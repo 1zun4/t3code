@@ -120,6 +120,7 @@ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import * as Cargo from "./peer/cargo/layer.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
@@ -1016,6 +1017,7 @@ const layerMakeRoutes = Layer.mergeAll(
     SharedLogins.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    Cargo.layerHttp,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -1066,7 +1068,11 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.merge(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
-    ).pipe(Layer.provideMerge(HandoffGit.layer)),
+    ).pipe(
+      Cargo.wrap,
+      Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+      Layer.provideMerge(HandoffGit.layer),
+    ),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),

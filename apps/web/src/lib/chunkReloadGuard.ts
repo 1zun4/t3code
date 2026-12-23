@@ -77,7 +77,7 @@ export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
 }
 
 function scheduleChunkReload(): boolean {
-  if (!reloadOnceForChunkLoadError()) return false;
+  if (navigator.onLine === false || !reloadOnceForChunkLoadError()) return false;
   chunkLoadState.reloadScheduled = true;
   return true;
 }

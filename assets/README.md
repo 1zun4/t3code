@@ -61,5 +61,9 @@ Android artwork is instead rendered from the same Icon Composer SVG sources by
   Android's monochrome themed icon
 - `apps/mobile/assets/android-icon-background-dev.png` and `-nightly.png`: full-bleed variant
   artwork (blueprint grid and annotations; night sky and clouds). Production uses a solid color.
+- `dev/blueprint-web-icon-maskable-512x512.png`, `nightly/nightly-web-icon-maskable-512x512.png`,
+  and `prod/t3-black-web-icon-maskable-512x512.png`: the web app manifest's maskable icon, the same
+  wordmark over the same artwork, inside the web's wider safe zone. The development one is also
+  copied to `apps/web/public`
 
 Rerun the export after changing a layer SVG.

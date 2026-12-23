@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthSessionId,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
@@ -68,6 +69,15 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
     ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const layerServer = HttpRouter.serve(layerRoutes, {
+  disableListenLog: true,
+  disableLogger: true,
+}).pipe(
+  Layer.provideMerge(layerEnvironmentAuth),
+  Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+  Layer.provideMerge(NodeHttpServer.layerTest),
 );
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -259,13 +269,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
 
 it.effect("reports expired and revoked sessions on 401 without revealing unverified tokens", () =>
   Effect.gen(function* () {
-    const services = yield* Layer.build(
-      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
-        Layer.provideMerge(layerEnvironmentAuth),
-        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
-        Layer.provideMerge(NodeHttpServer.layerTest),
-      ),
-    );
+    const services = yield* Layer.build(layerServer);
     const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
     const client = Context.get(services, HttpClient.HttpClient);
 
@@ -310,5 +314,74 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       reason: "invalid_credential",
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("keeps a browser signed in while it is used, and ends idle and revoked sign-ins", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(layerServer);
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const client = Context.get(services, HttpClient.HttpClient);
+    const day = 24 * 60 * 60 * 1000;
+
+    const signIn = Effect.gen(function* () {
+      const pairing = yield* serverAuth.issuePairingCredential();
+      const response = yield* client.execute(
+        HttpClientRequest.post("/api/auth/browser-session").pipe(
+          HttpClientRequest.bodyJsonUnsafe({ credential: pairing.credential }),
+        ),
+      );
+      const [cookie] = Object.values(response.cookies.cookies);
+      return { name: cookie!.name, value: cookie!.value };
+    });
+    const use = (browser: { readonly name: string; readonly value: string }) =>
+      Effect.gen(function* () {
+        const response = yield* client.execute(
+          HttpClientRequest.get("/api/auth/session").pipe(
+            HttpClientRequest.setHeader("cookie", `${browser.name}=${browser.value}`),
+          ),
+        );
+        const cookies = Object.values(response.cookies.cookies);
+        return {
+          session: yield* response.json,
+          renewed: cookies.map(({ name, value, options }) => ({
+            name,
+            value,
+            expires: options?.expires?.getTime(),
+          })),
+        };
+      });
+
+    const used = yield* signIn;
+    const idle = yield* signIn;
+    const revoked = yield* signIn;
+    const signedInAt = (yield* DateTime.now).epochMilliseconds;
+
+    yield* TestClock.adjust("12 hours");
+    expect(yield* use(used)).toMatchObject({ session: { authenticated: true }, renewed: [] });
+
+    yield* TestClock.adjust("468 hours");
+    expect(yield* use(used)).toMatchObject({
+      session: {
+        authenticated: true,
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(signedInAt + 50 * day)),
+      },
+      renewed: [{ ...used, expires: signedInAt + 50 * day }],
+    });
+    const revokedSession = (yield* use(revoked)).session as { readonly sessionId: string };
+    const revokedSessionId = AuthSessionId.make(revokedSession.sessionId);
+    yield* serverAuth.revokeSession(revokedSessionId);
+    expect(yield* use(revoked)).toMatchObject({ session: { authenticated: false }, renewed: [] });
+    const lateRenewal = yield* serverAuth
+      .renewSession(revokedSessionId, DateTime.makeUnsafe(signedInAt))
+      .pipe(Effect.flip);
+    expect(EnvironmentAuth.isServerAuthCredentialError(lateRenewal)).toBe(true);
+
+    yield* TestClock.adjust("20 days");
+    expect(yield* use(used)).toMatchObject({ session: { authenticated: true } });
+    expect(yield* use(idle)).toMatchObject({ session: { authenticated: false }, renewed: [] });
+
+    yield* TestClock.adjust("30 days");
+    expect(yield* use(used)).toMatchObject({ session: { authenticated: false }, renewed: [] });
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

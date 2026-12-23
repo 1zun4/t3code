@@ -9,6 +9,7 @@ import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
+import { startInstalledApp } from "./installedApp";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
@@ -57,6 +58,7 @@ export const startup = Promise.all([
         )}
       </React.StrictMode>,
     );
+    startInstalledApp();
   })
   .catch((error: unknown) => {
     if (chunkLoadState.reloadScheduled) return;

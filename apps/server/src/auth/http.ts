@@ -311,21 +311,27 @@ export const layer = HttpApiBuilder.group(
               sessions.legacyCookieName,
             );
             if (
-              credential?.source === "legacy-cookie" &&
-              result.authenticated &&
-              result.sessionMethod === "browser-session-cookie" &&
-              result.expiresAt
+              !credential ||
+              !EnvironmentAuth.isBrowserCookieCredential(credential.source) ||
+              result.sessionMethod !== "browser-session-cookie" ||
+              !result.sessionId ||
+              !result.expiresAt
             ) {
-              yield* appendSessionCookie(
-                request,
-                sessions.cookieName,
-                credential.token,
-                result.expiresAt,
-              );
+              return result;
+            }
+            const expiresAt = yield* serverAuth.renewSession(result.sessionId, result.expiresAt);
+            if (
+              credential.source === "legacy-cookie" ||
+              DateTime.isGreaterThan(expiresAt, result.expiresAt)
+            ) {
+              yield* appendSessionCookie(request, sessions.cookieName, credential.token, expiresAt);
               yield* appendCredentialResponseHeaders;
             }
-            return result;
+            return { ...result, expiresAt };
           },
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, () =>
+            Effect.map(serverAuth.getDescriptor(), (auth) => ({ authenticated: false, auth })),
+          ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
           ),
