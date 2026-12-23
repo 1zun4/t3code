@@ -33,8 +33,10 @@ function serve(release: string) {
   };
 }
 
-function startWorker(initialNetwork: (requested: Requested) => Promise<Response>) {
-  const stores = new Map<string, Map<string, Response>>();
+function startWorker(
+  initialNetwork: (requested: Requested) => Promise<Response>,
+  stores = new Map<string, Map<string, Response>>(),
+) {
   const server = { network: initialNetwork };
   const network = (requested: Requested) => server.network(requested);
   const keyOf = (requested: Requested) =>
@@ -242,5 +244,29 @@ describe("app-worker.js", () => {
     }
     expect(worker.request("https://elsewhere.example.com/assets/index.js")).toBeUndefined();
     expect(worker.request("/", { method: "POST" })).toBeUndefined();
+  });
+
+  it("hands shared content once, to the page that sharing opened, even after an update", async () => {
+    const stores = new Map<string, Map<string, Response>>();
+    const worker = startWorker(serve("aaaaaaaa"), stores);
+    const content = new FormData();
+    content.set("text", "https://example.com");
+    content.set("images", new File(["image"], "screenshot.png", { type: "image/png" }));
+    const posted = new Request(`${ORIGIN}/share`, { method: "POST", body: content });
+    const opened = await worker.request(
+      "/share",
+      { method: "POST", mode: "navigate", headers: posted.headers, blob: () => posted.blob() },
+      { resultingClientId: "opened" },
+    );
+    expect(opened?.headers.get("location")).toBe(`${ORIGIN}/`);
+
+    const updated = startWorker(serve("bbbbbbbb"), stores);
+    const take = async (clientId: string) =>
+      (await updated.request("/share", {}, { clientId }))!.formData();
+    await expect(take("already open")).rejects.toThrow();
+    const taken = await take("opened");
+    expect(taken.get("text")).toBe("https://example.com");
+    expect(taken.get("images")).toMatchObject({ name: "screenshot.png", size: 5 });
+    await expect(take("opened")).rejects.toThrow();
   });
 });

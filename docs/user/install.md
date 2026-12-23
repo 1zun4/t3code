@@ -86,6 +86,7 @@ Open `app.t3.codes` or your server's HTTPS address in the browser, then choose *
 
 - **Offline**: The installed app opens without a connection, shows the threads it loaded before, and reconnects by itself. With T3 Connect on `app.t3.codes`, close it and open it again once you are online.
 - **Lost phone**: Revoke it in **Settings → Sharing & access**. Until it is online again, it can still show the threads it loaded before.
+- **Android**: Hold the icon to start a new thread, or share text, a link, or images to T3 Code from another app to start one with them.
 
 ## Providers
 

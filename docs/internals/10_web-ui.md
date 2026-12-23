@@ -133,6 +133,8 @@ pass through it.
 - A page the worker controls asks the server about its sign-in first, but opens on the last sign-in
   and environment when that takes longer than a moment. Waiting for the answer would leave the
   splash screen up while offline.
+- Content shared from another app is posted to `/share`, which only the worker answers. It keeps the
+  content for the one page that sharing opened, until that page has put it into its draft.
 
 ## React Compiler
 

@@ -16,6 +16,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { placeSharedContent } from "../lib/sharedContent";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -100,6 +101,8 @@ function IndexDraftLanding() {
       .then((opened) => {
         if (opened === null) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
+        } else {
+          void placeSharedContent(opened.draftId);
         }
       })
       .catch(() => {

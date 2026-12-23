@@ -10,8 +10,14 @@ addEventListener("message", (event) => event.waitUntil(storeRelease(event.data))
 addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
-  if (origin !== location.origin || request.method !== "GET") return;
-  if (isAppFile(pathname)) {
+  if (origin !== location.origin) return;
+  if (pathname === "/share" && request.method === "POST") {
+    event.respondWith(holdShare(event));
+  } else if (pathname === "/share" && request.mode !== "navigate") {
+    event.respondWith(takeShare(event.clientId));
+  } else if (request.method !== "GET") {
+    return;
+  } else if (isAppFile(pathname)) {
     event.respondWith(
       caches.match(request, { ignoreVary: true }).then((file) => file ?? fetch(request)),
     );
@@ -93,4 +99,23 @@ async function filesOfRelease(usedNames) {
     if (key === "index.html" || isOwnCode || usedNames.has(nameOf(`/${file}`))) add(key);
   }
   return files;
+}
+
+async function holdShare({ request, resultingClientId }) {
+  await caches.delete("t3code-share");
+  const held = await caches.open("t3code-share");
+  await held.put(
+    `/share/${resultingClientId}`,
+    new Response(await request.blob(), {
+      headers: { "Content-Type": request.headers.get("Content-Type") },
+    }),
+  );
+  return Response.redirect(location.origin, 303);
+}
+
+async function takeShare(clientId) {
+  const content = await caches.match(`/share/${clientId}`);
+  if (!content) return new Response();
+  await caches.delete("t3code-share");
+  return content;
 }
