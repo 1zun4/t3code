@@ -19,6 +19,7 @@ import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
 import { deviceScreenKey } from "./deviceStreamScreen";
+import { usKeyOrText } from "./usKeyboard";
 import {
   deviceStreamSessionAtom,
   type DeviceStreamSession,
@@ -231,6 +232,15 @@ export function DeviceStreamView(props: {
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   };
 
+  const sendKey = (event: KeyboardEvent, phase: "down" | "up") => {
+    if (!props.os) return client?.sendKey(event, phase);
+    const typed = usKeyOrText(event);
+    if (!typed) return;
+    if ("text" in typed && phase === "down") return client?.sendText(typed.text);
+    const code = "code" in typed ? typed.code : event.code;
+    client?.sendKey(new KeyboardEvent(event.type, { code }), phase);
+  };
+
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
     if (pointer?.pointerId !== event.pointerId) return;
@@ -355,7 +365,7 @@ export function DeviceStreamView(props: {
             return;
           }
           event.preventDefault();
-          client.sendKey(event.nativeEvent, "down");
+          sendKey(event.nativeEvent, "down");
         }}
         onPaste={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -364,7 +374,7 @@ export function DeviceStreamView(props: {
         }}
         onKeyUp={(event) => {
           if (event.target !== event.currentTarget) return;
-          client?.sendKey(event.nativeEvent, "up");
+          sendKey(event.nativeEvent, "up");
         }}
         onBlur={() => client?.releaseKeys()}
       >

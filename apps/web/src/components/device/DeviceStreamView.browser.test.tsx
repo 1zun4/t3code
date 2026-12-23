@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
 import "~/index.css";
-import { EnvironmentId } from "@t3tools/contracts";
+import { type DeviceOs, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -20,6 +20,7 @@ const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, creden
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
+  const typed: unknown[] = [];
   const image = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
@@ -43,17 +44,18 @@ function setup() {
       }
       onmessage?: (event: { data: ArrayBuffer }) => void;
       send(message: string | Uint8Array) {
-        if (typeof message !== "string" && message[0] === 0x03) {
-          touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
-        }
+        if (typeof message === "string") return;
+        const input = JSON.parse(new TextDecoder().decode(message.subarray(1)));
+        if (message[0] === 0x03) touches.push(input);
+        if (message[0] === 0x06 || message[0] === 0x12) typed.push(input);
       }
       close() {}
     },
   );
   return {
-    view: () => (
+    view: (os?: DeviceOs) => (
       <RegistryContext.Provider value={registry}>
-        <div style={{ width: 400, height: 800 }}>{view()}</div>
+        <div style={{ width: 400, height: 800 }}>{view(os)}</div>
       </RegistryContext.Provider>
     ),
     [Symbol.dispose]() {
@@ -64,6 +66,7 @@ function setup() {
       decoder[Symbol.dispose]();
     },
     touches,
+    typed,
     async configure(inputUnavailable = false) {
       const json = new TextEncoder().encode(
         JSON.stringify({ width: 400, height: 800, orientation: "portrait", inputUnavailable }),
@@ -78,9 +81,10 @@ function setup() {
   };
 }
 
-function view() {
+function view(os?: DeviceOs) {
   return (
     <DeviceStreamView
+      os={os}
       hostId="local"
       environmentId={EnvironmentId.make("test")}
       deviceId="test"
@@ -169,4 +173,30 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   deviceScreen.element().focus();
   await userEvent.tab({ shift: true });
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});
+
+it("types on a machine what the person's keyboard layout says", async () => {
+  using input = setup();
+  await using screen = await render(input.view("windows"), options);
+  await act(() => input.configure());
+  await expect.element(screen.getByText("Input connected", { exact: true })).toBeVisible();
+  const machine = screen.getByRole("application").element();
+  const press = (type: "keydown" | "keyup", init: KeyboardEventInit) =>
+    machine.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init }));
+  press("keydown", { key: "z", code: "KeyY" });
+  press("keyup", { key: "z", code: "KeyY" });
+  press("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+  press("keydown", { key: "/", code: "Digit7", shiftKey: true });
+  press("keyup", { key: "/", code: "Digit7", shiftKey: true });
+  press("keyup", { key: "Shift", code: "ShiftLeft" });
+  expect(input.typed).toEqual([
+    { type: "down", usage: 0x1d },
+    { type: "up", usage: 0x1d },
+    { type: "down", usage: 0xe1 },
+    { type: "up", usage: 0xe1 },
+    { requestId: 1, text: "/" },
+    { type: "down", usage: 0xe1 },
+    { type: "up", usage: 0x24 },
+    { type: "up", usage: 0xe1 },
+  ]);
 });
