@@ -47,7 +47,7 @@ const environmentOf = ({ home, t3Home }: Home) => ({
   NODE_OPTIONS: "--max-old-space-size=1024",
 });
 
-export const run = Effect.fnUntraced(function* (
+const run = Effect.fnUntraced(function* (
   command: string,
   args: ReadonlyArray<string>,
   options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
@@ -60,7 +60,7 @@ export const run = Effect.fnUntraced(function* (
   return (yield* child.exitCode) === 0 ? said.trim() : yield* Effect.die(said);
 }, Effect.scoped);
 
-export const cli = (home: Home, ...args: ReadonlyArray<string>) =>
+const cli = (home: Home, ...args: ReadonlyArray<string>) =>
   run(process.execPath, [bin, ...args], { env: environmentOf(home) });
 
 export const seen = Effect.fnUntraced(function* <E, R>(
@@ -76,7 +76,7 @@ export const seen = Effect.fnUntraced(function* <E, R>(
   );
 });
 
-export const textUntil = Effect.fnUntraced(function* (
+const textUntil = Effect.fnUntraced(function* (
   directory: string,
   file: string,
   isThere: (text: string) => boolean,
@@ -110,7 +110,7 @@ export const startThread = Effect.fnUntraced(function* (home: Home, at: string, 
   return ThreadId.make(said.split("\n").at(-1)!);
 });
 
-export const makeHome = Effect.fnUntraced(function* (
+const makeHome = Effect.fnUntraced(function* (
   directory: string,
   name: string,
   files: Readonly<Record<string, string>> = {},

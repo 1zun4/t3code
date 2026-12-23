@@ -34,7 +34,7 @@ function useMainServer(environmentId: EnvironmentId) {
   };
 }
 
-export function copyingText(
+function copyingText(
   copying: NonNullable<KeptThreadsOverview["copying"]>,
   nowMs: number,
   gt: ReturnType<typeof useGT>,

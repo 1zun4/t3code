@@ -58,7 +58,7 @@ export const readBody = Effect.fnUntraced(function* (limit: number) {
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
   );
 });
-export const readText = readBody(8 * 1024 * 1024).pipe(
+const readText = readBody(8 * 1024 * 1024).pipe(
   Effect.map((body) => new TextDecoder().decode(body)),
 );
 
