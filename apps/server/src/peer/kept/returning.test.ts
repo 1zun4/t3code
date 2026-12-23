@@ -1,0 +1,176 @@
+import { expect, it } from "@effect/vitest";
+import { AuthSessionId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import {
+  type Machine,
+  idle,
+  layerTestHost,
+  send,
+  threadId,
+  until,
+} from "../cargo/Cargo.testkit.ts";
+import {
+  copiedMachine,
+  copiedTo,
+  eventually,
+  isHeld,
+  landedOn,
+  makeCopied,
+  makeRunning,
+  noticesIn,
+  recordOf,
+} from "./kept.testkit.ts";
+
+it.live("a thread stays held while the main server cannot tell whether it went on there", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { laptop, box } = yield* makeRunning();
+    yield* laptop.stop;
+    const there = yield* landedOn(box, laptop);
+    yield* until(box, there, ({ runs }) => runs.length > 0);
+    const record = path.join((yield* recordOf(box, laptop)).root, "thread.json");
+    const kept = yield* fileSystem.readFileString(record);
+    yield* box.stop;
+    yield* fileSystem.writeFileString(record, "{ half");
+    yield* box.restart;
+    yield* laptop.restart;
+    const status = yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found !== null && found.problem !== null,
+    );
+    expect(status.problem).toContain("cannot read some of the threads");
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(true);
+    yield* box.stop;
+    yield* fileSystem.writeFileString(record, kept);
+    yield* box.restart;
+    const { thread } = yield* until(
+      laptop,
+      threadId,
+      (found) => found.thread.handoff?.state === "departed",
+    );
+    expect(thread.handoff).toMatchObject({ threadId: there });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a turn that ended after the opened copy was taken keeps the thread open", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied({
+      laptop: { rhythm: { afterRun: "4 seconds", whileRunning: "1 minute" } },
+    });
+    yield* send(laptop, "and why only on Mondays?");
+    yield* idle(laptop, threadId);
+    const ended = DateTime.formatIso(yield* DateTime.now);
+    yield* copiedMachine(box, laptop, ({ lastContactAt }) => lastContactAt > ended);
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* waking.open(laptop.environmentId, threadId);
+    yield* send(box, "go on", false, there);
+    const other = yield* idle(box, there);
+    expect(other.messages.some(({ text }) => text.includes("Mondays"))).toBe(false);
+    yield* laptop.restart;
+    yield* copiedTo(box, laptop, ({ landed }) => landed === null);
+    const here = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(here.thread.handoff).toBeUndefined();
+    expect(noticesIn(here)).toHaveLength(1);
+    expect(noticesIn(yield* box.orchestrator.getThreadProjection(there))).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const unhurried = {
+  box: { pauses: { beforeWaking: "1 minute", untilAway: "0 millis" } },
+} as const;
+
+it.live("a held thread is asked back where it is held, whatever the setting says now", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning(unhurried);
+    yield* laptop.stop;
+    yield* laptop.choose(null);
+    yield* laptop.restart;
+    yield* until(laptop, threadId, ({ thread }) => thread.handoff === undefined);
+    const waking = yield* box.waking;
+    const areGone = (found: ReadonlyArray<unknown>): found is [] => found.length === 0;
+    yield* eventually(waking.machines, areGone);
+    yield* laptop.choose(box.environmentId);
+    yield* copiedTo(box, laptop);
+    yield* laptop.choose(null);
+    yield* eventually(waking.machines, areGone);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const wentOnHere = (laptop: Machine) =>
+  Effect.gen(function* () {
+    const { messages } = yield* until(
+      laptop,
+      threadId,
+      ({ thread }) => thread.handoff === undefined,
+    );
+    expect(messages.map(({ text }) => text)).toContainEqual(
+      expect.stringContaining("the link to Box is gone. It goes on here."),
+    );
+  });
+
+it.live("a held thread goes on where it was when the link was removed, and says so", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning(unhurried);
+    yield* laptop.stop;
+    yield* laptop.links.unlink(box.environmentId);
+    yield* laptop.restart;
+    yield* wentOnHere(laptop);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a held thread goes on where it was only after its main server refused for long", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({
+      ...unhurried,
+      laptop: {
+        rhythm: { untilGone: "3 seconds" },
+      },
+    });
+    yield* laptop.stop;
+    const { sessionId } = yield* copiedMachine(box, laptop);
+    yield* box.auth.revokeSession(AuthSessionId.make(sessionId));
+    yield* laptop.restart;
+    yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found?.problem?.includes("ended") === true,
+    );
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(true);
+    yield* wentOnHere(laptop);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread that kept working while its main server heard nothing stays open", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    const { laptop, box } = yield* makeRunning({
+      laptop: {
+        onRequest: ({ url }) =>
+          isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void,
+      },
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "1 second" } },
+    });
+    isCut = true;
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* eventually(
+      waking.open(laptop.environmentId, threadId).pipe(Effect.orElseSucceed(() => null)),
+      (found): found is NonNullable<typeof found> => found !== null,
+    );
+    yield* send(box, "go on", false, there);
+    yield* idle(box, there);
+    isCut = false;
+    const here = yield* until(
+      laptop,
+      threadId,
+      (found) => noticesIn(found).length > 0 || found.thread.handoff !== undefined,
+    );
+    expect(here.thread.handoff).toBeUndefined();
+    expect(here.runs).toMatchObject([{ status: "running" }]);
+    yield* until(box, there, (found) => noticesIn(found).length === 1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

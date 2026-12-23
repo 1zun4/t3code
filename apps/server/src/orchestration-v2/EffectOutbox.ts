@@ -448,6 +448,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        AND (candidate.effect_type != 'provider-runtime.continue' OR NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads AS held
+          WHERE held.thread_id = candidate.thread_id
+            AND CASE WHEN json_valid(held.payload_json)
+              THEN json_extract(held.payload_json, '$.handoff.held') END
+        ))
         AND ${
           delegateFilter
             ? sql`NOT EXISTS (

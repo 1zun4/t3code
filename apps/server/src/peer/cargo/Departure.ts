@@ -3,7 +3,8 @@ import {
   isOrchestrationV2WorkActive,
   type ModelSelection,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Subagent,
   type Project,
   ProviderDriverKind,
   repositoryGroupingKeyOf,
@@ -144,7 +145,7 @@ const refusalOf = ({ status, text }: { readonly status: number; readonly text: s
     : `The other machine answered HTTP ${status}.`;
 };
 
-const providerOf = Effect.fnUntraced(function* (instanceId: ModelSelection["instanceId"]) {
+export const providerOf = Effect.fnUntraced(function* (instanceId: ModelSelection["instanceId"]) {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   return (yield* registry.getProviders).find((provider) => provider.instanceId === instanceId);
 });
@@ -520,10 +521,10 @@ const surround = Effect.fn("Departure.surround")(function* (
   return { repositories, stayed, seen };
 });
 
-const describe = Effect.fn("Departure.describe")(function* (
+export const orderFor = Effect.fn("Departure.orderFor")(function* (
   thread: OrchestrationV2AppThread,
-  handoff: Extract<OrchestrationV2ThreadHandoff, { readonly state: "departing" }>,
-  input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
+  chosen: Order["chosen"],
+  cwd: string,
   canPack: HandoffGit.HandoffGit["Service"]["canPack"],
 ) {
   const projects = yield* ProjectService.ProjectService;
@@ -542,7 +543,7 @@ const describe = Effect.fn("Departure.describe")(function* (
       ProviderDriverKind.make(thread.modelSelection.instanceId),
     instanceId: thread.modelSelection.instanceId,
     title: project.title,
-    chosen: Cargo.chosenProject(handoff.projectId),
+    chosen,
   };
   const nowhere = { key: null, url: null, commits: [], subdirectory: null, repositories: [] };
   if (yield* folders.isScratchProject(thread.projectId)) {
@@ -557,37 +558,45 @@ const describe = Effect.fn("Departure.describe")(function* (
       });
     }
     const order: Order = { ...base, ...nowhere, kind: "scratch", name: path.basename(folder) };
-    return { order, stayed: [], seen: new Set<string>() };
+    return { order, project };
   }
 
-  const kind = (yield* canPack(input.cwd)) ? "repository" : "folder";
   const inRepository = yield* canPack(project.workspaceRoot);
-  if (kind === "folder") {
-    if (inRepository) return yield* new HandoffGit.HandoffNotARepositoryError({ cwd: input.cwd });
+  if (!(yield* canPack(cwd))) {
+    if (inRepository) return yield* new HandoffGit.HandoffNotARepositoryError({ cwd });
     const home = yield* fileSystem.realPath(yield* HostProcess.HomeDirectory);
-    const root = yield* fileSystem.realPath(input.cwd);
+    const root = yield* fileSystem.realPath(cwd);
     if (root === home || Cargo.innerPath(root, home) !== null) {
       return yield* new DepartureError({
         detail: "The home folder does not move. Open a project folder inside it.",
       });
     }
-  } else yield* requireMovable(input.cwd);
-  const { repositories, ...around } = yield* surround(thread, project, input, kind, canPack);
-  if (kind === "folder") {
     const name = path.basename(project.workspaceRoot);
-    const order: Order = { ...base, ...nowhere, kind, name, repositories };
-    return { order, ...around };
+    const order: Order = { ...base, ...nowhere, kind: "folder", name };
+    return { order, project };
   }
-  const home = inRepository ? project.workspaceRoot : input.cwd;
+  const home = inRepository ? project.workspaceRoot : cwd;
   const root = yield* gitLine(home, ["rev-parse", "--show-toplevel"]);
   const order: Order = {
     ...base,
-    ...(yield* originOf(root, input.cwd)),
-    kind,
+    ...(yield* originOf(root, cwd)),
+    kind: "repository",
     subdirectory: Cargo.innerPath(root, yield* fileSystem.realPath(home)),
-    repositories,
+    repositories: [],
   };
-  return { order, ...around };
+  return { order, project };
+});
+
+export const describe = Effect.fn("Departure.describe")(function* (
+  thread: OrchestrationV2AppThread,
+  { order, project }: Effect.Success<ReturnType<typeof orderFor>>,
+  input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
+  canPack: HandoffGit.HandoffGit["Service"]["canPack"],
+) {
+  if (order.kind === "scratch") return { order, stayed: [], seen: new Set<string>() };
+  if (order.kind === "repository") yield* requireMovable(input.cwd);
+  const { repositories, ...around } = yield* surround(thread, project, input, order.kind, canPack);
+  return { order: { ...order, repositories }, ...around };
 });
 
 const prepare = Effect.fn("Departure.prepare")(function* (
@@ -659,7 +668,7 @@ const send = Effect.fn("Departure.send")(function* (
   if (sealed.status !== 204) return yield* new DepartureError({ detail: refusalOf(sealed) });
 });
 
-const envFiles = Effect.fn("Departure.envFiles")(function* (
+export const envFiles = Effect.fn("Departure.envFiles")(function* (
   cwd: string,
   repository: ReadonlyArray<string> = [],
 ) {
@@ -759,11 +768,11 @@ const folderFiles = Effect.fn("Departure.folderFiles")(function* (
   return { files: [...files], stayed: stayed.filter((entry) => !files.has(entry)) };
 });
 
-const load = Effect.fn("Departure.load")(function* (
+export const load = Effect.fn("Departure.load")(function* (
   stock: HandoffGit.HandoffGit["Service"],
   input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
   { order, seen, stayed: around }: Effect.Success<ReturnType<typeof describe>>,
-  answer: Extract<Answer, { readonly state: "ready" }>,
+  answer: Extract<Answer, { readonly state: "ready" }> | null,
   allowance: Context.Service.Shape<typeof Allowance>,
   staging: string,
 ) {
@@ -779,9 +788,9 @@ const load = Effect.fn("Departure.load")(function* (
     cwd: string,
     extras: NonNullable<typeof input.extras>,
   ) {
-    const known = answer.commits[id] ?? [];
+    const known = answer === null ? undefined : (answer.commits[id] ?? []);
     const isShallow = yield* gitLine(cwd, ["rev-parse", "--is-shallow-repository"]);
-    if (known.length === 0 && isShallow === "true") {
+    if (known?.length === 0 && isShallow === "true") {
       return yield* new HandoffGit.HandoffGitStepError({
         step: "bundle",
         detail: `The history of ${cwd} is cut off. Run git fetch --unshallow there, then move again.`,
@@ -796,7 +805,10 @@ const load = Effect.fn("Departure.load")(function* (
         extras,
       })
       .pipe(
-        Effect.provideService(Allowance, { ...allowance, known }),
+        Effect.provideService(Allowance, {
+          ...allowance,
+          ...(known === undefined ? {} : { known }),
+        }),
         Effect.catchTags({
           HandoffTooLargeError: ({ bundleBytes }) =>
             Effect.fail(
@@ -866,12 +878,12 @@ const load = Effect.fn("Departure.load")(function* (
 
   const siblings: Array<Manifest["siblings"][number]> = [];
   for (const { id, title, within, branch } of order.repositories) {
-    const reason = answer.missing[id];
+    const reason = answer === null ? "a repository of its own" : answer.missing[id];
     if (reason !== undefined) {
       stayed.push(`${title} (${reason})`);
       continue;
     }
-    if (branch !== null && (answer.commits[id] ?? []).length > 0) continue;
+    if (branch !== null && (answer?.commits[id] ?? []).length > 0) continue;
     const index = siblings.length + 1;
     const one = yield* Effect.result(checkout(index, id, id, []));
     if (Result.isFailure(one)) {
@@ -890,7 +902,7 @@ const load = Effect.fn("Departure.load")(function* (
   return { archive, main, packed, siblings, stayed };
 });
 
-const leftBehind = Effect.fn("Departure.leftBehind")(
+export const leftBehind = Effect.fn("Departure.leftBehind")(
   function* (threadId: ThreadId) {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const scheduled = yield* ScheduledTaskService.ScheduledTaskService;
@@ -908,11 +920,15 @@ const leftBehind = Effect.fn("Departure.leftBehind")(
   Effect.orElseSucceed((): ReadonlyArray<string> => []),
 );
 
-const subagentsOf = Effect.fn("Departure.subagentsOf")(
-  function* (threadId: ThreadId, extras: Manifest["packed"]["extras"]) {
+export const subagentsOf = Effect.fn("Departure.subagentsOf")(
+  function* (
+    threadId: ThreadId,
+    extras: Manifest["packed"]["extras"],
+    isListed: (subagent: OrchestrationV2Subagent) => boolean = () => true,
+  ) {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
-    const told = yield* Effect.forEach(subagents.slice(-100), (subagent) =>
+    const told = yield* Effect.forEach(subagents.filter(isListed).slice(-100), (subagent) =>
       Effect.gen(function* () {
         const { childThreadId, prompt, status, title } = subagent;
         const child = childThreadId === null ? null : yield* threads.getThreadShell(childThreadId);
@@ -929,12 +945,32 @@ const subagentsOf = Effect.fn("Departure.subagentsOf")(
   Effect.orElseSucceed((): ReadonlyArray<string> => []),
 );
 
+export const packMessages = Effect.fn("Departure.packMessages")(function* (
+  archive: string,
+  messages: ReadonlyArray<{
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly kind: Manifest["waiting"][number]["kind"];
+  }>,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  return yield* Effect.forEach(messages, ({ message, kind }) =>
+    Effect.gen(function* () {
+      const files = message.attachments.flatMap((attachment) => {
+        const stored = attachmentRelativePath(attachment);
+        return stored === null ? [] : [{ name: attachment.name, stored }];
+      });
+      const paths = files.map(({ stored }) => stored);
+      yield* Cargo.pack(archive, "attachments", attachmentsDir, paths);
+      return { kind, text: message.text, files };
+    }),
+  );
+});
+
 const waitingFor = Effect.fn("Departure.waitingFor")(function* (
   threadId: ThreadId,
   archive: string,
   sessionFiles: ReadonlyArray<string>,
 ) {
-  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const unread =
     sessionFiles.length === 0
       ? []
@@ -949,18 +985,32 @@ const waitingFor = Effect.fn("Departure.waitingFor")(function* (
       kind: Pause.isNotice(message) ? ("notice" as const) : ("queued" as const),
     })),
   ];
-  return yield* Effect.forEach(messages, ({ message, kind }) =>
-    Effect.gen(function* () {
-      const files = message.attachments.flatMap((attachment) => {
-        const stored = attachmentRelativePath(attachment);
-        return stored === null ? [] : [{ name: attachment.name, stored }];
-      });
-      const paths = files.map(({ stored }) => stored);
-      yield* Cargo.pack(archive, "attachments", attachmentsDir, paths);
-      return { kind, text: message.text, files };
-    }),
-  );
+  return yield* packMessages(archive, messages);
 });
+
+export const pullRequestsOf = (thread: OrchestrationV2AppThread): Manifest["pullRequests"] =>
+  (thread.pullRequests ?? []).flatMap(({ host, repository, number, url, source, watch }) =>
+    source === "stack" || source === "stack-dismissed"
+      ? []
+      : [
+          {
+            host,
+            repository,
+            number,
+            url,
+            source,
+            watch:
+              watch === undefined
+                ? null
+                : {
+                    until: watch.until ?? "checks",
+                    ...(watch.checksPending === undefined
+                      ? {}
+                      : { checksPending: watch.checksPending }),
+                  },
+          },
+        ],
+  );
 
 const carry = Effect.fn("Departure.carry")(function* (
   stock: HandoffGit.HandoffGit["Service"],
@@ -975,7 +1025,9 @@ const carry = Effect.fn("Departure.carry")(function* (
   const path = yield* Path.Path;
   const { thread, handoff, providerThreads } = moving;
   yield* Pause.goQuiet(thread.id);
-  const described = yield* describe(thread, handoff, input, stock.canPack);
+  const chosen = Cargo.chosenProject(handoff.projectId);
+  const ordered = yield* orderFor(thread, chosen, input.cwd, stock.canPack);
+  const described = yield* describe(thread, ordered, input, stock.canPack);
   const answer = yield* prepare(handoff.environmentId, input.handoffId, described.order);
   const bundlePath = path.join(input.outDir, "placeholder.bundle");
   yield* fileSystem.writeFile(bundlePath, new Uint8Array(1024));
@@ -1033,29 +1085,7 @@ const carry = Effect.fn("Departure.carry")(function* (
     stopped: (yield* logbook.thread(thread.id)).stopped,
     subagents: yield* subagentsOf(thread.id, packed.extras),
     waiting: yield* waitingFor(thread.id, archive, sessionFiles),
-    pullRequests: (thread.pullRequests ?? []).flatMap(
-      ({ host, repository, number, url, source, watch }) =>
-        source === "stack" || source === "stack-dismissed"
-          ? []
-          : [
-              {
-                host,
-                repository,
-                number,
-                url,
-                source,
-                watch:
-                  watch === undefined
-                    ? null
-                    : {
-                        until: watch.until ?? "checks",
-                        ...(watch.checksPending === undefined
-                          ? {}
-                          : { checksPending: watch.checksPending }),
-                      },
-              },
-            ],
-    ),
+    pullRequests: pullRequestsOf(thread),
   });
   yield* fileSystem.writeFileString(path.join(staging, "manifest.json"), manifest);
   yield* Cargo.pack(archive, "bundle", staging, ["manifest.json"]);

@@ -1917,6 +1917,7 @@ const make = Effect.gen(function* () {
     const fetched = handoffRef(input.handoffId, "snapshot");
     const fetchedStaged = handoffRef(input.handoffId, "index");
     const fetchedBranches = handoffRef(input.handoffId, "branches");
+    const { sentAs = input.handoffId } = yield* Allowance;
     const extras = input.extras ?? [];
     const temporaryRefs = [fetched, fetchedStaged, ...(extras.length ? [fetchedBranches] : [])];
     const undo: Array<Effect.Effect<void>> = [];
@@ -1979,9 +1980,13 @@ const make = Effect.gen(function* () {
       }
       // Older senders bundle no index; their moves reset the index to the tip as before.
       const hasStaged =
-        (yield* git(repoRoot, ["bundle", "list-heads", input.bundlePath, fetchedStaged], {
-          allowNonZeroExit: true,
-        })).stdout.trim() !== "";
+        (yield* git(
+          repoRoot,
+          ["bundle", "list-heads", input.bundlePath, handoffRef(sentAs, "index")],
+          {
+            allowNonZeroExit: true,
+          },
+        )).stdout.trim() !== "";
       // Registered before fetch: a failing fetch can still leave the refs behind.
       undo.push(
         Effect.forEach(temporaryRefs, (ref) =>
@@ -2001,8 +2006,8 @@ const make = Effect.gen(function* () {
           input.bundlePath,
           // Forced: a try cut off mid-apply (a quit or crash) leaves this ref behind, and a
           // retry's new snapshot is not a fast-forward of it.
-          `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
-          ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+          `+${handoffRef(sentAs, "snapshot")}:${fetched}`,
+          ...(hasStaged ? [`+${handoffRef(sentAs, "index")}:${fetchedStaged}`] : []),
           ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
         ],
         { env: noHooksEnv },

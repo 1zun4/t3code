@@ -1,0 +1,227 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a plain relay in front of a real server.
+import * as NodeHttp from "node:http";
+
+import { CommandId, EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
+
+import {
+  asked,
+  heldTurns,
+  running,
+  type Machine,
+  makeMachine,
+  makeWorld,
+  modelSelection,
+  projectAt,
+  rolloutOf,
+  said,
+  threadId,
+  write,
+} from "../cargo/Cargo.testkit.ts";
+import type * as Shelf from "./Shelf.ts";
+
+type Options = NonNullable<Parameters<typeof makeMachine>[2]>;
+
+export const eventually = <A, E, R, B extends A>(
+  looked: Effect.Effect<A, E, R>,
+  isThere: (found: A) => found is B,
+) =>
+  looked.pipe(
+    Effect.filterOrFail(isThere, () => "not yet" as const),
+    Effect.retry(Schedule.spaced("50 millis")),
+    Effect.timeout("30 seconds"),
+    Effect.orDie,
+  );
+
+export const minutesAhead = (minutes: number) =>
+  Effect.provideServiceEffect(
+    Clock.Clock,
+    Effect.map(Clock.Clock, (clock) => {
+      const ahead = minutes * 60_000;
+      return Object.assign(Object.create(clock) as Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead,
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead),
+      });
+    }),
+  );
+
+export const keptOn = (box: Machine, laptop: Machine, id = threadId) =>
+  Effect.flatMap(box.shelf, (shelf) =>
+    Effect.map(shelf.entries(laptop.environmentId), (entries) => entries.get(id)),
+  );
+
+export const copiedTo = (
+  box: Machine,
+  laptop: Machine,
+  isThere: (entry: Shelf.Entry) => boolean = () => true,
+  id: ThreadId = threadId,
+) =>
+  eventually(
+    keptOn(box, laptop, id),
+    (entry): entry is Shelf.Entry => entry !== undefined && isThere(entry),
+  );
+
+const settled = Effect.fnUntraced(function* (laptop: Machine, box: Machine, id = threadId) {
+  const { thread } = yield* laptop.orchestrator.getThreadProjection(id);
+  const stamp = DateTime.formatIso(thread.updatedAt);
+  return yield* copiedTo(box, laptop, (entry) => entry.stamp >= stamp, id);
+});
+
+export const makePair = Effect.fnUntraced(function* (
+  options: { readonly laptop?: Options; readonly box?: Options } = {},
+) {
+  const path = yield* Path.Path;
+  const { root, publish, clone } = yield* makeWorld;
+  yield* publish("shop");
+  const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+  const rhythm = {
+    afterRun: "50 millis",
+    whileRunning: "300 millis",
+    beat: "200 millis",
+  } as const;
+  const laptop = yield* makeMachine("Laptop", root, {
+    projects: [projectAt("project:shop", repo, { title: "Shop" })],
+    ...options.laptop,
+    rhythm: { ...rhythm, ...options.laptop?.rhythm },
+    settings: { mainServer: EnvironmentId.make("environment-box"), ...options.laptop?.settings },
+  });
+  const box = yield* makeMachine("Box", root, {
+    pauses: { beforeWaking: "1 second", untilAway: "0 millis" },
+    ...options.box,
+  });
+  const rollout = path.join(laptop.codexHome, rolloutOf());
+  yield* write(rollout, said("why does the login test flake?", "Laptop replied."));
+  return { root, repo, laptop, box, rollout };
+});
+
+export const makeCopied = Effect.fnUntraced(function* (options?: Parameters<typeof makePair>[0]) {
+  const pair = yield* makePair(options);
+  yield* pair.laptop.linkTo(pair.box);
+  yield* asked(pair.laptop, "project:shop");
+  yield* settled(pair.laptop, pair.box);
+  return pair;
+});
+
+export const makeRunning = Effect.fnUntraced(function* (
+  options: Parameters<typeof makePair>[0] = {},
+  through: (
+    box: Machine,
+  ) => Effect.Effect<Parameters<Machine["linkTo"]>[0], never, Scope.Scope> = Effect.succeed,
+) {
+  const { holdTurn, started } = yield* heldTurns;
+  const pair = yield* makePair({ ...options, laptop: { holdTurn, ...options.laptop } });
+  yield* pair.laptop.linkTo(yield* through(pair.box));
+  yield* write(`${pair.repo}/draft.ts`, "export {};\n");
+  yield* running(pair.laptop, "project:shop", started);
+  yield* copiedTo(pair.box, pair.laptop, ({ session }) => session !== null);
+  yield* eventually(
+    pair.laptop.copying,
+    (found): found is NonNullable<typeof found> => found?.remaining === 0,
+  );
+  return pair;
+});
+
+export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: string) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  yield* laptop.orchestrator.dispatch({
+    type: "delegated_task.request",
+    commandId: CommandId.make("command:delegate"),
+    parentThreadId: threadId,
+    parentRunId: runs[0]!.id,
+    parentNodeId: runs[0]!.rootNodeId!,
+    title,
+    task: title,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  return subagents[0]!.childThreadId!;
+});
+
+export const recordOf = Effect.fnUntraced(function* (box: Machine, laptop: Machine, id = threadId) {
+  const path = yield* Path.Path;
+  const shelf = yield* box.shelf;
+  const place = yield* shelf.place(laptop.environmentId, id);
+  const entry = (yield* shelf.entries(laptop.environmentId)).get(id);
+  const folder = yield* shelf.folderAt(laptop.environmentId, entry?.folder?.stamp ?? "");
+  const root = path.dirname(place.session);
+  return { ...place, folder, root, messages: path.join(root, "messages.json") };
+});
+
+export const landedOn = (box: Machine, laptop: Machine, id = threadId) =>
+  copiedTo(box, laptop, ({ landed }) => landed !== null, id).pipe(
+    Effect.map(({ landed }) => landed?.threadId ?? id),
+  );
+
+export const noticesIn = ({
+  messages,
+}: {
+  readonly messages: ReadonlyArray<{ readonly text: string }>;
+}) => messages.filter(({ text }) => text.startsWith("This thread went on here and on "));
+
+export const isHeld = (state: { readonly thread: { readonly handoff?: unknown } }) =>
+  (state.thread.handoff as { held?: true } | undefined)?.held === true;
+
+export const copiedMachine = (
+  box: Machine,
+  laptop: Machine,
+  isThere: (machine: Shelf.Machine) => boolean = () => true,
+) =>
+  eventually(
+    Effect.flatMap(box.shelf, (shelf) => shelf.machine(laptop.environmentId)),
+    (found): found is Shelf.Machine => found !== null && isThere(found),
+  );
+
+export const letGo = (box: Machine, laptop: Machine) =>
+  eventually(
+    Effect.flatMap(box.shelf, (shelf) => shelf.machine(laptop.environmentId)),
+    (found): found is typeof found => found?.goodbye === null,
+  );
+
+export const relayTo = Effect.fnUntraced(function* (
+  box: Machine,
+  asked: (url: string) => Effect.Effect<void>,
+  answered: (url: string, status: number) => Effect.Effect<boolean>,
+) {
+  const { hostname, port } = new URL(box.url);
+  const run = yield* FiberSet.makeRuntime();
+  const relay = NodeHttp.createServer((request, response) => {
+    const { headers, method, url: path = "" } = request;
+    const forward = Effect.sync(() => {
+      const onward = NodeHttp.request({ hostname, port, path, method, headers }, (answer) => {
+        const status = answer.statusCode ?? 500;
+        const chunks: Array<Buffer> = [];
+        answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+        answer.on("end", () => {
+          run(
+            Effect.map(answered(path, status), (isPassed) => {
+              if (!isPassed) return void request.socket.destroy();
+              response.writeHead(status, answer.headers);
+              response.end(Buffer.concat(chunks));
+            }),
+          );
+        });
+      });
+      onward.on("error", () => request.socket.destroy());
+      request.pipe(onward);
+    });
+    run(Effect.andThen(asked(path), forward));
+  });
+  yield* Effect.acquireRelease(
+    Effect.callback<void>((resume) => {
+      relay.listen(0, "127.0.0.1", () => resume(Effect.void));
+    }),
+    () => Effect.sync(() => (relay.closeAllConnections(), relay.close())),
+  );
+  const at = relay.address();
+  return { url: `http://127.0.0.1:${typeof at === "string" ? "" : at?.port}`, auth: box.auth };
+});

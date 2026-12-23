@@ -8944,6 +8944,8 @@
     ["error"],
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
   ],
+  "6d2604968e1fc6e1": ["Impossible d’ouvrir le fil sur ", ["machine"]],
+  "0e06d9c1d407bd3d": ["Ouvert sur ", ["machine"]],
   "d2c9a067a5175e4c": "T3 Code n’a pas pu ajouter le projet.",
   "fb68ae7ea4686b5e": "Connectez l’environnement sélectionné et réessayez.",
   "12c17fc60b42a941": ["Connectez ", ["environment"], " et réessayez."],
@@ -10859,6 +10861,13 @@
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
   "7741c39a6118bd1b": "Le garder ici",
+  "ad5d56bcdb24eb6b": ["Tourne peut-être sur ", ["machine"]],
+  "1bad827e3f58d777": [
+    ["machine"],
+    " a peut-être poursuivi ce fil après l’arrêt de cette machine. La situation s’éclaircira quand ",
+    ["machine"],
+    " répondra ; envoyez un message pour continuer plutôt ici."
+  ],
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "99203222db28dd1c": "Cette copie est en lecture seule.",
@@ -17353,6 +17362,7 @@
   "fe2704928c9f0189": "Oublier",
   "01e73558dca53712": "Accès",
   "cc77db78ab83646f": "État",
+  "a0e673172f0a85a2": "Serveur principal",
   "58e23eb01b2ad23a": "Expire",
   "e39e295ef3422539": "Adresses",
   "cad025754d337625": "Associé",
@@ -17521,6 +17531,28 @@
   "9eae463720500113": "Stocké sur le serveur.",
   "b6e27ab2537ef874": "En créer un",
   "6d8e4ebc889bace9": "Ajouter un compte",
+  "b530a9237cb6df05": ["Fils conservés sur ", ["machine"]],
+  "d527aa73d5f6e078": ["Absente depuis ", ["time"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " fil"], "many": [["count"], " fils"], "other": [["count"], " fils"] }
+    ]
+  ],
+  "7a21c0745218db89": ["Ouvrir ses fils (", ["count"], ")"],
+  "93cf5e7512939b8f": ["Fils de ", ["machine"]],
+  "5984fc4e31fadb49": [
+    "Ouvre la copie sur ",
+    ["machine"],
+    ". Elle se poursuit là-bas dès que vous y écrivez."
+  ],
+  "5576fbfe6ee82d77": "Chargement des fils…",
+  "2cd76da715a088a8": "Essayez un autre titre ou projet.",
+  "3553f50660917b75": ["Dernière activité ", ["time"]],
+  "d8d3806b6b4f443d": "Déjà ouvert",
+  "79fab79ee741061f": ["Copié ", ["time"], ", ses fichiers ", ["files"]],
+  "4e7167f3773090ce": ["Copié ", ["time"]],
   "efcff280a5c896b4": "Effacer toutes les conditions",
   "f9acaf4dcbd2ad74": "Supprimer la condition",
   "5e4f65d543e41b85": "Supprimer le groupe et ses conditions",
@@ -17875,6 +17907,26 @@
   "e23483a27292247a": "T3 Code va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
   "ad4c0dc7cb149010": "Redémarrer et désactiver",
   "6cf55bab5d92fa90": "Redémarrer et activer",
+  "e0eacc771a6adb40": [
+    "Ne plus utiliser ",
+    ["server"],
+    " comme serveur principal ? ",
+    ["server"],
+    " supprime ses copies des fils de ",
+    ["machine"],
+    "."
+  ],
+  "ab2d839556b6b302": [
+    "Utiliser ",
+    ["server"],
+    " comme serveur principal ? Il conserve une copie de tous les fils de ",
+    ["machine"],
+    ", avec les fichiers des plus récents, y compris les modifications non commitées et les fichiers .env. Quand ",
+    ["machine"],
+    " s’arrête, les fils en cours se poursuivent sur ",
+    ["server"],
+    " après trois minutes."
+  ],
   "46d479d1b152442f": [["server"], " enregistré"],
   "d4a54e392cc7b9aa": [["server"], " ajouté"],
   "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
@@ -18790,6 +18842,23 @@
   "9e36adf4dc5897ed": "Éteindre",
   "257f2edb4e1d924d": "Allumer",
   "587680cf8c576047": ["Plus d’actions pour ", ["label"]],
+  "671234f2277096ae": "Ne plus utiliser comme serveur principal",
+  "3a098d86b7f6c820": "Utiliser comme serveur principal",
+  "d3efaf1ffad35073": ["Serveur principal : ", ["machine"]],
+  "40daf3c3952a7c62": "Non associé, rien n’y est donc copié.",
+  "40bcc8bced15ae69": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Encore ", ["count"], " fil à copier"],
+        "many": ["Encore ", ["count"], " fils à copier"],
+        "other": ["Encore ", ["count"], " fils à copier"]
+      }
+    ]
+  ],
+  "08ea302a4269c62b": "Rien n’a encore été copié",
+  "0847ac1506f9e201": ["Tout a été copié ", ["time"]],
   "72d9ee76f49fdc3f": "Masquer les routes",
   "ef20582ba8216c2d": "Retirer de cet appareil…",
   "aaa7548f8f1caed4": [
@@ -21558,6 +21627,7 @@
   "f3ad6fb1c4a347e5": "localhost loopback redirection de ports ouvrir sur cet appareil onglets navigateur diffusion sécurité port forwarding",
   "c9830652a255727f": "connexions serveur backend local accès distant autorisations administratives portée liens d’appairage code qr clients autorisés sessions révoquer point de terminaison",
   "7a08bf5ecf7df3eb": "associer pair autre machine vps agents y travaillent transfert code d’appairage",
+  "b2bedf81a191dae0": "serveur principal conserver copies des fils machine hors ligne arrêter",
   "e20f0878193be8ee": "ajouter appairer backend hôte code ssh config agent tunnel enregistré t3 connect",
   "4bfcc5874edbfbc4": "Répartition de charge",
   "71d313d6073a3f20": "automatique machine environnement ressources cpu mémoire capacité préférence poids projets partagés",

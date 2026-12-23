@@ -9855,6 +9855,8 @@
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
   ],
+  "6d2604968e1fc6e1": ["Nie udało się otworzyć wątku na ", ["machine"]],
+  "0e06d9c1d407bd3d": ["Otwarto na ", ["machine"]],
   "d2c9a067a5175e4c": "T3 Code nie mógł dodać projektu.",
   "fb68ae7ea4686b5e": "Połącz wybrane środowisko i spróbuj ponownie.",
   "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
@@ -11802,6 +11804,13 @@
   "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
   "7741c39a6118bd1b": "Zostaw tutaj",
+  "ad5d56bcdb24eb6b": ["Być może działa na ", ["machine"]],
+  "1bad827e3f58d777": [
+    ["machine"],
+    " mógł kontynuować ten wątek po wyłączeniu tego komputera. Wyjaśni się to, gdy ",
+    ["machine"],
+    " odpowie; aby kontynuować tutaj, wyślij wiadomość."
+  ],
   "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "99203222db28dd1c": "Ta kopia jest tylko do odczytu.",
@@ -18730,6 +18739,7 @@
   "fe2704928c9f0189": "Zapomnij",
   "01e73558dca53712": "Dostęp",
   "cc77db78ab83646f": "Status",
+  "a0e673172f0a85a2": "Serwer główny",
   "58e23eb01b2ad23a": "Wygasa",
   "e39e295ef3422539": "Adresy",
   "cad025754d337625": "Powiązany",
@@ -18900,6 +18910,33 @@
   "9eae463720500113": "Przechowywane na serwerze.",
   "b6e27ab2537ef874": "Utwórz jeden",
   "6d8e4ebc889bace9": "Dodaj konto",
+  "b530a9237cb6df05": ["Wątki przechowywane na ", ["machine"]],
+  "d527aa73d5f6e078": ["Nieobecny od ", ["time"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek"],
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "7a21c0745218db89": ["Otwórz jego wątki (", ["count"], ")"],
+  "93cf5e7512939b8f": ["Wątki z ", ["machine"]],
+  "5984fc4e31fadb49": [
+    "Otwiera kopię na ",
+    ["machine"],
+    ". Będzie tam kontynuowana, gdy w niej napiszesz."
+  ],
+  "5576fbfe6ee82d77": "Wczytywanie wątków…",
+  "2cd76da715a088a8": "Spróbuj innego tytułu lub projektu.",
+  "3553f50660917b75": ["Ostatnia aktywność ", ["time"]],
+  "d8d3806b6b4f443d": "Już otwarty",
+  "79fab79ee741061f": ["Skopiowano ", ["time"], ", pliki ", ["files"]],
+  "4e7167f3773090ce": ["Skopiowano ", ["time"]],
   "efcff280a5c896b4": "Wyczyść wszystkie warunki",
   "f9acaf4dcbd2ad74": "Usuń warunek",
   "5e4f65d543e41b85": "Usuń grupę i jej warunki",
@@ -19260,6 +19297,26 @@
   "e23483a27292247a": "T3 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "ad4c0dc7cb149010": "Uruchom ponownie i wyłącz",
   "6cf55bab5d92fa90": "Uruchom ponownie i włącz",
+  "e0eacc771a6adb40": [
+    "Przestać używać ",
+    ["server"],
+    " jako serwera głównego? ",
+    ["server"],
+    " usunie swoje kopie wątków z ",
+    ["machine"],
+    "."
+  ],
+  "ab2d839556b6b302": [
+    "Używać ",
+    ["server"],
+    " jako serwera głównego? Przechowuje kopię wszystkich wątków z ",
+    ["machine"],
+    ", a w przypadku ostatnich także ich pliki, w tym niezatwierdzone zmiany i pliki .env. Gdy ",
+    ["machine"],
+    " się wyłączy, działające wątki będą po trzech minutach kontynuowane na ",
+    ["server"],
+    "."
+  ],
   "46d479d1b152442f": ["Zapisano ", ["server"]],
   "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
   "f59c4eab59b5c8dd": "Dodaj serwer MCP",
@@ -20172,6 +20229,24 @@
   "9e36adf4dc5897ed": "Wyłącz",
   "257f2edb4e1d924d": "Włącz",
   "587680cf8c576047": ["Więcej akcji dla ", ["label"]],
+  "671234f2277096ae": "Przestań używać jako serwera głównego",
+  "3a098d86b7f6c820": "Używaj jako serwera głównego",
+  "d3efaf1ffad35073": ["Serwer główny: ", ["machine"]],
+  "40daf3c3952a7c62": "Nie jest powiązany, więc nic nie jest tam kopiowane.",
+  "40bcc8bced15ae69": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pozostał ", ["count"], " wątek do skopiowania"],
+        "few": ["Pozostały ", ["count"], " wątki do skopiowania"],
+        "many": ["Pozostało ", ["count"], " wątków do skopiowania"],
+        "other": ["Pozostało ", ["count"], " wątku do skopiowania"]
+      }
+    ]
+  ],
+  "08ea302a4269c62b": "Jeszcze nic nie skopiowano",
+  "0847ac1506f9e201": ["Wszystko skopiowano ", ["time"]],
   "72d9ee76f49fdc3f": "Ukryj trasy",
   "ef20582ba8216c2d": "Usuń z tego urządzenia…",
   "aaa7548f8f1caed4": [
@@ -22992,6 +23067,7 @@
   "f3ad6fb1c4a347e5": "localhost loopback przekazywanie portów otwórz na tym urządzeniu karty przeglądarki strumień bezpieczeństwo",
   "c9830652a255727f": "połączenia serwer backend lokalny zdalny dostęp administracyjne uprawnienia zakres parowanie linki kod qr autoryzowani klienci sesje cofnij punkt końcowy",
   "7a08bf5ecf7df3eb": "link peer inna maszyna vps agenci praca tam przekazanie kod parowania",
+  "b2bedf81a191dae0": "serwer główny przechowuj kopie wątków komputer offline wyłączenie",
   "e20f0878193be8ee": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany t3 connect",
   "4bfcc5874edbfbc4": "Równoważenie obciążenia",
   "71d313d6073a3f20": "automatyczne maszyna środowisko zasoby cpu pamięć pojemność preferencja waga współdzielone projekty",

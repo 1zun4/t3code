@@ -8,6 +8,7 @@ import {
   type AuthMcpClientAccess,
   CommandId,
   EnvironmentHttpApi,
+  type EnvironmentId,
   EventId,
   type ManagedPolicySummary,
   MessageId,
@@ -69,7 +70,9 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as AuthSessions from "../../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -78,6 +81,11 @@ import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import * as PeerHttp from "../http.ts";
+import * as Copying from "../kept/Copying.ts";
+import * as KeptHttp from "../kept/http.ts";
+import * as Kept from "../kept/layer.ts";
+import * as Shelf from "../kept/Shelf.ts";
+import * as Waking from "../kept/Waking.ts";
 import * as PeerClientPairing from "../PeerClientPairing.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
@@ -238,7 +246,7 @@ const codexSignedIn = (
 
 const layerProviders = (
   providers: Effect.Effect<ReadonlyArray<ServerProvider>>,
-  checked: ReadonlyArray<ServerProvider>,
+  checked: Effect.Effect<ReadonlyArray<ServerProvider>>,
 ) =>
   Layer.effect(
     ProviderRegistry.ProviderRegistry,
@@ -246,7 +254,7 @@ const layerProviders = (
       ProviderRegistry.ProviderRegistry.of({
         ...empty,
         getProviders: providers,
-        refresh: () => Effect.succeed(checked),
+        refresh: () => checked,
       }),
     ),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
@@ -306,12 +314,15 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly holdTurn?: Effect.Effect<void>;
     readonly signedIn?: boolean;
     readonly signedInUntilChecked?: boolean;
+    readonly onProviderCheck?: Effect.Effect<void>;
     readonly crashes?: Ref.Ref<boolean>;
     readonly account?: string;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly policy?: Ref.Ref<ManagedPolicySummary | undefined>;
     readonly cloneSilence?: Duration.Input;
     readonly cargo?: boolean;
+    readonly pauses?: Context.Service.Shape<typeof Waking.Pauses>;
+    readonly rhythm?: Partial<Context.Service.Shape<typeof Copying.Rhythm>>;
     readonly freeDiskBytes?: number;
     readonly answerWithin?: Duration.Input;
     readonly lostImportReplies?: Ref.Ref<number>;
@@ -398,13 +409,13 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
         }
         return [codexSignedIn(codexHome, options.signedIn, options.account)];
       }),
-      [
+      Effect.as(options.onProviderCheck ?? Effect.void, [
         codexSignedIn(
           codexHome,
           options.signedInUntilChecked === true ? false : options.signedIn,
           options.account,
         ),
-      ],
+      ]),
     ),
     options.freeDiskBytes === undefined
       ? Layer.empty
@@ -415,6 +426,11 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     options.cloneSilence === undefined
       ? Layer.empty
       : Layer.succeed(CloneSilence, options.cloneSilence),
+    options.pauses === undefined ? Layer.empty : Layer.succeed(Waking.Pauses, options.pauses),
+    Layer.effect(
+      Copying.Rhythm,
+      Effect.map(Copying.Rhythm, (usual) => ({ ...usual, ...options.rhythm })),
+    ),
   );
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
     Layer.provide(HandoffGit.layer),
@@ -432,6 +448,23 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
 
   const boot = Effect.fnUntraced(function* (port: number) {
     const running = yield* Scope.make();
+    const here = yield* Kept.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          AuthSessions.AuthSessionRepository,
+          Context.get(auth, AuthSessions.AuthSessionRepository),
+        ),
+      ),
+      Layer.provideMerge(layerHandoff),
+      Layer.provide(layerSupport),
+      Layer.provide(Layer.merge(layerEnvironment, ManagedPolicy.layerTest())),
+      Layer.provide(layerCore),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(layerClient),
+      Layer.fresh,
+      Layer.build,
+      Scope.provide(running),
+    );
     const layerAdmission = Layer.succeedContext(
       Context.add(auth, ServerSettings.ServerSettingsService, {
         ...Context.get(core, ServerSettings.ServerSettingsService),
@@ -466,6 +499,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
         HttpRouter.provideRequest(Layer.merge(layerUploads, layerCore)),
       ),
       options.cargo === false ? Layer.empty : Cargo.layerHttp.pipe(provideMachine),
+      KeptHttp.layer.pipe(HttpRouter.provideRequest(Layer.succeedContext(here))),
     ).pipe(
       Layer.provide(layerUploads),
       Layer.provide(layerEnvironment),
@@ -484,20 +518,13 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     );
     const { address } = Context.get(served, HttpServer.HttpServer);
     if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
-    const here = yield* layerHandoff.pipe(
-      Layer.provide(layerSupport),
-      Layer.provide(layerEnvironment),
-      Layer.provide(layerCore),
-      Layer.provide(Layer.succeedContext(linking)),
-      Layer.provide(layerClient),
-      Layer.fresh,
-      Layer.build,
-      Scope.provide(running),
-    );
     return {
       port: address.port,
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
       forwarding: Context.get(here, PeerForwarding.PeerForwarding),
+      copying: Context.get(here, Copying.Copying),
+      waking: Context.get(here, Waking.Waking),
+      shelf: Context.get(here, Shelf.Shelf),
       stop: Scope.close(running, Exit.void),
     };
   });
@@ -527,6 +554,15 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       .pipe(Effect.map((projects) => projects.map(({ workspaceRoot }) => workspaceRoot))),
     handoff: Effect.sync(() => current.handoff),
     forwarding: Effect.sync(() => current.forwarding),
+    copying: Effect.suspend(() => current.copying.status),
+    choose: (mainServer: EnvironmentId | null, file = JSON.stringify({ mainServer })) =>
+      write(path.join(home, "t3", "userdata", "settings.json"), file).pipe(
+        Effect.andThen(
+          Context.get(core, ServerSettings.ServerSettingsService).updateSettings({ mainServer }),
+        ),
+      ),
+    waking: Effect.sync(() => current.waking),
+    shelf: Effect.sync(() => current.shelf),
     stop: Effect.suspend(() => current.stop),
     restart: Effect.gen(function* () {
       yield* current.stop;
@@ -584,7 +620,13 @@ export const callerOn = ({ environmentId }: Machine): McpInvocationScope => ({
   issuedAt: 0,
 });
 
-export const send = (machine: Machine, text: string, queued = false, id = threadId) =>
+export const send = (
+  machine: Machine,
+  text: string,
+  queued = false,
+  id = threadId,
+  attachments: ReadonlyArray<string> = [],
+) =>
   machine.orchestrator.dispatch({
     type: "message.dispatch",
     createdBy: "user",
@@ -593,7 +635,13 @@ export const send = (machine: Machine, text: string, queued = false, id = thread
     threadId: id,
     messageId: MessageId.make(`message:${id}:${text}`),
     text,
-    attachments: [],
+    attachments: attachments.map((name) => ({
+      type: "image" as const,
+      id: `thread-login-11111111-1111-4111-8111-${name.padStart(12, "0")}`,
+      name: `${name}.png`,
+      mimeType: "image/png",
+      sizeBytes: 6,
+    })),
     dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
   });
 
