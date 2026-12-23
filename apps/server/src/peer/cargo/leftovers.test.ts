@@ -129,7 +129,7 @@ it.live("every tracked folder either moves or is named with its reason", () =>
     yield* write(path.join(api, "model.bin"), pointer);
     yield* git(api, "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.required=false", "add", ".");
     yield* git(api, "commit", "--quiet", "-m", "model");
-    yield* git(api, "push", "--quiet");
+    yield* git(api, "push", "--quiet", "--no-verify");
     yield* write(path.join(api, "draft.ts"), "half\n");
     const fresh = path.join(root, "fresh-lib");
     yield* write(path.join(fresh, "lib.ts"), "export {};\n");
