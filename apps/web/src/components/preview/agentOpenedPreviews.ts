@@ -289,6 +289,7 @@ export function applyDeviceSnapshot(
       hostId: session.hostId,
       deviceId: session.deviceId,
       platform: device.platform,
+      os: device.os,
       name: device.name,
     };
     if (options.autoShowFloatingPreview) {

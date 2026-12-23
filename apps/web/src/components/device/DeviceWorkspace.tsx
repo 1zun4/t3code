@@ -90,6 +90,7 @@ export function DeviceWorkspace(props: {
           <DeviceStreamView
             environmentId={props.environmentId}
             platform={props.device.platform}
+            os={props.device.os}
             deviceName={props.device.name}
             deviceDescription={`${props.hostLabel} · ${props.device.version}`}
             deviceId={props.device.id}

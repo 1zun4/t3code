@@ -35,6 +35,7 @@ import {
 } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DeviceIcon } from "./DeviceIcon";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import {
   DeviceSetup,
@@ -165,6 +166,7 @@ export function DevicePanel(props: {
           hostId: result.value.hostId,
           deviceId: result.value.deviceId,
           platform: device.platform,
+          os: device.os,
           name: device.name,
         });
       }
@@ -223,6 +225,7 @@ export function DevicePanel(props: {
       hostId: activeDevice.hostId,
       deviceId: activeDevice.id,
       platform: activeDevice.platform,
+      os: activeDevice.os,
       name: activeDevice.name,
     });
     useRightPanelStore.getState().close(props.threadRef);
@@ -351,6 +354,7 @@ export function DevicePanel(props: {
             />
           ) : loading ? (
             <DeviceLoadingView
+              os={pendingDevice?.os}
               name={pendingDevice?.name ?? gt`Devices`}
               description={
                 pendingDevice
@@ -430,7 +434,7 @@ export function DevicePanel(props: {
                               className="flex items-center gap-3 px-3 py-3"
                             >
                               <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                                <Smartphone className="size-4" />
+                                <DeviceIcon os={device.os} className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
                                 <span className="truncate text-sm font-medium text-foreground">

@@ -1,5 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { DeviceOs, DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 
 export interface PreviewMiniPlayerPosition {
@@ -24,6 +24,7 @@ export type PreviewMiniPlayerSource =
       readonly hostId: string;
       readonly deviceId: string;
       readonly platform: DevicePlatform;
+      readonly os?: DeviceOs | undefined;
       readonly name: string;
     };
 

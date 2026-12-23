@@ -1,4 +1,4 @@
-import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
+import type { DeviceOs, DevicePlatform, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -86,6 +86,7 @@ export interface DeviceStreamHandle {
 export function DeviceStreamView(props: {
   readonly environmentId: EnvironmentId;
   readonly platform: DevicePlatform;
+  readonly os?: DeviceOs | undefined;
   readonly deviceId: string;
   readonly deviceName?: string;
   readonly deviceDescription?: string;
@@ -337,7 +338,11 @@ export function DeviceStreamView(props: {
         tabIndex={0}
         role="application"
         aria-label={
-          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
+          props.os
+            ? props.deviceName
+            : props.platform === "ios"
+              ? gt`iOS Simulator screen`
+              : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
@@ -511,6 +516,7 @@ export function DeviceStreamView(props: {
         {status !== "streaming" && !retainingCanvasFrame ? (
           <div className="absolute inset-0">
             <DeviceLoadingView
+              os={props.os}
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
