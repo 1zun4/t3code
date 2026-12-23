@@ -113,3 +113,24 @@ it.live(
       expect(own.runs).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
+
+it.live("a copy that was opened, worked in and deleted does not go on on its machine", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({ box: { signedIn: false } });
+    yield* laptop.stop;
+    yield* copiedTo(box, laptop, ({ problem }) => problem !== null);
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* waking.open(laptop.environmentId, threadId);
+    yield* send(box, "go on", false, there);
+    yield* idle(box, there);
+    yield* copiedTo(box, laptop, ({ landed }) => landed?.how === "woken");
+    yield* remove(box, there);
+    yield* laptop.restart;
+    const { messages } = yield* until(
+      laptop,
+      threadId,
+      (found) => found.thread.handoff === undefined && found.runs[0]?.status !== "running",
+    );
+    expect(messages.at(-1)?.text).toContain("was deleted there");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

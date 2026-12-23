@@ -1,11 +1,12 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   isProviderNativeSubagentThread,
   type KeptThreadsOverview,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -61,6 +62,9 @@ export const Rhythm = Context.Reference<{
   }),
 });
 
+const Servers = Schema.fromJsonString(Schema.Array(EnvironmentId));
+const decodeServers = Schema.decodeEffect(Servers);
+const encodeServers = Schema.encodeEffect(Servers);
 const encodeHello = Schema.encodeEffect(Schema.fromJsonString(Wire.Hello));
 const decodeWelcome = Schema.decodeEffect(Schema.fromJsonString(Wire.Welcome));
 const decodeInventory = Schema.decodeEffect(Schema.fromJsonString(Wire.Inventory));
@@ -134,9 +138,17 @@ const make = Effect.gen(function* () {
   const rests = new Map<ThreadId, { readonly until: number; readonly isWhileRunning: boolean }>();
   const askedAt = new Map<ThreadId, number>();
   const refusedAt = new Map<EnvironmentId, number>();
-  const left = new Set<EnvironmentId>();
+  const memory = path.join(config.stateDir, "main-servers.json");
+  const left = new Set<EnvironmentId>(
+    yield* fileSystem.readFileString(memory).pipe(
+      Effect.flatMap(decodeServers),
+      Effect.orElseSucceed(() => []),
+    ),
+  );
+  let remembered = [...left].join();
   let greetedOn: EnvironmentId | null = null;
   let listedOn: EnvironmentId | null = null;
+  let sendingTo: EnvironmentId | null = null;
   const stuck = new Map<ThreadId, string>();
   let copiedAt: Copied["copiedAt"] = null;
   let remaining = 0;
@@ -177,6 +189,17 @@ const make = Effect.gen(function* () {
     return (yield* decodeInventory(body)).threads;
   });
 
+  const remember = Effect.fnUntraced(
+    function* () {
+      const servers = [...left].join();
+      if (servers === remembered) return;
+      const contents = yield* encodeServers([...left]);
+      yield* writeFileStringAtomically({ filePath: memory, contents });
+      remembered = servers;
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const forget = Effect.fn("Copying.forget")(function* (
     server: MainServer.MainServer,
     gone: ReadonlyArray<ThreadId>,
@@ -195,14 +218,15 @@ const make = Effect.gen(function* () {
         unreached = null;
         if (greetedOn !== target) yield* Queue.offer(poked, undefined);
         greetedOn = target;
-        left.delete(target);
-      } else if (!isWorking && (yield* isDropped(target))) {
+      } else if (!isWorking && sendingTo !== target && (yield* isDropped(target))) {
         const copies = yield* inventoryOf(server);
         yield* forget(
           server,
           copies.map(({ threadId }) => threadId),
         );
+        if (listedOn === target) listedOn = null;
         left.delete(target);
+        yield* remember();
       }
       return isWorking;
     },
@@ -230,7 +254,8 @@ const make = Effect.gen(function* () {
   const beat = Effect.gen(function* () {
     const main = yield* mainServer;
     const holders = (yield* Parting.held).map(({ environmentId }) => environmentId);
-    if (greetedOn !== null && greetedOn !== main) left.add(greetedOn);
+    if (main !== null) left.add(main);
+    yield* remember();
     if (greetedOn !== main) greetedOn = null;
     const targets = new Set([main, ...left, ...holders]);
     let isWorking = false;
@@ -378,7 +403,10 @@ const make = Effect.gen(function* () {
     if (left === 0) copiedAt = yield* DateTime.now;
     if (due.length === 0) return Duration.millis(Math.min(60_000, Math.max(250, next - now)));
     for (const shell of due) {
+      if ((yield* mainServer) !== main) return Duration.zero;
+      sendingTo = main;
       yield* copy(server, shell).pipe(
+        Effect.ensuring(Effect.sync(() => (sendingTo = null))),
         Effect.tapError((error) =>
           Effect.sync(() => {
             stuck.set(shell.id, `"${shell.title}" could not be copied: ${error.message}`);

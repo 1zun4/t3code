@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -166,12 +167,15 @@ const make = Effect.gen(function* () {
       Effect.map(({ runs, thread }) => {
         const isDeleted = thread.deletedAt !== null;
         if (!isDeleted && runs.length > 0) return { isDeleted, state: "moved" as const };
-        const wasDeleted = landed.how === "reopened" || (isDeleted && landed.how === "woken");
+        const wasDeleted = landed.how === "reopened" || (isDeleted && landed.how !== "opened");
         return { isDeleted, state: wasDeleted ? ("deleted" as const) : null };
       }),
       Effect.catchIf(
         (error) => "cause" in error && isThreadNotFound(error.cause),
-        () => Effect.succeed(null),
+        () =>
+          Effect.succeed(
+            landed.how === "reopened" ? { isDeleted: true, state: "deleted" as const } : null,
+          ),
       ),
     );
   });
@@ -683,6 +687,35 @@ const make = Effect.gen(function* () {
     }
   }).pipe(Effect.ignoreCause({ log: true }));
 
+  const noteWork = Effect.fn("Waking.noteWork")(
+    function* (worked: ThreadId) {
+      for (const { environmentId } of yield* shelf.machines) {
+        const opened = Effect.map(shelf.entries(environmentId), (entries) =>
+          [...entries.values()].find(
+            ({ landed }) => landed?.threadId === worked && landed.how === "opened",
+          ),
+        );
+        if ((yield* opened) === undefined) continue;
+        yield* locks.withLock(
+          environmentId,
+          Effect.gen(function* () {
+            const entry = yield* opened;
+            if (entry === undefined || entry.landed === null) return;
+            yield* shelf.noteEntry({ ...entry, landed: { ...entry.landed, how: "woken" } });
+          }),
+        );
+      }
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  yield* forkParked(
+    threads.streamDomainEvents.pipe(
+      Stream.filter(({ type }) => type === "run.created"),
+      Stream.runForEach(({ threadId }) => noteWork(threadId)),
+      Effect.ignoreCause({ log: true }),
+    ),
+  );
   yield* forkParked(
     Effect.gen(function* () {
       for (const machine of yield* shelf.machines) {

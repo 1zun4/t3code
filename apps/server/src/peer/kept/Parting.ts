@@ -170,6 +170,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
         type: "thread.stop",
         commandId: CommandId.make(`command:kept:${threadId}:${copy}:stop`),
         threadId,
+        stopDelegatedTasks: false,
       });
       yield* setHandoff(threadId, `${copy}:back`, handoff.state, null);
     }
