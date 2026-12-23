@@ -211,7 +211,6 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
-    held: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   }),

@@ -140,15 +140,6 @@ A **No project** thread gets a new folder with its Git history, but without `nod
 
 With less than full access the thread also arrives limited. It runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open it there and choose **Make it a normal thread**.
 
-### Keep threads on a main server
-
-Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files.
-
-- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes. If it is back sooner, nothing moves.
-- **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
-- **It is back:** threads that continued elsewhere are marked as moved. Nothing here is overwritten.
-- **Windows:** closing the desktop app or shutting down counts as just gone.
-
 ## Manage or revoke access
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.

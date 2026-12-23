@@ -4,7 +4,6 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
-  type OrchestrationV2Subagent,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -28,37 +27,23 @@ const backgroundTasksOf = Effect.fn("pause.backgroundTasksOf")(function* (thread
   return (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task));
 });
 
-export const atWork = Effect.fn("pause.atWork")(function* (
-  threadId: ThreadId,
-  isListed: (subagent: OrchestrationV2Subagent) => boolean = () => true,
-) {
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
-  const unlisted = new Set<string>(subagents.flatMap((one) => (isListed(one) ? [] : [one.id])));
-  return [
-    ...(yield* backgroundTasksOf(threadId)).flatMap(({ description, taskId }) =>
-      unlisted.has(taskId) ? [] : [description ?? taskId],
-    ),
-    ...subagents
-      .filter(isListed)
-      .flatMap(({ title, prompt, status }) =>
-        status !== "idle" && isOrchestrationV2WorkActive(status)
-          ? [title ?? prompt.trim().slice(0, 120)]
-          : [],
-      ),
-  ];
-});
-
 export const stop = Effect.fn("pause.stop")(function* (threadId: ThreadId) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const logbook = yield* Logbook.Logbook;
   const random = yield* SecureRandom.SecureRandom;
   const id = yield* random.uuidV4();
   const commandId = (step: string) => CommandId.make(`command:peer-cargo:${id}:${step}`);
-  const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+  const { runs, subagents } = yield* threads.getThreadRecords(threadId, ["runs", "subagents"], {
     runStatuses: ["preparing", "starting", "running", "waiting"],
   });
-  const stopped = yield* atWork(threadId);
+  const stopped = [
+    ...(yield* backgroundTasksOf(threadId)).map(({ description, taskId }) => description ?? taskId),
+    ...subagents.flatMap(({ title, prompt, status }) =>
+      status !== "idle" && isOrchestrationV2WorkActive(status)
+        ? [title ?? prompt.trim().slice(0, 120)]
+        : [],
+    ),
+  ];
   yield* logbook.noteThread(threadId, (entry) => ({
     ...entry,
     interrupted: union(

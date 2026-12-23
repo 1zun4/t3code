@@ -2545,53 +2545,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("a held thread that moved drops the continuation it still had", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const threadId = ThreadId.make("runtime-held-moved");
-      const commandId = CommandId.make("held-moved-create");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId,
-        createdBy: "user",
-        creationSource: "web",
-        threadId,
-        projectId: ProjectId.make("runtime-held-moved-project"),
-        title: "Held",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-      });
-      const move = {
-        handoffId: "test-move",
-        environmentId: EnvironmentId.make("box"),
-        label: "Box",
-      };
-      yield* orchestrator.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("held-moved-hold"),
-        threadId,
-        expected: null,
-        handoff: { ...move, state: "departing", held: true },
-      });
-      const id = "effect:held-moved";
-      const sourceRunId = RunId.make("run:held-moved");
-      const request = { type: "provider-runtime.continue" as const, sourceRunId };
-      yield* outbox.enqueue([{ id, commandId, threadId, request }]);
-      yield* orchestrator.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("held-moved-departed"),
-        threadId,
-        expected: "departing",
-        handoff: { ...move, state: "departed", threadId: ThreadId.make("runtime-held-there") },
-      });
-      assert.strictEqual(Option.getOrThrow(yield* outbox.get(id)).status, "cancelled");
-    }).pipe(Effect.provide(Layer.fresh(layerTest))),
-  );
-
   it.effect("sends an idle thread's async answer and its files to the selected provider", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

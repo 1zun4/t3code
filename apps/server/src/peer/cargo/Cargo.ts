@@ -43,7 +43,7 @@ export const chosenProject = (projectId: ProjectId | undefined) =>
 
 export const MoveId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
 const FileName = Schema.String.check(Schema.isPattern(/^(?!\.{1,2}$)[^/\\\0]{1,255}$/));
-export const InnerPath = Schema.String.check(
+const InnerPath = Schema.String.check(
   Schema.isPattern(/^(?!\/)(?!(?:[^]*\/)?\.{1,2}(?:\/|$))[^\\\0]{1,4096}$/),
 );
 const Commit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/));
@@ -144,19 +144,6 @@ export const Manifest = Schema.Struct({
     }),
   ),
   title: Schema.String,
-  kept: Schema.optionalKey(
-    Schema.Struct({
-      bundle: Schema.optionalKey(MoveId),
-      conversation: Schema.String,
-      folder: Schema.NullOr(Schema.String),
-      session: Schema.NullOr(Schema.String),
-      newer: Schema.Array(
-        Schema.Struct({ role: Schema.Literals(["user", "assistant"]), text: Schema.String }),
-      ),
-      isBehind: Schema.Boolean,
-      family: Schema.Array(Schema.String),
-    }),
-  ),
   from: Schema.Struct({ label: Schema.String, platform: Schema.String, cwd: Schema.String }),
   stayed: Schema.Array(Schema.String),
   stopped: Schema.Array(Schema.String),
@@ -400,13 +387,9 @@ export const compress = (bytes: Uint8Array) => attempt("pack", () => zstdCompres
 export const expand = (bytes: Uint8Array) =>
   attempt("open", () => zstdDecompress(bytes, { maxOutputLength: PART_BYTES }));
 
-export const digest = Effect.fn("Cargo.digest")(function* (file: string, bytesToRead?: number) {
+export const digest = Effect.fn("Cargo.digest")(function* (file: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const options = {
-    chunkSize: 1024 * 1024,
-    ...(bytesToRead === undefined ? {} : { bytesToRead }),
-  };
-  const hash = yield* fileSystem.stream(file, options).pipe(
+  const hash = yield* fileSystem.stream(file, { chunkSize: 1024 * 1024 }).pipe(
     Stream.runFold(
       () => NodeCrypto.createHash("sha256"),
       (sum, chunk) => sum.update(chunk),

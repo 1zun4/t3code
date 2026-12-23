@@ -39,7 +39,6 @@ import { noteFor } from "./note.ts";
 import * as Staging from "./Staging.ts";
 import {
   adoptSession,
-  leaveNote,
   linkPullRequests,
   placeAttachments,
   placeFiles,
@@ -69,8 +68,10 @@ export const applying = Effect.gen(function* () {
         Effect.as(false),
         Effect.orElseSucceed(() => true),
       );
-      const sentAs = cargo.manifest.kept?.bundle ?? input.handoffId;
-      const sent = { ...input, bundlePath: path.join(cargo.folder, `${sentAs}.bundle`) };
+      const sent = {
+        ...input,
+        bundlePath: path.join(cargo.folder, `${input.handoffId}.bundle`),
+      };
       const applied = yield* stock.apply(sent).pipe(
         Effect.catchTags({
           HandoffBranchDivergedError: () => stock.apply({ ...sent, branch: null }),
@@ -78,7 +79,6 @@ export const applying = Effect.gen(function* () {
         Effect.provideService(Allowance, {
           exclude: () => Effect.succeed([]),
           timeoutMs: 30 * 60 * 1000,
-          sentAs,
         }),
       );
       if (empty) {
@@ -317,13 +317,12 @@ const layerLanding = Layer.effect(
             );
           const note = yield* quietly(
             "settle-in",
-            Effect.gen(function* () {
-              const shell = yield* threads.getThreadShell(imported.threadId);
-              if (shell === null) return "";
-              const written = yield* settleIn(cargo, move, shell);
-              if (continuationPrompt === undefined) yield* leaveNote(shell, written);
-              return written;
-            }).pipe(Effect.provideContext(services)),
+            threads.getThreadShell(imported.threadId).pipe(
+              Effect.flatMap((shell) =>
+                shell === null ? Effect.succeed("") : settleIn(cargo, move, shell),
+              ),
+              Effect.provideContext(services),
+            ),
             "",
           );
           const continued =

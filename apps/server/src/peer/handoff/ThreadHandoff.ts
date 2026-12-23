@@ -121,9 +121,6 @@ export class ThreadHandoff extends Context.Service<
     readonly start_: () => Effect.Effect<void, never, Scope.Scope>;
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
-    readonly transcript: (
-      threadId: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<OrchestratorMcpImportedMessage>, ThreadHandoffError>;
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
 
@@ -436,7 +433,6 @@ const make = Effect.gen(function* () {
   const subagentReports = (
     { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
-    heading = "Subagents this thread started before it moved stayed on the source machine. Their reports are in the imported conversation.",
   ) => {
     if (listed.length === 0 && extras.length === 0) return [];
     const work = new Map(extras.map((extra) => [extra.cwd, extra]));
@@ -480,7 +476,7 @@ const make = Effect.gen(function* () {
     );
     const names = branches.join(", ");
     const summary = [
-      heading,
+      "Subagents this thread started before it moved stayed on the source machine. Their reports are in the imported conversation.",
       ...(names
         ? [
             names.length <= 4_000
@@ -522,21 +518,13 @@ const make = Effect.gen(function* () {
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined
+                  message.delegatedCompletion !== undefined ||
+                  message.text.trim() === ""
                 )
                   continue;
-                const text = [
-                  message.text.slice(0, 200_000),
-                  ...message.attachments.map(
-                    ({ name }) => `(Attached on the other machine: ${name})`,
-                  ),
-                ]
-                  .filter((part) => part.trim() !== "")
-                  .join("\n\n");
-                if (text === "") continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text,
+                  text: message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
@@ -873,7 +861,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const handoff = thread.handoff;
-    if (handoff?.state !== "departing" || handoff.held === true) {
+    if (handoff?.state !== "departing") {
       recovering.delete(threadId);
       return handoff;
     }
@@ -1368,24 +1356,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  const transcript: ThreadHandoff["Service"]["transcript"] = Effect.fn("ThreadHandoff.transcript")(
-    function* (threadId) {
-      const subagents = yield* subagentsOf(threadId);
-      const heading = "Reports of the subagents of this thread at the time of the copy.";
-      return yield* conversation(threadId, subagentReports(subagents, [], heading));
-    },
-  );
-
-  return ThreadHandoff.of({
-    options,
-    propose,
-    start,
-    cancel,
-    adopt,
-    start_,
-    settle,
-    transcript,
-  });
+  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

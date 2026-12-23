@@ -3,7 +3,6 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
-  EnvironmentId,
   EventId,
   NodeId,
   ProviderSessionId,
@@ -258,41 +257,6 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* outbox.succeed({ effectId: settledId, workerId: "settle-worker" });
       yield* Fiber.join(waiter);
       yield* outbox.awaitSettled(settledId);
-    }),
-  );
-
-  it.effect("a held thread's continuation waits until the hold is over", () =>
-    Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread:outbox-held");
-      const commandId = CommandId.make("command:outbox-held");
-      const thread = makeThread(threadId, now);
-      const handoff = {
-        state: "departing" as const,
-        held: true as const,
-        handoffId: "0123456789abcdef0123456789abcdef",
-        environmentId: EnvironmentId.make("environment:main"),
-        label: "Main",
-      };
-      const held = threadCreatedEvent("event:outbox-held", { ...thread, handoff });
-      yield* eventSink.write({ events: [held] });
-      const sourceRunId = RunId.make("run:outbox-held");
-      const request = { type: "provider-runtime.continue" as const, sourceRunId };
-      yield* outbox.enqueue([{ id: "effect:outbox-held", commandId, threadId, request }]);
-      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "worker" })));
-
-      const released = {
-        ...held,
-        id: EventId.make("event:outbox-released"),
-        type: "thread.metadata-updated" as const,
-        payload: thread,
-      };
-      yield* eventSink.write({ events: [released] });
-      const claimed = yield* outbox.claimNext({ workerId: "worker" });
-      assert.isTrue(Option.isSome(claimed));
-      yield* outbox.succeed({ effectId: "effect:outbox-held", workerId: "worker" });
     }),
   );
 

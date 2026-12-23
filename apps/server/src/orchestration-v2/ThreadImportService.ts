@@ -80,8 +80,7 @@ export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
     readonly importThread: <E = never>(
-      input: Omit<OrchestratorMcpThreadImportInput, "messages"> & {
-        readonly messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>;
+      input: OrchestratorMcpThreadImportInput & {
         readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
@@ -115,7 +114,7 @@ const make = Effect.gen(function* () {
 
   const historyEvents = (
     threadId: ThreadId,
-    messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>,
+    messages: OrchestratorMcpThreadImportInput["messages"],
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({

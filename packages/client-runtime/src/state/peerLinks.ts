@@ -230,33 +230,6 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
   };
 }
 
-export function createKeptThreadEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-) {
-  return {
-    overview: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:kept-threads:overview",
-      tag: WS_METHODS.keptThreadsOverview,
-      staleTimeMs: 10_000,
-      refreshIntervalMs: 15_000,
-    }),
-    list: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:kept-threads:list",
-      tag: WS_METHODS.keptThreadsList,
-      staleTimeMs: 10_000,
-    }),
-    open: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:kept-threads:open",
-      tag: WS_METHODS.keptThreadsOpen,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.environmentId, input.threadId]),
-      },
-    }),
-  };
-}
-
 type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
 
 /**
@@ -319,7 +292,7 @@ export const defaultHandoffTarget = <
 export const threadHandoffClosesComposer = (
   handoff: ThreadHandoff | null | undefined,
 ): handoff is Extract<ThreadHandoff, { state: "departing" | "departed" }> =>
-  (handoff?.state === "departing" && handoff.held !== true) || handoff?.state === "departed";
+  handoff?.state === "departing" || handoff?.state === "departed";
 
 const EXPIRY_WARNING_DAYS = 5;
 

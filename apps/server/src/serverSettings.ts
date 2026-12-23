@@ -504,14 +504,6 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
-export const readServerSettingsFile = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
-  const fs = yield* FileSystem.FileSystem;
-  const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const { failure, settings } = decodeSettingsFile(yield* fs.readFileString(settingsPath), managed);
-  return failure === undefined ? managed.applyLocks(settings) : yield* Effect.failCause(failure);
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFile"));
-
 /** Why the server rejects the settings file on disk and runs on defaults, if it does. */
 export const readServerSettingsFileFailure = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;

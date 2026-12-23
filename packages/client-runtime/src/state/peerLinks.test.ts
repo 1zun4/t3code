@@ -23,11 +23,7 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import {
-  createPeerLinkEnvironmentAtoms,
-  linkThroughRoutes,
-  threadHandoffClosesComposer,
-} from "./peerLinks.ts";
+import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -170,17 +166,6 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   lastError: null,
   expiresAt: DateTime.makeUnsafe("2026-12-20T00:00:00.000Z"),
   ...overrides,
-});
-
-it("closes the composer of a thread on its way, but not of one held here", () => {
-  const handoff = {
-    state: "departing" as const,
-    handoffId: "move",
-    environmentId: EnvironmentId.make("server"),
-    label: "server",
-  };
-  expect(threadHandoffClosesComposer(handoff)).toBe(true);
-  expect(threadHandoffClosesComposer({ ...handoff, held: true })).toBe(false);
 });
 
 describe("linkThroughRoutes", () => {

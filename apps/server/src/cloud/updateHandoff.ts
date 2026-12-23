@@ -40,45 +40,21 @@ export const pendingUpdateHandoffExists = Effect.gen(function* () {
   return !stopping;
 });
 
-const isRestartMarker = Effect.fnUntraced(function* (markerPath: string) {
+// Reading consumes it, so shutdown checks it first.
+export const desktopUpdateRestartPending = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const markerPath = path.join(config.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
   const marker = yield* fs.stat(markerPath).pipe(Effect.option);
   if (Option.isNone(marker)) {
     return false;
   }
+  yield* fs.remove(markerPath).pipe(Effect.ignore);
   const now = yield* Clock.currentTimeMillis;
   return Option.match(marker.value.mtime, {
     onNone: () => false,
     onSome: (writtenAt) =>
       now - writtenAt.getTime() < Duration.toMillis(DESKTOP_UPDATE_RESTART_MARKER_TTL),
   });
-});
-
-const restartMarkerPath = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const path = yield* Path.Path;
-  return path.join(config.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
-});
-
-// Reading consumes it, so shutdown checks it first.
-export const desktopUpdateRestartPending = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const markerPath = yield* restartMarkerPath;
-  const isPending = yield* isRestartMarker(markerPath);
-  yield* fs.rename(markerPath, `${markerPath}.read`).pipe(Effect.ignore);
-  return isPending;
-});
-
-export const markRestart = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.writeFileString(yield* restartMarkerPath, "", { mode: 0o600 });
-}).pipe(Effect.ignore({ log: true }));
-
-export const restartExpected = Effect.gen(function* () {
-  const markerPath = yield* restartMarkerPath;
-  return (
-    (yield* pendingUpdateHandoffExists) ||
-    (yield* isRestartMarker(markerPath)) ||
-    (yield* isRestartMarker(`${markerPath}.read`))
-  );
 });

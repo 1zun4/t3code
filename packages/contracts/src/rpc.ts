@@ -23,14 +23,6 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
-  KeptThread,
-  KeptThreadError,
-  KeptThreadOpenInput,
-  KeptThreadOpenResult,
-  KeptThreadsListInput,
-  KeptThreadsOverview,
-} from "./keptThread.ts";
-import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -675,9 +667,6 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
-  keptThreadsOverview: "keptThreads.overview",
-  keptThreadsList: "keptThreads.list",
-  keptThreadsOpen: "keptThreads.open",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1129,24 +1118,6 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
-});
-
-const WsKeptThreadsOverviewRpc = Rpc.make(WS_METHODS.keptThreadsOverview, {
-  payload: Schema.Struct({}),
-  success: KeptThreadsOverview,
-  error: Schema.Union([KeptThreadError, EnvironmentAuthorizationError]),
-});
-
-const WsKeptThreadsListRpc = Rpc.make(WS_METHODS.keptThreadsList, {
-  payload: KeptThreadsListInput,
-  success: Schema.Struct({ threads: Schema.Array(KeptThread) }),
-  error: Schema.Union([KeptThreadError, EnvironmentAuthorizationError]),
-});
-
-const WsKeptThreadsOpenRpc = Rpc.make(WS_METHODS.keptThreadsOpen, {
-  payload: KeptThreadOpenInput,
-  success: KeptThreadOpenResult,
-  error: Schema.Union([KeptThreadError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -2885,9 +2856,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
-  WsKeptThreadsOverviewRpc,
-  WsKeptThreadsListRpc,
-  WsKeptThreadsOpenRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

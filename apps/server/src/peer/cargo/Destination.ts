@@ -68,10 +68,7 @@ export class Destination extends Context.Service<
       instanceId: ProviderInstanceId,
       options?: { readonly fresh: boolean },
     ) => Effect.Effect<ProviderInstanceId, DestinationError>;
-    readonly prepare: (
-      order: Order,
-      options?: { readonly isReading: boolean },
-    ) => Effect.Effect<Prepared, DestinationError>;
+    readonly prepare: (order: Order) => Effect.Effect<Prepared, DestinationError>;
   }
 >()("t3/peer/cargo/Destination") {}
 
@@ -247,8 +244,7 @@ const make = Effect.gen(function* () {
         ? Effect.succeed(
             hasKey(candidate, order.key) && subdirectoryOf(candidate) === order.subdirectory,
           )
-        : path.basename(candidate.workspaceRoot) === order.name ||
-            (order.kind === "repository" && candidate.title === order.title)
+        : path.basename(candidate.workspaceRoot) === order.name
           ? matches(candidate.workspaceRoot)
           : Effect.succeed(false),
     );
@@ -317,12 +313,8 @@ const make = Effect.gen(function* () {
   });
 
   const prepare: Destination["Service"]["prepare"] = Effect.fn("Destination.prepare")(
-    function* (order, options) {
-      const instanceId = yield* provider(order.driver, order.instanceId, { fresh: true }).pipe(
-        Effect.catch((error) =>
-          options?.isReading === true ? Effect.succeed(order.instanceId) : Effect.fail(error),
-        ),
-      );
+    function* (order) {
+      const instanceId = yield* provider(order.driver, order.instanceId, { fresh: true });
       const projectId = yield* locks.withLock(order.key ?? order.name, project(order));
       const unreadable = (cause: unknown) =>
         new DestinationError({ detail: "The project could not be read.", cause });

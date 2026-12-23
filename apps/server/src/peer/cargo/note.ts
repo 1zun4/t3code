@@ -20,20 +20,6 @@ interface Landed {
 
 const LONGEST_TEXT = 30_000;
 
-const cut = (text: string) =>
-  text.length > LONGEST_TEXT ? `${text.slice(0, LONGEST_TEXT)} [cut off]` : text;
-
-const agesOf = (
-  { conversation, folder, isBehind }: NonNullable<Manifest["kept"]>,
-  label: string,
-) => [
-  `${label} is away, so this thread goes on from a copy. The conversation is from ${conversation}${isBehind ? ", and more was said after that" : ""}.`,
-  folder === null
-    ? `Its files did not come along: you see this machine's own.`
-    : `Its files are from ${folder}.`,
-  `Later changes are still on ${label}. Check what is here before you build on it.`,
-];
-
 export const noteFor = ({
   manifest,
   here,
@@ -47,7 +33,7 @@ export const noteFor = ({
   session,
   attachments,
 }: Landed) => {
-  const { checkout, from, kept, siblings, stopped, subagents, waiting } = manifest;
+  const { checkout, from, siblings, stopped, subagents, waiting } = manifest;
   const nameOf = ({ path, title }: Manifest["siblings"][number]) =>
     siblings.some((one) => one.path !== path && one.title === title) ? path : title;
   const works = siblings.flatMap((sibling) => {
@@ -79,7 +65,7 @@ export const noteFor = ({
       .filter((message) => message.kind === kind)
       .map(({ text, files }) =>
         [
-          cut(text),
+          text.length > LONGEST_TEXT ? `${text.slice(0, LONGEST_TEXT)} [cut off]` : text,
           ...files.map(({ name, stored }) =>
             attachments[stored] === undefined
               ? `(Attached there, but it did not come along: ${name})`
@@ -92,7 +78,6 @@ export const noteFor = ({
   const isElsewhere = checkout.branch !== null && branch === null;
   return [
     `This thread moved from ${from.label} (${from.platform}) to ${here.label} (${here.platform}).`,
-    ...(kept === undefined ? [] : [...agesOf(kept, from.label), ...kept.family]),
     cwd === from.cwd
       ? `Its folder is still ${cwd}.`
       : `Its folder was ${from.cwd} and is now ${cwd}. Earlier messages name the old paths.`,
@@ -129,13 +114,6 @@ export const noteFor = ({
       ? []
       : [
           `Its subagents did not move. Their reports are in the messages of this thread. Not finished or with work of their own: ${some(subagents)}.`,
-        ]),
-    ...(kept === undefined || session === null || kept.newer.length === 0
-      ? []
-      : [
-          `Said since your session was saved (${kept.session}):\n\n${kept.newer
-            .map(({ role, text }) => `${role === "user" ? "User" : "You"}: ${cut(text)}`)
-            .join("\n\n")}`,
         ]),
     ...said("unread", "The user sent this just before the move, and it was not answered:"),
     ...said("queued", "The user had already queued this:"),

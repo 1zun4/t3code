@@ -15,23 +15,18 @@ import * as CargoHttp from "./http.ts";
 import * as Logbook from "./Logbook.ts";
 import * as Staging from "./Staging.ts";
 
-export const layerStaging = Staging.layer.pipe(Layer.provideMerge(Destination.layer));
+const layerStaging = Staging.layer.pipe(Layer.provideMerge(Destination.layer));
 
 const layerPatientProcess = Layer.effect(
   VcsProcess.VcsProcess,
   Effect.map(VcsProcess.VcsProcess, (processes) =>
     VcsProcess.VcsProcess.of({
       run: Effect.fnUntraced(function* (input) {
-        const { envOf, timeoutMs } = yield* Allowance;
-        const env = { ...input.env, ...envOf?.(input.cwd) };
-        return yield* processes.run({ ...input, env, ...(timeoutMs && { timeoutMs }) });
+        const { timeoutMs } = yield* Allowance;
+        return yield* processes.run(timeoutMs === undefined ? input : { ...input, timeoutMs });
       }),
     }),
   ),
-);
-
-export const layerPatientGit = Layer.fresh(HandoffGit.layer).pipe(
-  Layer.provide(layerPatientProcess),
 );
 
 const layerGit = Layer.effect(
@@ -42,7 +37,10 @@ const layerGit = Layer.effect(
       ...(yield* Arrival.applying),
     });
   }),
-).pipe(Layer.provide(layerPatientGit), Layer.provide(layerStaging));
+).pipe(
+  Layer.provide(Layer.fresh(HandoffGit.layer).pipe(Layer.provide(layerPatientProcess))),
+  Layer.provide(layerStaging),
+);
 
 const layerFolders = Berths.layer.pipe(
   Layer.provideMerge(layerGit),

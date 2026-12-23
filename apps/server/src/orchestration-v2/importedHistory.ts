@@ -14,7 +14,6 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
-  readonly delivery?: "async";
 }
 
 /**
@@ -89,7 +88,6 @@ export function importedMessageEvents(input: {
       : {
           ...common,
           type: "assistant_message",
-          ...(input.message.delivery === undefined ? {} : { delivery: input.message.delivery }),
           messageId,
           text: input.message.text,
           streaming: false,
