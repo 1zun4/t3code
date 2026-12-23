@@ -56,6 +56,7 @@ resize 16 t3-black-web-favicon-16x16.png
 resize 32 t3-black-web-favicon-32x32.png
 resize 192 t3-black-web-icon-192x192.png
 resize 512 t3-black-web-icon-512x512.png
+cp fork/icon-maskable.png assets/prod/t3-black-web-icon-maskable-512x512.png
 for file in t3-black-web-favicon.ico t3-black-windows.ico; do
   "$magick" "$icon" -define icon:auto-resize=256,128,64,48,32,24,16 "assets/prod/$file"
 done
