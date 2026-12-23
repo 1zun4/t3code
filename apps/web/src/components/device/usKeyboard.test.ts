@@ -33,8 +33,8 @@ describe("usKeyOrText", () => {
     ]).toEqual([
       { code: "KeyZ" },
       { code: "KeyY" },
-      { code: "Minus" },
-      { code: "Quote" },
+      { text: "-" },
+      { text: '"' },
       { text: "/" },
       { text: "+" },
       { text: "@" },
@@ -44,7 +44,7 @@ describe("usKeyOrText", () => {
     ]);
   });
 
-  it("keeps shortcuts, the number pad and a US keyboard as they are", () => {
+  it("keeps shortcuts, digits and the number pad as keys", () => {
     expect([
       typed("z", "KeyY", { ctrl: true }),
       typed("-", "Slash", { ctrl: true }),
@@ -52,8 +52,7 @@ describe("usKeyOrText", () => {
       typed("7", "Numpad7"),
       typed(" ", "Space"),
       typed("Enter", "Enter"),
-      typed("&", "Digit7", { shift: true }),
-      typed("'", "Quote"),
+      typed("7", "Digit7"),
     ]).toEqual([
       { code: "KeyZ" },
       { code: "Minus" },
@@ -62,7 +61,6 @@ describe("usKeyOrText", () => {
       { code: "Space" },
       { code: "Enter" },
       { code: "Digit7" },
-      { code: "Quote" },
     ]);
   });
 });
