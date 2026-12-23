@@ -112,7 +112,7 @@ export const Manifest = Schema.Struct({
   ),
   session: Schema.NullOr(
     Schema.Struct({
-      nativeId: TrimmedNonEmptyString,
+      nativeId: FileName,
       headId: Schema.NullOr(TrimmedNonEmptyString),
       metadata: Schema.NullOr(OrchestrationV2ProviderThreadNativeMetadata),
     }),
