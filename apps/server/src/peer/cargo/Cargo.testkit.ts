@@ -229,9 +229,10 @@ const codexSignedIn = (
   home: string,
   signedIn = true,
   account: string = modelSelection.instanceId,
+  driver = "codex",
 ): ServerProvider => ({
   instanceId: ProviderInstanceId.make(account),
-  driver: ProviderDriverKind.make("codex"),
+  driver: ProviderDriverKind.make(driver),
   continuation: { groupKey: `codex:home:${home}` },
   enabled: true,
   installed: true,
@@ -317,6 +318,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly onProviderCheck?: Effect.Effect<void>;
     readonly crashes?: Ref.Ref<boolean>;
     readonly account?: string;
+    readonly driver?: string;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly policy?: Ref.Ref<ManagedPolicySummary | undefined>;
     readonly cloneSilence?: Duration.Input;
@@ -407,13 +409,14 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
         if (options.crashes !== undefined && (yield* Ref.get(options.crashes))) {
           return yield* Effect.die("the machine is in trouble");
         }
-        return [codexSignedIn(codexHome, options.signedIn, options.account)];
+        return [codexSignedIn(codexHome, options.signedIn, options.account, options.driver)];
       }),
       Effect.as(options.onProviderCheck ?? Effect.void, [
         codexSignedIn(
           codexHome,
           options.signedInUntilChecked === true ? false : options.signedIn,
           options.account,
+          options.driver,
         ),
       ]),
     ),
