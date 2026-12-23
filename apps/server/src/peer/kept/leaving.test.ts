@@ -13,7 +13,6 @@ import {
   createThread,
   idle,
   layerTestHost,
-  modelSelection,
   noteOn,
   send,
   threadId,
@@ -24,6 +23,7 @@ import {
 import {
   copiedMachine,
   copiedTo,
+  delegate,
   isHeld,
   keptOn,
   landedOn,
@@ -166,24 +166,8 @@ it.live("a parent that goes on there alone is told that its child stayed", () =>
     const { laptop, box } = yield* makeRunning({
       laptop: { rhythm: { afterRun: "3 seconds", whileRunning: "1 hour" } },
     });
-    const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
-    yield* laptop.orchestrator.dispatch({
-      type: "delegated_task.request",
-      commandId: CommandId.make("command:delegate"),
-      parentThreadId: threadId,
-      parentRunId: runs[0]!.id,
-      parentNodeId: runs[0]!.rootNodeId!,
-      title: "Read the logs",
-      task: "Read the logs of the login service",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      createdBy: "agent",
-      creationSource: "mcp",
-    });
+    const child = yield* delegate(laptop, "Read the logs");
     yield* laptop.stop;
-    const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
-    const child = subagents[0]!.childThreadId!;
     expect(yield* keptOn(box, laptop, child)).toBeUndefined();
     expect(isHeld(yield* laptop.orchestrator.getThreadProjection(child))).toBe(false);
     yield* idle(box, yield* landedOn(box, laptop));

@@ -61,11 +61,12 @@ const Entry = Schema.Struct({
       threadId: ThreadId,
       projectId: ProjectId,
       knownUntil: IsoDateTime,
-      isReading: Schema.Boolean,
+      how: Schema.Literals(["woken", "opened", "reopened"]),
     }),
   ),
 });
 export type Entry = typeof Entry.Type;
+export type Landed = NonNullable<Entry["landed"]>;
 
 const encodeMachine = Schema.encodeEffect(Schema.fromJsonString(Machine));
 const decodeMachine = Schema.decodeEffect(Schema.fromJsonString(Machine));

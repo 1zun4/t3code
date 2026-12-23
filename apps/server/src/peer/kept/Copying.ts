@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
   const rests = new Map<ThreadId, { readonly until: number; readonly isWhileRunning: boolean }>();
   const askedAt = new Map<ThreadId, number>();
   const refusedAt = new Map<EnvironmentId, number>();
-  let chosen: EnvironmentId | null = null;
+  const left = new Set<EnvironmentId>();
   let greetedOn: EnvironmentId | null = null;
   let listedOn: EnvironmentId | null = null;
   const stuck = new Map<ThreadId, string>();
@@ -144,15 +144,15 @@ const make = Effect.gen(function* () {
   let warned: string | null = null;
 
   const mainServer = Effect.gen(function* () {
-    const current = yield* settings.getSettings;
-    const isDropped = current.mainServer === null && chosen !== null;
-    const { mainServer: main } = isDropped ? yield* ServerSettings.readServerSettingsFile : current;
-    chosen = main === (yield* environment.getEnvironmentId) ? null : main;
-    return chosen;
-  }).pipe(
-    Effect.orElseSucceed(() => chosen),
-    Effect.provideContext(services),
-  );
+    const { mainServer: main } = yield* settings.getSettings;
+    return main === (yield* environment.getEnvironmentId) ? null : main;
+  }).pipe(Effect.orElseSucceed(() => null));
+
+  const isDropped = (target: EnvironmentId) =>
+    ServerSettings.readServerSettingsFile.pipe(
+      Effect.map((saved) => saved.mainServer !== target),
+      Effect.orElseSucceed(() => false),
+    );
 
   const greet = Effect.fn("Copying.greet")(function* (server: MainServer.MainServer) {
     const { label } = yield* environment.getDescriptor;
@@ -195,12 +195,14 @@ const make = Effect.gen(function* () {
         unreached = null;
         if (greetedOn !== target) yield* Queue.offer(poked, undefined);
         greetedOn = target;
-      } else if (!isWorking) {
+        left.delete(target);
+      } else if (!isWorking && (yield* isDropped(target))) {
         const copies = yield* inventoryOf(server);
         yield* forget(
           server,
           copies.map(({ threadId }) => threadId),
         );
+        left.delete(target);
       }
       return isWorking;
     },
@@ -228,8 +230,9 @@ const make = Effect.gen(function* () {
   const beat = Effect.gen(function* () {
     const main = yield* mainServer;
     const holders = (yield* Parting.held).map(({ environmentId }) => environmentId);
-    const targets = new Set([main, greetedOn, ...holders]);
+    if (greetedOn !== null && greetedOn !== main) left.add(greetedOn);
     if (greetedOn !== main) greetedOn = null;
+    const targets = new Set([main, ...left, ...holders]);
     let isWorking = false;
     for (const target of targets) {
       if (target !== null) isWorking = (yield* visit(target, target === main)) || isWorking;

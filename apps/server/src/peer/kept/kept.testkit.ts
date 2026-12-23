@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a plain relay in front of a real server.
 import * as NodeHttp from "node:http";
 
-import { EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,6 +17,7 @@ import {
   type Machine,
   makeMachine,
   makeWorld,
+  modelSelection,
   projectAt,
   rolloutOf,
   said,
@@ -124,6 +125,26 @@ export const makeRunning = Effect.fnUntraced(function* (
     (found): found is NonNullable<typeof found> => found?.remaining === 0,
   );
   return pair;
+});
+
+export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: string) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  yield* laptop.orchestrator.dispatch({
+    type: "delegated_task.request",
+    commandId: CommandId.make("command:delegate"),
+    parentThreadId: threadId,
+    parentRunId: runs[0]!.id,
+    parentNodeId: runs[0]!.rootNodeId!,
+    title,
+    task: title,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  return subagents[0]!.childThreadId!;
 });
 
 export const recordOf = Effect.fnUntraced(function* (box: Machine, laptop: Machine, id = threadId) {

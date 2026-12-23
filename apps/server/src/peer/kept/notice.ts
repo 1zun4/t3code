@@ -27,7 +27,7 @@ export const leaveNotice = Effect.fn("notice.leaveNotice")(function* (
   });
   if (messages.length > 0) return;
   const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
-  const runId = runs.at(-1)?.id ?? null;
+  const runId = runs.findLast(({ status }) => status !== "queued")?.id ?? null;
   const now = yield* DateTime.now;
   const id = TurnItemId.make(`turn-item:${key}:notice`);
   yield* sink.write({

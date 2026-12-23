@@ -160,12 +160,20 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
       runs.some(({ completedAt, status }) => completedAt === null && status !== "queued"));
   const isHeld = handoff?.state === "departing" && handoff.held === true;
   if (state === "deleted") {
-    if (!isMoved && !isHeld) return { threadId, copy, outcome: "deleted" as const };
-    yield* leaveNotice(
-      threadId,
-      `kept:${copy}`,
-      `This thread went on on ${label} and was deleted there. Here it is as it was before. Send a message to continue.`,
-    );
+    if (isMoved || isHeld) {
+      yield* leaveNotice(
+        threadId,
+        `kept:${copy}`,
+        `This thread went on on ${label} and was deleted there. Here it is as it was before. Send a message to continue.`,
+      );
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`command:kept:${threadId}:${copy}:stop`),
+        threadId,
+      });
+      yield* setHandoff(threadId, `${copy}:back`, handoff.state, null);
+    }
+    return { threadId, copy, outcome: "deleted" as const };
   }
   if (!isMoved && wentOn && !isHeld) {
     yield* leaveNotice(
@@ -184,7 +192,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
       threadId: movedTo,
     });
   }
-  return { threadId, copy, outcome: state };
+  return { threadId, copy, outcome: "moved" as const };
 });
 
 const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId) {
@@ -203,13 +211,6 @@ const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId
     `This task went on on ${handoff.label}: ${placeOf(handoff, thread.title)}. Its result does not come here. Read it there with t3_thread_read.`,
   );
   yield* threads.recoverDelegatedTask(threadId, { sourceRunId: last.id });
-});
-
-const giveBack = Effect.fn("Parting.giveBack")(function* (threadId: ThreadId, copy: string) {
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const { thread } = yield* threads.getThreadRecords(threadId, []);
-  if (thread.handoff?.handoffId !== copy) return;
-  yield* setHandoff(threadId, `${copy}:back`, "departed", null);
 });
 
 export const settle = Effect.fn("Parting.settle")(function* (
@@ -234,11 +235,7 @@ export const settle = Effect.fn("Parting.settle")(function* (
   }
   yield* Effect.forEach(
     settled,
-    ({ copy, outcome, threadId }) =>
-      tellParent(threadId).pipe(
-        Effect.andThen(outcome === "deleted" ? giveBack(threadId, copy) : Effect.void),
-        Effect.ignoreCause({ log: true }),
-      ),
+    ({ threadId }) => tellParent(threadId).pipe(Effect.ignoreCause({ log: true })),
     { discard: true },
   );
   return settled;

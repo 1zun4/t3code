@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { type AuthSessionId, CommandId } from "@t3tools/contracts";
+import { type AuthSessionId, CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -25,6 +25,7 @@ import {
   keptOn,
   makeCopied,
   makePair,
+  makeRunning,
   minutesAhead,
   recordOf,
 } from "./kept.testkit.ts";
@@ -157,6 +158,30 @@ it.live("a copy whose files cannot be put in place opens as a conversation and s
     expect(messages.at(-1)?.text).toContain("Its files could not be put in place here.");
     yield* send(box, "go on", false, there.threadId);
     yield* idle(box, there.threadId);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a copy whose opening was cut off opens on the next try", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({ box: { signedIn: false } });
+    yield* laptop.stop;
+    const entry = yield* copiedTo(box, laptop, ({ problem }) => problem !== null);
+    const shelf = yield* box.shelf;
+    yield* shelf.noteEntry({
+      ...entry,
+      problem: null,
+      landed: {
+        copy: "0123456789abcdef0123456789abcdef",
+        threadId: ThreadId.make("thread:cut"),
+        projectId: ProjectId.make("project:shop"),
+        knownUntil: entry.takenAt,
+        how: "opened",
+      },
+    });
+    yield* box.restart;
+    const waking = yield* box.waking;
+    const there = yield* waking.open(laptop.environmentId, threadId);
+    expect((yield* threadsOn(box)).map(({ id }) => id)).toEqual([there.threadId]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

@@ -14,6 +14,7 @@ import {
   send,
   threadId,
   threadsOn,
+  until,
 } from "../cargo/Cargo.testkit.ts";
 import * as Cargo from "../cargo/Cargo.ts";
 import {
@@ -150,17 +151,32 @@ it.live("nothing is sent over a link that has less than full access", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("a settings file that cannot be read leaves the copies and the copying as they are", () =>
+it.live("a settings file that cannot be read deletes no copies, also right after a start", () =>
   Effect.gen(function* () {
-    const { laptop, box } = yield* makeCopied();
-    const { lastContactAt } = yield* copiedMachine(box, laptop);
-    yield* laptop.choose(null, '{ "mainServer": "environ');
-    yield* copiedMachine(box, laptop, (machine) => machine.lastContactAt > lastContactAt);
-    expect(yield* keptOn(box, laptop)).toBeDefined();
-    yield* send(laptop, "and why only on Mondays?");
-    const { stamp } = yield* copiedTo(box, laptop, (entry) => entry.stamp > lastContactAt);
-    yield* laptop.choose(null, JSON.stringify({ mainServer: box.environmentId }));
-    yield* copiedMachine(box, laptop, (machine) => machine.lastContactAt > stamp);
+    const { laptop, box } = yield* makeRunning({
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "0 millis" } },
+    });
+    const broken = '{ "mainServer": "environ';
+    const heard = Effect.gen(function* () {
+      const { lastContactAt } = yield* copiedMachine(box, laptop);
+      yield* copiedMachine(box, laptop, (machine) => machine.lastContactAt > lastContactAt);
+    });
+    const { folder } = yield* copiedTo(box, laptop);
+    yield* laptop.stop;
+    yield* laptop.choose(null, broken);
+    yield* laptop.restart;
+    yield* until(laptop, threadId, ({ thread }) => thread.handoff === undefined);
+    yield* laptop.choose(box.environmentId);
+    yield* heard;
+    yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found?.copiedAt != null,
+    );
+    expect((yield* keptOn(box, laptop))?.folder?.id).toBe(folder?.id);
+    yield* laptop.choose(null, broken);
+    yield* Effect.andThen(heard, heard);
+    yield* laptop.choose(null, `{ "mainServer": "${box.environmentId}" }`);
+    yield* Effect.andThen(heard, heard);
     expect(yield* keptOn(box, laptop)).toBeDefined();
     yield* laptop.choose(null);
     yield* eventually(keptOn(box, laptop), (entry): entry is undefined => entry === undefined);
