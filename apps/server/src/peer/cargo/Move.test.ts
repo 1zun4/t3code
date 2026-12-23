@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
-import { ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -19,6 +19,7 @@ import {
   type Machine,
   makeMachine,
   makeWorld,
+  modelSelection,
   move,
   projectAt,
   read,
@@ -450,6 +451,110 @@ it.live("a running thread stops, moves and goes on with what was queued", () =>
     const left = yield* laptop.orchestrator.getThreadProjection(threadId);
     expect(left.runs.filter(({ status }) => RUNNING.includes(status))).toEqual([]);
     yield* expectOneCopy(laptop, box);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a subagent at work stops with its thread, and what it did moves too", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const { holdTurn, started } = yield* heldTurns;
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+      holdTurn,
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* running(laptop, "project:shop", started);
+    const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    yield* laptop.orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("command:delegate"),
+      parentThreadId: threadId,
+      parentRunId: runs[0]!.id,
+      parentNodeId: runs[0]!.rootNodeId!,
+      task: "SUBAGENT_TASK: bisect the flake",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* started;
+    const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const own = path.join(root, "laptop-subagent");
+    yield* git(repo, "worktree", "add", "--quiet", "-b", "sub/bisect", own);
+    yield* write(path.join(own, "bisect.md"), "# first bad commit\n");
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:delegate:checkout"),
+      threadId: subagents[0]!.childThreadId!,
+      branch: "sub/bisect",
+      worktreePath: own,
+    });
+
+    const { there } = yield* move(laptop, box);
+    expect(there.messages.map(({ text }) => text).join()).toContain("SUBAGENT_TASK");
+    const [branch] = there.thread.movedSubagentBranches ?? [];
+    expect(yield* git(path.join(box.projects, "shop"), "show", `${branch}:bisect.md`)).toBe(
+      "# first bad commit",
+    );
+    yield* expectOneCopy(laptop, box);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move the agent asked for leaves when its turn ends", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const ended = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+      holdTurn: Deferred.await(ended),
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    const handoff = yield* laptop.handoff;
+    yield* handoff.start_();
+    yield* running(laptop, "project:shop", Effect.void);
+    yield* write(path.join(repo, ".env"), "SECRET=1\n");
+    yield* handoff.propose(
+      {
+        environmentId: laptop.environmentId,
+        requestNamespace: "test",
+        thread: {
+          threadId,
+          providerSessionId: "session",
+          providerInstanceId: modelSelection.instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      },
+      {
+        environmentId: box.environmentId,
+        continuationPrompt: "AGENT_PLAN: run the e2e suite there.",
+      },
+    );
+    const { turnItems } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const { id } = turnItems.find(({ type }) => type === "handoff_request")!;
+    const accepted = yield* handoff.start({
+      threadId,
+      environmentId: box.environmentId,
+      turnItemId: id,
+    });
+    expect(accepted.state).toBe("pending");
+    expect(yield* threadsOn(box)).toEqual([]);
+
+    yield* Deferred.succeed(ended, undefined);
+    const there = yield* expectOneCopy(laptop, box);
+    expect(yield* read(path.join(there.thread.worktreePath ?? "", ".env"))).toBe("SECRET=1\n");
+    expect(yield* promptTo(box)).toContain("AGENT_PLAN: run the e2e suite there.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

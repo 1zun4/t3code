@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -79,6 +81,19 @@ it.effect("files keep their rights and links, and env files are only for their o
     expect((yield* Cargo.walk(to)).toSorted()).toEqual(
       ["again", "api", "api/.env.local", "run.sh", "start"].toSorted(),
     );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.effect("an env file that cannot be packed is not named in the error", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-peer-cargo-" });
+    const archive = path.join(root, "cargo.tar");
+    const failed = yield* Effect.exit(Cargo.pack(archive, "env/0", root, [".env.customer"]));
+    const traced = Exit.isFailure(failed) ? Cause.pretty(failed.cause) : "";
+    expect(traced).toContain("The files could not be packed (ENOENT). Try moving again.");
+    expect(traced).not.toContain("customer");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
