@@ -228,24 +228,40 @@ describe("usageWindows", () => {
   });
 });
 
-it("knows how long a window is when the provider does not say so", () => {
-  const monthly = {
-    id: "go_monthly",
-    kind: "monthly",
-    label: "Go monthly",
-    usedPercent: 92,
-  } as const;
+it.each<[string, string, ServerProviderUsageWindow[], number[]]>([
+  [
+    "the provider does not say so",
+    "opencode",
+    [
+      { ...session(0), windowDurationMins: 300 },
+      { id: "go_monthly", kind: "monthly", label: "Go monthly", usedPercent: 92 },
+    ],
+    [300, 43_200],
+  ],
+  [
+    "the window is a numbered slot",
+    "codex",
+    [
+      { ...session(40), id: "primary", windowDurationMins: 300 },
+      { ...weekly(20), id: "secondary", windowDurationMins: 10_080 },
+    ],
+    [300, 10_080],
+  ],
+  [
+    "another window blocks it",
+    "codex",
+    [
+      { ...session(40), id: "primary", windowDurationMins: 300 },
+      { ...weekly(100), id: "secondary", windowDurationMins: 10_080 },
+    ],
+    [300, 10_080],
+  ],
+])("knows how long a window is when %s", (_name, driver, windows, expected) => {
   const { accounts } = collectUsageAccounts(
-    machines({
-      studio: [
-        provider("opencode", "opencode", {
-          usageLimits: limits({ ...session(0), windowDurationMins: 300 }, monthly),
-        }),
-      ],
-    }),
+    machines({ studio: [provider(driver, driver, { usageLimits: limits(...windows) })] }),
   );
   const { all } = usageWindows(accounts[0]!, NOW);
-  expect(all.map((window) => windowMinutes(accounts[0]!, window))).toEqual([300, 43_200]);
+  expect(all.map((window) => windowMinutes(accounts[0]!, window))).toEqual(expected);
 });
 
 it("calls limits stale once two checks in a row were missed", () => {
