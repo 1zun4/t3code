@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
-import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -488,12 +488,18 @@ it.live("a subagent at work stops with its thread, and what it did moves too", (
     const own = path.join(root, "laptop-subagent");
     yield* git(repo, "worktree", "add", "--quiet", "-b", "sub/bisect", own);
     yield* write(path.join(own, "bisect.md"), "# first bad commit\n");
-    yield* laptop.orchestrator.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("command:delegate:checkout"),
-      threadId: subagents[0]!.childThreadId!,
-      branch: "sub/bisect",
-      worktreePath: own,
+    const { thread } = yield* laptop.orchestrator.getThreadProjection(subagents[0]!.childThreadId!);
+    yield* laptop.sink.write({
+      events: [
+        {
+          id: EventId.make("event:subagent:checkout"),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: thread.updatedAt,
+          payload: { ...thread, branch: "sub/bisect", worktreePath: own },
+        },
+      ],
     });
 
     const { there } = yield* move(laptop, box);
