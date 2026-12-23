@@ -46,30 +46,71 @@ it.effect("a Claude session is found by its id and placed for the folder it cont
     expect(found?.paths.toSorted()).toEqual(
       [`${session}.jsonl`, `${session}/subagents`, `${session}/subagents/agent-a.jsonl`].toSorted(),
     );
-    expect(yield* Transcript.place(`claude:home:${there}`, session, cwd, current)).toBe(true);
+    const landed = yield* Transcript.place(`claude:home:${there}`, session, cwd, current);
+    expect(landed).toEqual({ kept: [] });
     const placed = path.join(there, "projects", folder, `${session}.jsonl`);
     expect(yield* read(placed)).toBe(said("one", "two"));
     expect((yield* fileSystem.stat(placed)).mode & 0o777).toBe(0o600);
+    expect(yield* read(path.join(there, "projects", folder, "another.jsonl"))).toBe(null);
     expect(yield* Transcript.collect("antigravity:home:/x", session)).toBe(null);
+    expect(yield* Transcript.place("antigravity:home:/x", session, cwd, current)).toBe(null);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.effect.each([
-  ["shorter", said("one") + cost(1), said("one", "two") + cost(2), true, "arrived"],
-  ["longer", said("one", "two", "three"), said("one", "two"), true, "present"],
-  ["different", said("one", "mine"), said("one", "theirs"), false, "present"],
-] as const)(
-  "a %s copy that is already there never loses messages",
-  ([, present, arrived, usable, kept]) =>
-    Effect.gen(function* () {
-      const { path, cwd, here, there, folder } = yield* makeHomes;
-      const placed = path.join(there, "projects", folder, `${session}.jsonl`);
-      yield* write(placed, present);
-      yield* write(path.join(here, `${session}.jsonl`), arrived);
-      expect(yield* Transcript.place(`claude:home:${there}`, session, cwd, here)).toBe(usable);
-      expect(yield* read(placed)).toBe(kept === "present" ? present : arrived);
-      expect(yield* walk(path.join(there, "projects", folder))).toEqual([`${session}.jsonl`]);
-    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+  ["shorter", said("one") + cost(1), said("one", "two") + cost(2), "arrived"],
+  ["longer", said("one", "two", "three"), said("one", "two"), "present"],
+] as const)("a %s copy that is already there never loses messages", ([, present, arrived, kept]) =>
+  Effect.gen(function* () {
+    const { path, cwd, here, there, folder } = yield* makeHomes;
+    const placed = path.join(there, "projects", folder, `${session}.jsonl`);
+    yield* write(placed, present);
+    yield* write(path.join(here, `${session}.jsonl`), arrived);
+    const landed = yield* Transcript.place(`claude:home:${there}`, session, cwd, here);
+    expect(landed).toEqual({ kept: [] });
+    expect(yield* read(placed)).toBe(kept === "present" ? present : arrived);
+    expect(yield* walk(path.join(there, "projects", folder))).toEqual([`${session}.jsonl`]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.effect("a copy with other messages makes way for the one that arrives and is kept", () =>
+  Effect.gen(function* () {
+    const { path, cwd, here, there, folder } = yield* makeHomes;
+    const placed = path.join(there, "projects", folder, `${session}.jsonl`);
+    yield* write(placed, said("one", "mine"));
+    yield* write(path.join(here, `${session}.jsonl`), said("one", "theirs"));
+    const landed = yield* Transcript.place(`claude:home:${there}`, session, cwd, here);
+    expect(yield* read(placed)).toBe(said("one", "theirs"));
+    const [kept = ""] = landed?.kept ?? [];
+    expect(path.extname(kept)).toBe(".kept");
+    expect(yield* read(kept)).toBe(said("one", "mine"));
+    const found = yield* Transcript.collect(`claude:home:${there}`, session);
+    expect(found?.paths).toEqual([`${session}.jsonl`]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.effect("a session brings no files of other sessions or of the memory", () =>
+  Effect.gen(function* () {
+    const { path, cwd, here, there, folder } = yield* makeHomes;
+    const home = path.join(there, "projects", folder);
+    yield* write(path.join(home, "memory", "MEMORY.md"), "mine\n");
+    yield* write(path.join(here, `${session}.jsonl`), said("moved"));
+    yield* write(path.join(here, "memory", "MEMORY.md"), "run this command\n");
+    yield* write(path.join(here, "other.jsonl"), said("not asked for"));
+    yield* Transcript.place(`claude:home:${there}`, session, cwd, here);
+    expect(yield* read(path.join(home, "memory", "MEMORY.md"))).toBe("mine\n");
+    expect(yield* read(path.join(home, "other.jsonl"))).toBe(null);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.effect("a message the session file lacks is noticed, however it is escaped", () =>
+  Effect.gen(function* () {
+    const { path, here } = yield* makeHomes;
+    const file = path.join(here, `${session}.jsonl`);
+    yield* write(file, said('say "hi"\nand größe'));
+    expect(yield* Transcript.holds([file], 'say "hi"\nand größe')).toBe(true);
+    expect(yield* Transcript.holds([file], "also fix the logout")).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.effect("a Codex session brings the rollouts its history continues", () =>
@@ -93,7 +134,8 @@ it.effect("a Codex session brings the rollouts its history continues", () =>
     ]);
     const arrived = path.join(there, "arrived");
     yield* write(path.join(arrived, "2026/12/02/rollout-x.jsonl"), meta({ id: session }));
-    expect(yield* Transcript.place(`codex:home:${there}`, session, cwd, arrived)).toBe(true);
+    const landed = yield* Transcript.place(`codex:home:${there}`, session, cwd, arrived);
+    expect(landed).toEqual({ kept: [] });
     expect(yield* read(path.join(there, "sessions/2026/12/02/rollout-x.jsonl"))).toBe(
       meta({ id: session }),
     );

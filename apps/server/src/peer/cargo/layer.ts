@@ -8,9 +8,11 @@ import type * as HandoffImport from "../handoff/HandoffImport.ts";
 import type * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Arrival from "./Arrival.ts";
+import * as Berths from "./Berths.ts";
 import * as Departure from "./Departure.ts";
 import * as Destination from "./Destination.ts";
 import * as CargoHttp from "./http.ts";
+import * as Logbook from "./Logbook.ts";
 import * as Staging from "./Staging.ts";
 
 const layerStaging = Staging.layer.pipe(Layer.provideMerge(Destination.layer));
@@ -40,11 +42,16 @@ const layerGit = Layer.effect(
   Layer.provide(layerStaging),
 );
 
+const layerFolders = Berths.layer.pipe(
+  Layer.provideMerge(layerGit),
+  Layer.provideMerge(Logbook.layer),
+);
+
 export const wrap = <E, R>(
   stock: Layer.Layer<ThreadHandoff.ThreadHandoff | HandoffImport.HandoffImport, E, R>,
 ) =>
   Layer.merge(Departure.layer, Arrival.layer).pipe(
-    Layer.provide(stock.pipe(Layer.provideMerge(layerGit))),
+    Layer.provide(stock.pipe(Layer.provideMerge(layerFolders))),
     Layer.provide(layerStaging),
   );
 

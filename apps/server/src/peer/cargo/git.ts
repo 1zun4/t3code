@@ -7,13 +7,17 @@ const NON_INTERACTIVE: NodeJS.ProcessEnv = {
   GIT_ASKPASS: "",
   GIT_OPTIONAL_LOCKS: "0",
   GIT_TERMINAL_PROMPT: "0",
+  LANGUAGE: "C",
   SSH_ASKPASS: "",
   SSH_ASKPASS_REQUIRE: "never",
 };
 
-export const git = Effect.fn("Cargo.git")(function* (cwd: string, args: ReadonlyArray<string>) {
+export const gitOutput = Effect.fn("Cargo.git")(function* (
+  cwd: string,
+  args: ReadonlyArray<string>,
+) {
   const processes = yield* VcsProcess.VcsProcess;
-  const result = yield* processes.run({
+  return yield* processes.run({
     operation: "Cargo.git",
     command: "git",
     cwd,
@@ -22,5 +26,13 @@ export const git = Effect.fn("Cargo.git")(function* (cwd: string, args: Readonly
     timeoutMs: 120_000,
     maxOutputBytes: 64 * 1024 * 1024,
   });
-  return result.stdout;
 });
+
+export const git = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.map(gitOutput(cwd, args), ({ stdout }) => stdout);
+
+export const gitLine = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.map(git(cwd, args), (output) => output.replace(/\r?\n$/, ""));
+
+export const lines = (output: string) => output.split(/\r?\n/).filter((line) => line !== "");
+export const entries = (output: string) => output.split("\0").filter((entry) => entry !== "");

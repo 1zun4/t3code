@@ -18,6 +18,7 @@ const make = Effect.sync(() => {
       owners.set(id, { owner, issuedAt: now });
     }),
     owns: (id: string, owner: string) => owners.get(id)?.owner === owner,
+    isOwned: (id: string) => owners.has(id),
     forget: (id: string) => Effect.sync(() => void owners.delete(id)),
   };
 });

@@ -1,13 +1,11 @@
 import {
-  EventId,
+  linkOriginIsFenced,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
-  ProviderThreadId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -29,26 +27,27 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
 import { Allowance } from "./Allowance.ts";
+import * as Berths from "./Berths.ts";
 import * as Cargo from "./Cargo.ts";
 import { git } from "./git.ts";
 import { Landing } from "./Landing.ts";
+import * as Logbook from "./Logbook.ts";
+import { noteFor } from "./note.ts";
 import * as Staging from "./Staging.ts";
-import * as Transcript from "./Transcript.ts";
+import {
+  adoptSession,
+  linkPullRequests,
+  placeAttachments,
+  placeFiles,
+  placeSiblings,
+  quietly,
+} from "./unload.ts";
+import { branchOf, checkoutOf } from "./workingTree.ts";
 
-const Placed = Schema.Record(
-  Schema.String,
-  Schema.Struct({
-    path: Schema.NullOr(Schema.String),
-    branch: Schema.NullOr(Schema.String),
-    reason: Schema.NullOr(Schema.String),
-  }),
-);
-const encodePlaced = Schema.encodeEffect(Schema.fromJsonString(Placed));
-const decodePlaced = Schema.decodeUnknownEffect(Schema.fromJsonString(Placed));
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 const refused = (message: string) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
@@ -84,8 +83,13 @@ export const applying = Effect.gen(function* () {
       );
       if (empty) {
         yield* run(input.repoRoot, ["symbolic-ref", "--short", "HEAD"]).pipe(
-          Effect.flatMap((branch) =>
-            run(input.repoRoot, ["checkout", "--quiet", "-B", branch.trim(), input.tip]),
+          Effect.flatMap((unborn) =>
+            run(input.repoRoot, [
+              "checkout",
+              "--quiet",
+              ...(unborn.trim() === input.branch ? ["-B", input.branch] : ["--detach"]),
+              input.tip,
+            ]),
           ),
           Effect.ignore,
         );
@@ -101,9 +105,33 @@ const layerImport = Layer.effect(
   Effect.gen(function* () {
     const stock = yield* HandoffImport.HandoffImport;
     const staging = yield* Staging.Staging;
+    const berths = yield* Berths.Berths;
     const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
     const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const fileSystem = yield* FileSystem.FileSystem;
+    const services = yield* Effect.context<FileSystem.FileSystem | VcsProcess.VcsProcess>();
+
+    const landCheckout = Effect.fn("Arrival.landCheckout")(function* (
+      { manifest, move }: Staging.Staged,
+      input: Parameters<HandoffImport.HandoffImport["Service"]["applyBundle"]>[0],
+    ) {
+      const { folder, made } = yield* berths.land({
+        source: move.source.environmentId,
+        move: input.handoffId,
+        root: input.repoRoot,
+        checkout: manifest.checkout,
+        unpacked: stock.applyBundle(input),
+      });
+      if (folder === made.worktreePath) return made;
+      const projectFolder = yield* checkoutOf(input.repoRoot).pipe(
+        Effect.orElseSucceed(() => input.repoRoot),
+      );
+      return {
+        worktreePath: folder === projectFolder ? null : folder,
+        branch: yield* branchOf(folder),
+        undo: Effect.void,
+      };
+    });
 
     const destination: HandoffImport.HandoffImport["Service"]["destination"] = Effect.fn(
       "Arrival.destination",
@@ -128,8 +156,11 @@ const layerImport = Layer.effect(
       "Arrival.applyBundle",
     )(function* (input) {
       const cargo = yield* staging.staged(input.handoffId);
-      if (cargo !== null) {
+      if (cargo !== null && !uploadOwners.isOwned(input.bundle.attachmentId)) {
         yield* uploadOwners.record(input.bundle.attachmentId, input.uploadOwner);
+      }
+      if (cargo?.move.kind === "repository") {
+        return yield* landCheckout(cargo, input).pipe(Effect.provideContext(services));
       }
       if (cargo?.move.kind !== "scratch") return yield* stock.applyBundle(input);
       const folder = yield* folders
@@ -165,250 +196,84 @@ const layerImport = Layer.effect(
   }),
 ).pipe(Layer.provide(PendingUploadOwners.layer));
 
+const settleIn = Effect.fn("Arrival.settleIn")(function* (
+  cargo: Staging.Staged,
+  move: string,
+  shell: OrchestrationV2ThreadShell,
+) {
+  const berths = yield* Berths.Berths;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const logbook = yield* Logbook.Logbook;
+  const projects = yield* ProjectService.ProjectService;
+  const path = yield* Path.Path;
+  const { manifest } = cargo;
+  const { workspaceRoot } = yield* projects
+    .getById(cargo.move.projectId)
+    .pipe(Effect.flatMap(Effect.fromOption));
+  const cwd = shell.worktreePath ?? workspaceRoot;
+  const lost: Array<string> = [];
+  const differing = [...(yield* quietly("siblings", placeSiblings(cargo, move, shell.id), []))];
+  let aside: string | null = null;
+  if (cargo.move.kind === "folder") {
+    const from = manifest.from.label.replace(/[^\p{L}\p{N}_-]+/gu, "-");
+    const folder = path.join(workspaceRoot, `${Cargo.ASIDE}${from}`);
+    const place = placeFiles(cargo, "folder", workspaceRoot, manifest.checkout, folder);
+    const kept = yield* quietly("files", place, null);
+    if (kept === null) lost.push("loose files (they could not be written here)");
+    else if (kept.length > 0) aside = folder;
+  }
+  let copies: ReadonlyArray<string> = [];
+  if (cargo.move.kind === "repository") {
+    const folder = yield* checkoutOf(cwd).pipe(Effect.orElseSucceed(() => cwd));
+    copies = yield* berths.copies(cargo.move.source.environmentId, folder, manifest.checkout);
+    const place = placeFiles(cargo, "env/0", folder, manifest.checkout);
+    const kept = yield* quietly("env", place, null);
+    if (kept === null) lost.push("env files (they could not be written here)");
+    else differing.push(...kept);
+  }
+  const session = yield* quietly("session", adoptSession(cargo, shell.id, cwd), null);
+  const attachments = yield* quietly("attachments", placeAttachments(cargo, shell.id), {});
+  yield* quietly("pull requests", linkPullRequests(cargo, shell), undefined);
+  const { neighbours } = yield* logbook.thread(shell.id);
+  const { label, platform } = yield* environment.getDescriptor;
+  return noteFor({
+    manifest,
+    here: { label, platform: platform.os },
+    cwd,
+    branch: shell.branch,
+    copies,
+    neighbours,
+    aside,
+    differing,
+    lost,
+    session,
+    attachments,
+  });
+});
+
 const layerLanding = Layer.effect(
   Landing,
   Effect.gen(function* () {
     const scope = yield* Scope.Scope;
     const staging = yield* Staging.Staging;
-    const checkouts = yield* HandoffGit.HandoffGit;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-    const sink = yield* EventSink.EventSinkV2;
-    const projects = yield* ProjectService.ProjectService;
-    const registry = yield* ProviderRegistry.ProviderRegistry;
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const config = yield* ServerConfig.ServerConfig;
-    const environment = yield* ServerEnvironment.ServerEnvironment;
-    const processes = yield* VcsProcess.VcsProcess;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const locks = yield* KeyedLock.make<string>();
-
-    const quietly = <A, E, R>(step: string, effect: Effect.Effect<A, E, R>, otherwise: A) =>
-      effect.pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("peer-cargo.arrival-step-failed", { step }).pipe(Effect.as(otherwise)),
-        ),
-      );
-
-    const placeEnv = (cargo: Staging.Staged, index: number, cwd: string) =>
-      quietly(
-        "env",
-        Cargo.unpack(cargo.archive, `env/${index}`, cwd, { keep: true }).pipe(Effect.as(true)),
-        false,
-      );
-
-    const placeSiblings = Effect.fn("Arrival.placeSiblings")(function* (
-      cargo: Staging.Staged,
-      move: string,
-    ) {
-      const record = path.join(cargo.folder, "placed.json");
-      const placed = {
-        ...(yield* fileSystem.readFileString(record).pipe(
-          Effect.flatMap(decodePlaced),
-          Effect.orElseSucceed(() => ({})),
-        )),
-      } as { -readonly [id in keyof typeof Placed.Type]: (typeof Placed.Type)[id] };
-      const { worktreesDirectory } = yield* settings.getSettings;
-      const home = yield* HostProcess.HomeDirectory;
-      const parent =
-        resolveWorktreesDirectory(worktreesDirectory, config.worktreesDir, path, home) ??
-        config.worktreesDir;
-      for (const [position, sibling] of cargo.manifest.siblings.entries()) {
-        const root = cargo.move.roots[sibling.id];
-        if (placed[sibling.id] !== undefined || root === undefined) continue;
-        const index = position + 1;
-        const folder = `moved-${move.slice(0, 8)}${index === 1 ? "" : `-${index}`}`;
-        const worktreePath = path.join(parent, path.basename(root), folder);
-        if (yield* fileSystem.exists(worktreePath)) {
-          yield* git(root, ["worktree", "remove", "--force", worktreePath]).pipe(
-            Effect.provideService(VcsProcess.VcsProcess, processes),
-            Effect.ignore,
-          );
-        }
-        placed[sibling.id] = yield* checkouts
-          .apply({
-            repoRoot: root,
-            worktreePath,
-            handoffId: `${move}-${index}`,
-            bundlePath: "",
-            branch: sibling.branch,
-            tip: sibling.tip,
-            snapshot: sibling.snapshot,
-          })
-          .pipe(
-            Effect.tap(() => placeEnv(cargo, index, worktreePath)),
-            Effect.match({
-              onSuccess: ({ branch }) => ({ path: worktreePath, branch, reason: null }),
-              onFailure: (error) => ({ path: null, branch: null, reason: error.message }),
-            }),
-          );
-        yield* fileSystem.writeFileString(record, yield* encodePlaced(placed), { mode: 0o600 });
-      }
-      return placed;
-    });
-
-    const placeLooseFiles = Effect.fn("Arrival.placeLooseFiles")(function* (
-      cargo: Staging.Staged,
-      root: string,
-      move: string,
-    ) {
-      const aside = path.join(root, `.moved-${move.slice(0, 8)}`);
-      yield* fileSystem.makeDirectory(aside, { recursive: true });
-      yield* Cargo.unpack(cargo.archive, "folder", aside);
-      let leftAside = false;
-      for (const entry of yield* Cargo.walk(aside)) {
-        const incoming = path.join(aside, entry);
-        const present = path.join(root, entry);
-        if ((yield* fileSystem.lstat(incoming)).type === "Directory") continue;
-        const settled = Effect.gen(function* () {
-          if (Option.isNone(yield* Effect.option(fileSystem.lstat(present)))) {
-            yield* fileSystem.makeDirectory(path.dirname(present), { recursive: true });
-            yield* fileSystem.rename(incoming, present);
-            return true;
-          }
-          const mine = yield* fileSystem.readFile(present);
-          const theirs = yield* fileSystem.readFile(incoming);
-          return Buffer.compare(mine, theirs) === 0;
-        });
-        if (!(yield* settled.pipe(Effect.orElseSucceed(() => false)))) leftAside = true;
-        else yield* fileSystem.remove(incoming, { force: true });
-      }
-      if (leftAside) return aside;
-      yield* fileSystem.remove(aside, { recursive: true });
-      return null;
-    });
-
-    const adoptSession = Effect.fn("Arrival.adoptSession")(function* (
-      cargo: Staging.Staged,
-      threadId: ThreadId,
-      cwd: string,
-    ) {
-      const { session } = cargo.manifest;
-      if (session === null) return;
-      const { instanceId } = cargo.move;
-      const provider = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
-      if (provider === undefined) return;
-      const arrived = path.join(cargo.folder, "session");
-      yield* fileSystem.makeDirectory(arrived, { recursive: true, mode: 0o700 });
-      yield* Cargo.unpack(cargo.archive, "session", arrived, { secret: true });
-      const key = provider.continuation?.groupKey;
-      if (!(yield* Transcript.place(key, session.nativeId, cwd, arrived))) return;
-      const { driver } = provider;
-      yield* threadCommands.withLock(
-        threadId,
-        Effect.gen(function* () {
-          const { thread, providerThreads, runs } = yield* threads.getThreadRecords(threadId, [
-            "providerThreads",
-            "runs",
-          ]);
-          if (providerThreads.length > 0 || runs.length > 0) return;
-          const now = yield* DateTime.now;
-          const id = ProviderThreadId.make(`provider-thread:moved:${threadId}`);
-          const strong = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make(`peer-cargo:provider-thread:${threadId}`),
-                type: "provider-thread.updated",
-                threadId,
-                driver,
-                providerInstanceId: instanceId,
-                occurredAt: now,
-                payload: {
-                  id,
-                  driver,
-                  providerInstanceId: instanceId,
-                  providerSessionId: null,
-                  appThreadId: threadId,
-                  ownerNodeId: null,
-                  nativeThreadRef: strong(session.nativeId),
-                  nativeConversationHeadRef:
-                    session.headId === null ? null : strong(session.headId),
-                  nativeMetadata: session.metadata,
-                  status: "idle",
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              },
-              {
-                id: EventId.make(`peer-cargo:thread:${threadId}:session`),
-                type: "thread.metadata-updated",
-                threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: now,
-                payload: { ...thread, activeProviderThreadId: id, updatedAt: now },
-              },
-            ],
-          });
-        }),
-      );
-    });
-
-    const settleIn = Effect.fn("Arrival.settleIn")(function* (
-      cargo: Staging.Staged,
-      move: string,
-      shell: OrchestrationV2ThreadShell,
-    ) {
-      const { kind, projectId } = cargo.move;
-      const { from, packed, siblings, stayed, queued } = cargo.manifest;
-      const { workspaceRoot } = yield* projects
-        .getById(projectId)
-        .pipe(Effect.flatMap(Effect.fromOption));
-      const cwd = shell.worktreePath ?? workspaceRoot;
-      const placed = yield* quietly("siblings", placeSiblings(cargo, move), {});
-      const failed = siblings.flatMap(({ id, name }) =>
-        placed[id]?.path == null ? [`${name} (${placed[id]?.reason ?? "not applied"})`] : [],
-      );
-      let aside: string | null = null;
-      if (kind === "folder") {
-        const lost = "loose files (they could not be written here)";
-        aside = yield* placeLooseFiles(cargo, workspaceRoot, move).pipe(
-          Effect.catchCause(() => Effect.sync(() => (failed.push(lost), null))),
-        );
-      }
-      if (kind === "repository" && !(yield* placeEnv(cargo, 0, cwd))) {
-        failed.push("env files (they could not be written here)");
-      }
-      yield* quietly("session", adoptSession(cargo, shell.id, cwd), undefined);
-
-      const { label, platform } = yield* environment.getDescriptor;
-      const behind = [...stayed, ...failed];
-      const listed = behind.slice(0, 40).join(", ");
-      return [
-        `This thread moved from ${from.label} (${from.platform}) to ${label} (${platform.os}).`,
-        cwd === from.cwd
-          ? `Its folder is still ${cwd}.`
-          : `Its folder was ${from.cwd} and is now ${cwd}. Earlier messages name the old paths.`,
-        ...(packed.branch !== null && shell.branch === null
-          ? [
-              `The checkout sits on commit ${packed.tip.slice(0, 12)} without a branch, because ${packed.branch} is checked out elsewhere here or has other commits.`,
-            ]
-          : []),
-        ...siblings.flatMap(({ id, name }) => {
-          const one = placed[id];
-          return one?.path == null
-            ? []
-            : [`The work from ${name} is in ${one.path}${one.branch ? ` on ${one.branch}` : ""}.`];
-        }),
-        ...(aside === null
-          ? []
-          : [`Files that exist here with other contents were put in ${aside} instead.`]),
-        ...(listed === ""
-          ? []
-          : [
-              `Stayed on ${from.label}: ${listed}${behind.length > 40 ? ` and ${behind.length - 40} more` : ""}.`,
-            ]),
-        "Processes that were running there did not move.",
-        ...(queued.length === 0
-          ? []
-          : [`The user had already queued this:\n\n${queued.join("\n\n")}`]),
-      ].join("\n");
-    });
+    const services = yield* Effect.context<
+      | Berths.Berths
+      | EventSink.EventSinkV2
+      | FileSystem.FileSystem
+      | HandoffGit.HandoffGit
+      | Logbook.Logbook
+      | Path.Path
+      | ProjectService.ProjectService
+      | ProviderRegistry.ProviderRegistry
+      | ServerConfig.ServerConfig
+      | ServerEnvironment.ServerEnvironment
+      | ServerSettings.ServerSettingsService
+      | ThreadCommandExecutor.ThreadCommandExecutor
+      | ThreadManagement.ThreadManagementService
+      | VcsProcess.VcsProcess
+    >();
 
     const landingOn =
       (
@@ -418,27 +283,45 @@ const layerLanding = Layer.effect(
         const move = input.source.handoffId;
         const landing = Effect.gen(function* () {
           const cargo = yield* staging.staged(move);
-          if (cargo === null) return yield* stock.importThread(input);
-          if (input.linkOrigin?.sessionId !== cargo.move.sessionId) {
+          const landed = yield* staging
+            .landed(input.source, move)
+            .pipe(Effect.orElseSucceed(() => null));
+          const { continuationPrompt, workspace, linkOrigin, ...thread } = input;
+          const isTrusted = linkOrigin !== undefined && !linkOriginIsFenced(linkOrigin);
+          if (cargo === null) {
+            return landed !== null &&
+              isTrusted &&
+              landed.linkOrigin?.sessionId !== linkOrigin.sessionId
+              ? { threadId: landed.id, projectId: landed.projectId, created: false, runId: null }
+              : yield* stock.importThread(input);
+          }
+          if (landed === null && linkOrigin?.sessionId !== cargo.move.sessionId) {
             return yield* new ThreadImportService.ThreadImportOtherLinkError({
               threadId: input.source.threadId,
             });
           }
-          const { continuationPrompt, workspace, ...thread } = input;
           const arriving = {
             ...thread,
+            linkOrigin: landed?.linkOrigin ?? linkOrigin,
             modelSelection: { ...input.modelSelection, instanceId: cargo.move.instanceId },
             ...(workspace === undefined || cargo.move.kind === "folder" ? {} : { workspace }),
           };
-          const imported = yield* stock.importThread(arriving);
+          const imported = yield* stock
+            .importThread(arriving)
+            .pipe(
+              Effect.tapError((error) =>
+                isMcpFailure(error) && error.code !== "orchestration_error"
+                  ? staging.discard(move)
+                  : Effect.void,
+              ),
+            );
           const note = yield* quietly(
             "settle-in",
             threads.getThreadShell(imported.threadId).pipe(
               Effect.flatMap((shell) =>
                 shell === null ? Effect.succeed("") : settleIn(cargo, move, shell),
               ),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
+              Effect.provideContext(services),
             ),
             "",
           );
@@ -447,7 +330,18 @@ const layerLanding = Layer.effect(
               ? imported
               : yield* stock.importThread({
                   ...arriving,
-                  continuationPrompt: [note, continuationPrompt].filter(Boolean).join("\n\n"),
+                  continuationPrompt: [
+                    note.slice(
+                      0,
+                      Math.max(
+                        0,
+                        PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 2 - continuationPrompt.length,
+                      ),
+                    ),
+                    continuationPrompt,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n"),
                 });
           yield* staging.discard(move);
           return { ...continued, created: imported.created };

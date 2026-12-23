@@ -8,12 +8,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 
 import {
-  createThread,
+  asked,
   git,
+  heldTurns,
   idle,
   layerTestHost,
   type Machine,
@@ -22,51 +22,18 @@ import {
   modelSelection,
   move,
   projectAt,
+  promptTo,
   read,
+  running,
   send,
+  stagedOn,
   threadId,
+  threadsOn,
   until,
   write,
 } from "./Cargo.testkit.ts";
 
 const RUNNING = ["preparing", "starting", "running", "waiting", "queued"];
-
-const promptTo = (machine: Machine) =>
-  Effect.map(Ref.get(machine.turns), (turns) => turns.map(({ text }) => text).join("\n---\n"));
-
-const threadsOn = (machine: Machine) =>
-  Effect.map(machine.orchestrator.getShellSnapshot(), ({ threads }) => threads);
-
-const stagedOn = (machine: Machine) =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    return yield* fileSystem
-      .readDirectory(path.join(machine.state, "moves"))
-      .pipe(Effect.orElseSucceed(() => []));
-  });
-
-const asked = Effect.fnUntraced(function* (machine: Machine, project: string, folder?: string) {
-  yield* createThread(machine, project, folder);
-  yield* send(machine, "LAPTOP_QUESTION: why does the login test flake?");
-  yield* idle(machine, threadId);
-});
-
-const heldTurns = Effect.map(Queue.unbounded<void>(), (started) => ({
-  holdTurn: Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never)),
-  started: Queue.take(started),
-}));
-
-const running = Effect.fnUntraced(function* (
-  machine: Machine,
-  project: string,
-  started: Effect.Effect<void>,
-) {
-  yield* createThread(machine, project);
-  yield* send(machine, "LAPTOP_QUESTION: why does the login test flake?");
-  yield* started;
-  yield* until(machine, threadId, ({ runs }) => runs.some(({ status }) => status === "running"));
-});
 
 const expectOneCopy = Effect.fnUntraced(function* (from: Machine, to: Machine) {
   const left = yield* until(from, threadId, ({ thread }) => thread.handoff?.state === "departed");
@@ -122,7 +89,9 @@ it.live("a thread moves to a machine that has neither its project nor its env fi
     const prompt = yield* promptTo(box);
     expect(prompt).toContain("LAPTOP_QUESTION");
     expect(prompt).toContain(`Its folder was ${repo} and is now ${worktree}.`);
-    expect(prompt).toContain("Stayed on Laptop: trees/other thread [2].");
+    expect(prompt).toContain(
+      "Stayed on Laptop: worktrees trees/other thread [2]; ignored files: build/.",
+    );
     yield* expectOneCopy(laptop, box);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
@@ -158,7 +127,7 @@ it.live("work in a project's other repositories lands in worktrees of their own"
     const prompt = yield* promptTo(box);
     const apiTree = /The work from api is in (\S+) on fix\/api\./.exec(prompt)?.[1] ?? "";
     const webTree = /The work from web is in (\S+)\./.exec(prompt)?.[1] ?? "";
-    expect(prompt).toContain("Stayed on Laptop: docs.");
+    expect(prompt).toContain("Stayed on Laptop: docs (nothing unsent, on main).");
     expect(yield* git(apiTree, "log", "-1", "--format=%s")).toBe("unpushed api fix");
     expect(yield* read(path.join(apiTree, "draft.ts"))).toBe("export {};\n");
     expect(yield* read(path.join(apiTree, ".env"))).toBe("API_KEY=1\n");
@@ -358,7 +327,9 @@ it.live("a repository without a remote arrives as a project of its own", () =>
     const worktree = there.thread.worktreePath ?? "";
     expect(yield* read(path.join(worktree, "main.ts"))).toBe("export const a = 1;\n");
     expect(yield* fileSystem.exists(path.join(worktree, "try [1]"))).toBe(false);
-    expect(yield* promptTo(box)).toContain("Stayed on Laptop: try [1].");
+    expect(yield* promptTo(box)).toContain(
+      "Stayed on Laptop: try [1] (a repository without commits).",
+    );
     const project = path.join(box.projects, "tool-2");
     expect(yield* git(project, "log", "--format=%s", "main")).toBe("first");
     expect(yield* git(project, "status", "--porcelain")).toBe("");

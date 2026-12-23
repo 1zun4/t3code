@@ -9,6 +9,7 @@ import {
   CommandId,
   EnvironmentHttpApi,
   EventId,
+  type ManagedPolicySummary,
   MessageId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadProjection,
@@ -16,6 +17,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -27,6 +29,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -55,6 +58,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -82,6 +86,7 @@ import {
   layerEnvironmentAuth,
   layerLinkingEnvironment,
 } from "../PeerLinks.testkit.ts";
+import { CloneSilence } from "./Destination.ts";
 import * as Cargo from "./layer.ts";
 import * as Staging from "./Staging.ts";
 
@@ -212,8 +217,12 @@ const seedProjects = Effect.fnUntraced(function* (projects: ReadonlyArray<Projec
   );
 });
 
-const codexSignedIn = (home: string, signedIn = true): ServerProvider => ({
-  instanceId: modelSelection.instanceId,
+const codexSignedIn = (
+  home: string,
+  signedIn = true,
+  account: string = modelSelection.instanceId,
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(account),
   driver: ProviderDriverKind.make("codex"),
   continuation: { groupKey: `codex:home:${home}` },
   enabled: true,
@@ -227,14 +236,17 @@ const codexSignedIn = (home: string, signedIn = true): ServerProvider => ({
   skills: [],
 });
 
-const layerProviders = (providers: ReadonlyArray<ServerProvider>) =>
+const layerProviders = (
+  providers: Effect.Effect<ReadonlyArray<ServerProvider>>,
+  checked: ReadonlyArray<ServerProvider>,
+) =>
   Layer.effect(
     ProviderRegistry.ProviderRegistry,
     Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
       ProviderRegistry.ProviderRegistry.of({
         ...empty,
-        getProviders: Effect.succeed(providers),
-        refresh: () => Effect.succeed(providers),
+        getProviders: providers,
+        refresh: () => Effect.succeed(checked),
       }),
     ),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
@@ -245,6 +257,7 @@ const layerOrchestration = (
   projects: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn: Effect.Effect<void> | undefined,
+  settings: Parameters<typeof ServerSettings.layerTest>[0],
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -276,7 +289,7 @@ const layerOrchestration = (
     Layer.provideMerge(
       Layer.merge(
         layerOrchestrator,
-        ServerSettings.layerTest({ addProjectBaseDirectory: projects }),
+        ServerSettings.layerTest({ addProjectBaseDirectory: projects, ...settings }),
       ),
     ),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
@@ -292,6 +305,12 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly turns?: Ref.Ref<ReadonlyArray<CapturedTurn>>;
     readonly holdTurn?: Effect.Effect<void>;
     readonly signedIn?: boolean;
+    readonly signedInUntilChecked?: boolean;
+    readonly crashes?: Ref.Ref<boolean>;
+    readonly account?: string;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly policy?: Ref.Ref<ManagedPolicySummary | undefined>;
+    readonly cloneSilence?: Duration.Input;
     readonly cargo?: boolean;
     readonly freeDiskBytes?: number;
     readonly answerWithin?: Duration.Input;
@@ -311,7 +330,9 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
   );
   const core = yield* Layer.mergeAll(
     ThreadImportService.layer.pipe(
-      Layer.provideMerge(layerOrchestration(label, home, projects, turns, options.holdTurn)),
+      Layer.provideMerge(
+        layerOrchestration(label, home, projects, turns, options.holdTurn, options.settings),
+      ),
     ),
     VcsProcess.layer,
   ).pipe(
@@ -370,13 +391,30 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
   ).pipe(Layer.provide(FetchHttpClient.layer));
   const layerSupport = Layer.mergeAll(
     McpToolkitSupport.layerMcpToolkitSupport,
-    layerProviders([codexSignedIn(codexHome, options.signedIn)]),
+    layerProviders(
+      Effect.gen(function* () {
+        if (options.crashes !== undefined && (yield* Ref.get(options.crashes))) {
+          return yield* Effect.die("the machine is in trouble");
+        }
+        return [codexSignedIn(codexHome, options.signedIn, options.account)];
+      }),
+      [
+        codexSignedIn(
+          codexHome,
+          options.signedInUntilChecked === true ? false : options.signedIn,
+          options.account,
+        ),
+      ],
+    ),
     options.freeDiskBytes === undefined
       ? Layer.empty
       : Layer.succeed(FreeDiskBytes, () => Effect.succeed(options.freeDiskBytes ?? 0)),
     options.answerWithin === undefined
       ? Layer.empty
       : Layer.succeed(Staging.AnswerWithin, options.answerWithin),
+    options.cloneSilence === undefined
+      ? Layer.empty
+      : Layer.succeed(CloneSilence, options.cloneSilence),
   );
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
     Layer.provide(HandoffGit.layer),
@@ -394,6 +432,12 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
 
   const boot = Effect.fnUntraced(function* (port: number) {
     const running = yield* Scope.make();
+    const layerAdmission = Layer.succeedContext(
+      Context.add(auth, ServerSettings.ServerSettingsService, {
+        ...Context.get(core, ServerSettings.ServerSettingsService),
+        managedPolicy: options.policy === undefined ? undefined : yield* Ref.get(options.policy),
+      }),
+    );
     const layerUploads = Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(
       Layer.provide(layerCore),
     );
@@ -425,14 +469,14 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     ).pipe(
       Layer.provide(layerUploads),
       Layer.provide(layerEnvironment),
-      Layer.provide(Layer.succeedContext(auth)),
+      Layer.provide(layerAdmission),
     );
     const served = yield* HttpRouter.serve(layerRoutes, {
       disableListenLog: true,
       disableLogger: true,
     }).pipe(
       Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port })),
-      Layer.provide(Layer.succeedContext(auth)),
+      Layer.provide(layerAdmission),
       Layer.provide(layerCore),
       Layer.fresh,
       Layer.build,
@@ -453,6 +497,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     return {
       port: address.port,
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      forwarding: Context.get(here, PeerForwarding.PeerForwarding),
       stop: Scope.close(running, Exit.void),
     };
   });
@@ -477,7 +522,12 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     auth: pairing,
     orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     sink: Context.get(core, EventSink.EventSinkV2),
+    projectFolders: Context.get(core, ProjectStore.ProjectStoreV2)
+      .list()
+      .pipe(Effect.map((projects) => projects.map(({ workspaceRoot }) => workspaceRoot))),
     handoff: Effect.sync(() => current.handoff),
+    forwarding: Effect.sync(() => current.forwarding),
+    stop: Effect.suspend(() => current.stop),
     restart: Effect.gen(function* () {
       yield* current.stop;
       current = yield* boot(current.port);
@@ -521,14 +571,27 @@ export const idle = (machine: Machine, id: ThreadId) =>
 
 export const threadId = ThreadId.make("thread:login");
 
-export const send = (machine: Machine, text: string, queued = false) =>
+export const callerOn = ({ environmentId }: Machine): McpInvocationScope => ({
+  environmentId,
+  requestNamespace: "test",
+  thread: {
+    threadId,
+    providerSessionId: ProviderSessionId.make("test"),
+    providerInstanceId: modelSelection.instanceId,
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+});
+
+export const send = (machine: Machine, text: string, queued = false, id = threadId) =>
   machine.orchestrator.dispatch({
     type: "message.dispatch",
     createdBy: "user",
     creationSource: "web",
-    commandId: CommandId.make(`command:send:${text}`),
-    threadId,
-    messageId: MessageId.make(`message:${text}`),
+    commandId: CommandId.make(`command:send:${id}:${text}`),
+    threadId: id,
+    messageId: MessageId.make(`message:${id}:${text}`),
     text,
     attachments: [],
     dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
@@ -538,13 +601,14 @@ export const createThread = (
   machine: Machine,
   projectId: string,
   worktreePath: string | null = null,
+  id = threadId,
 ) =>
   machine.orchestrator.dispatch({
     type: "thread.create",
     createdBy: "user",
     creationSource: "web",
-    commandId: CommandId.make(`command:create:${threadId}`),
-    threadId,
+    commandId: CommandId.make(`command:create:${id}`),
+    threadId: id,
     projectId: ProjectId.make(projectId),
     title: "Flaky login test",
     modelSelection,
@@ -561,3 +625,66 @@ export const move = Effect.fnUntraced(function* (from: Machine, to: Machine, id 
   const there = yield* idle(to, moved.threadId);
   return { there, id: moved.threadId };
 });
+
+export const refusal = Effect.fnUntraced(function* (from: Machine, to: Machine, id = threadId) {
+  const handoff = yield* from.handoff;
+  const target = { threadId: id, environmentId: to.environmentId };
+  return (yield* Effect.flip(handoff.start(target))).message;
+});
+
+export const asked = Effect.fnUntraced(function* (
+  machine: Machine,
+  project: string,
+  folder: string | null = null,
+  id = threadId,
+) {
+  yield* createThread(machine, project, folder, id);
+  yield* send(machine, "LAPTOP_QUESTION: why does the login test flake?", false, id);
+  yield* idle(machine, id);
+});
+
+export const heldTurns = Effect.map(Queue.unbounded<void>(), (started) => ({
+  holdTurn: Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never)),
+  started: Queue.take(started),
+}));
+
+export const running = Effect.fnUntraced(function* (
+  machine: Machine,
+  project: string,
+  started: Effect.Effect<void>,
+) {
+  yield* createThread(machine, project);
+  yield* send(machine, "LAPTOP_QUESTION: why does the login test flake?");
+  yield* started;
+  yield* until(machine, threadId, ({ runs }) => runs.some(({ status }) => status === "running"));
+});
+
+export const promptTo = (machine: Machine) =>
+  Effect.map(Ref.get(machine.turns), (turns) => turns.map(({ text }) => text).join("\n---\n"));
+
+export const noteOn = (machine: Machine) =>
+  Effect.map(Ref.get(machine.turns), (turns) => {
+    const text = turns.at(-1)?.text ?? "";
+    return text.slice(Math.max(0, text.lastIndexOf("This thread moved from")));
+  });
+
+export const treeOf = (note: string, name: string) =>
+  new RegExp(`The work from ${name} is in (\\S+?)(?: on (\\S+?))?\\.(?:\\s|$)`).exec(note)?.[1] ??
+  "";
+
+export const threadsOn = (machine: Machine) =>
+  Effect.map(machine.orchestrator.getShellSnapshot(), ({ threads }) => threads);
+
+export const stagedOn = (machine: Machine) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return yield* fileSystem
+      .readDirectory(path.join(machine.state, "moves"))
+      .pipe(Effect.orElseSucceed(() => []));
+  });
+
+export const rolloutOf = (id = threadId) =>
+  `sessions/2026/12/01/rollout-2026-12-01T00-00-00-codex:${id}.jsonl`;
+export const said = (...texts: ReadonlyArray<string>) =>
+  texts.map((text) => `${JSON.stringify({ type: "response_item", text })}\n`).join("");

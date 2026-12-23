@@ -82,18 +82,24 @@ export const place = Effect.fn("Transcript.place")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const [, provider, home] = HOME.exec(continuationKey ?? "") ?? [];
-  if (home === undefined) return false;
+  if (home === undefined) return null;
   const project = (yield* fileSystem.realPath(cwd)).replace(/[^a-zA-Z0-9]/g, "-");
   const target =
     provider === "claude"
       ? path.join(home, "projects", project.length > 200 ? `moved-${nativeId}` : project)
       : path.join(home, "sessions");
 
+  const isItsOwn = (entry: string) =>
+    provider === "claude"
+      ? entry === `${nativeId}.jsonl` || entry.startsWith(`${nativeId}/`)
+      : path.basename(entry).startsWith("rollout-");
+
   const writes: Array<string> = [];
+  const kept: Array<string> = [];
   let arrivals = 0;
   for (const entry of yield* walk(arrived)) {
     const incoming = path.join(arrived, entry);
-    if ((yield* fileSystem.stat(incoming)).type !== "File") continue;
+    if (!isItsOwn(entry) || (yield* fileSystem.stat(incoming)).type !== "File") continue;
     arrivals++;
     const present = path.join(target, entry);
     if ((yield* fileSystem.exists(present)) && entry.endsWith(".jsonl")) {
@@ -102,8 +108,13 @@ export const place = Effect.fn("Transcript.place")(function* (
         fileSystem.readFileString(incoming),
       ]);
       if (lacks(mine, theirs)) {
-        if (lacks(theirs, mine)) return false;
-        continue;
+        if (!lacks(theirs, mine)) continue;
+        const aside = path.join(
+          path.dirname(present),
+          `before-move.${path.basename(present)}.kept`,
+        );
+        yield* fileSystem.rename(present, aside);
+        kept.push(aside);
       }
     }
     writes.push(entry);
@@ -116,5 +127,25 @@ export const place = Effect.fn("Transcript.place")(function* (
     yield* fileSystem.chmod(part, 0o600);
     yield* fileSystem.rename(part, present);
   }
-  return arrivals > 0;
+  return arrivals > 0 ? { kept } : null;
+});
+
+const asWritten = (text: string) => JSON.stringify(text.trim().slice(0, 400)).slice(1, -1);
+
+export const holds = Effect.fn("Transcript.holds")(function* (
+  files: ReadonlyArray<string>,
+  text: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const written = asWritten(text);
+  for (const file of files) {
+    const found = yield* fileSystem.stream(file).pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.filter((line) => line.includes(written)),
+      Stream.runHead,
+    );
+    if (Option.isSome(found)) return true;
+  }
+  return false;
 });

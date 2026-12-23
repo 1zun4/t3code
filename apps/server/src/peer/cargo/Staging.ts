@@ -38,6 +38,7 @@ const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const Move = Schema.Struct({
   sessionId: Schema.String,
+  source: Cargo.Order.fields.source,
   kind: Cargo.Order.fields.kind,
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
@@ -200,6 +201,7 @@ const make = Effect.gen(function* () {
           yield* fileSystem.makeDirectory(root, { recursive: true, mode: 0o700 });
           const json = yield* encodeMove({
             sessionId,
+            source: order.source,
             kind: order.kind,
             projectId,
             instanceId,

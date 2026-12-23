@@ -11,7 +11,10 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  PullRequestWatchUntil,
   ThreadId,
+  ThreadPullRequestKey,
+  ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,6 +26,8 @@ import * as Tar from "tar";
 export const ROUTE = "/api/peer/cargo";
 export const MAX_BYTES = 2 * 1024 ** 3;
 export const PART_BYTES = 16 * 1024 ** 2;
+
+export const ASIDE = ".moved-from-";
 
 export const ENV_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 
@@ -39,9 +44,18 @@ export const chosenProject = (projectId: ProjectId | undefined) =>
 export const MoveId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
 const FileName = Schema.String.check(Schema.isPattern(/^(?!\.{1,2}$)[^/\\\0]{1,255}$/));
 const InnerPath = Schema.String.check(
-  Schema.isPattern(/^(?!\/)(?!(?:.*\/)?\.{1,2}(?:\/|$))[^\\\0]{1,4096}$/),
+  Schema.isPattern(/^(?!\/)(?!(?:[^]*\/)?\.{1,2}(?:\/|$))[^\\\0]{1,4096}$/),
 );
 const Commit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/));
+
+export const Counterpart = Schema.Struct({
+  path: Schema.String,
+  checkout: Schema.NullOr(
+    Schema.Struct({ branch: Schema.NullOr(Schema.String), tip: Commit, tree: Commit }),
+  ),
+  files: Schema.Record(Schema.String, Schema.String),
+});
+export const Counterparts = Schema.Record(Schema.String, Counterpart);
 
 const Origin = {
   key: Schema.NullOr(Schema.String),
@@ -52,7 +66,10 @@ const Origin = {
 export const Repository = Schema.Struct({
   id: Schema.String,
   name: FileName,
+  title: Schema.String,
   within: Schema.NullOr(InnerPath),
+  worktreeOf: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
   ...Origin,
 });
 
@@ -99,15 +116,24 @@ export const Answer = Schema.Union([
   }),
 ]);
 
+export const Checkout = Schema.Struct({
+  path: Schema.String,
+  branch: Packed.fields.branch,
+  attached: Schema.Boolean,
+  tip: Commit,
+  snapshot: Commit,
+  counterparts: Counterparts,
+});
+
 export const Manifest = Schema.Struct({
   packed: Packed,
+  checkout: Checkout,
   siblings: Schema.Array(
     Schema.Struct({
-      id: Schema.String,
-      name: FileName,
-      branch: Packed.fields.branch,
-      tip: Commit,
-      snapshot: Commit,
+      ...Checkout.fields,
+      title: Schema.String,
+      within: Repository.fields.within,
+      lfs: Schema.Boolean,
     }),
   ),
   session: Schema.NullOr(
@@ -120,7 +146,28 @@ export const Manifest = Schema.Struct({
   title: Schema.String,
   from: Schema.Struct({ label: Schema.String, platform: Schema.String, cwd: Schema.String }),
   stayed: Schema.Array(Schema.String),
-  queued: Schema.Array(Schema.String),
+  stopped: Schema.Array(Schema.String),
+  subagents: Schema.Array(Schema.String),
+  waiting: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["unread", "queued", "notice"]),
+      text: Schema.String,
+      files: Schema.Array(Schema.Struct({ name: Schema.String, stored: FileName })),
+    }),
+  ),
+  pullRequests: Schema.Array(
+    Schema.Struct({
+      ...ThreadPullRequestKey.fields,
+      url: TrimmedNonEmptyString,
+      source: ThreadPullRequestLinkSource,
+      watch: Schema.NullOr(
+        Schema.Struct({
+          until: PullRequestWatchUntil,
+          checksPending: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
+    }),
+  ),
 });
 
 export class CargoArchiveError extends Schema.TaggedError<CargoArchiveError>()(
@@ -134,14 +181,12 @@ export class CargoArchiveError extends Schema.TaggedError<CargoArchiveError>()(
   }
 }
 
+const codeOf = (cause: unknown) => (cause as NodeJS.ErrnoException).code ?? "unknown";
+
 const attempt = <A>(operation: CargoArchiveError["operation"], run: () => Promise<A>) =>
   Effect.tryPromise({
     try: run,
-    catch: (cause) =>
-      new CargoArchiveError({
-        operation,
-        code: (cause as NodeJS.ErrnoException).code ?? "unknown",
-      }),
+    catch: (cause) => new CargoArchiveError({ operation, code: codeOf(cause) }),
   });
 const unsafe = new CargoArchiveError({ operation: "open", code: "unsafe" });
 
@@ -187,28 +232,75 @@ export const pack = Effect.fn("Cargo.pack")(function* (
   paths: ReadonlyArray<string>,
   room = Number.POSITIVE_INFINITY,
 ) {
-  const stayed: Array<string> = [];
-  if (paths.length === 0) return stayed;
-  let bytes = 0;
-  const filter: Tar.TarOptionsWithAliases["filter"] = (entry, stat) => {
-    if (!("isFile" in stat)) return false;
-    stat.nlink = 1;
-    stat.mode &= ~0o7000;
-    if (stat.isDirectory()) return true;
-    const fits =
-      !entry.includes("\\") &&
-      bytes + stat.size <= room &&
-      (stat.isFile() ||
-        (stat.isSymbolicLink() && isInside(entry, NodeFS.readlinkSync(NodePath.join(cwd, entry)))));
-    if (fits) bytes += stat.size;
-    else stayed.push(entry.replace(/^\.\//, ""));
-    return fits;
-  };
-  yield* attempt("pack", () =>
-    Tar.replace(
-      { cwd, file, prefix, noDirRecurse: true, portable: true, strict: true, filter },
-      paths.map((entry) => `./${entry}`),
-    ),
+  const fileSystem = yield* FileSystem.FileSystem;
+  const isFirst = !(yield* fileSystem.exists(file));
+  const follow = prefix.startsWith("env/");
+  let stayed: Array<string> = [];
+  yield* attempt("pack", async () => {
+    stayed = [];
+    if (isFirst) await NodeFS.promises.rm(file, { force: true });
+    let bytes = 0;
+    const isReadable = (target: string) => {
+      try {
+        NodeFS.accessSync(target, NodeFS.constants.R_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const statCache = new Map<string, NodeFS.Stats>();
+    const present = await Promise.all(
+      paths.map(async (entry) => {
+        const target = NodePath.resolve(cwd, entry);
+        try {
+          const stat = await NodeFS.promises[follow ? "stat" : "lstat"](target);
+          statCache.set(target, stat);
+          return [`./${entry}`];
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") stayed.push(entry);
+          return [];
+        }
+      }),
+    ).then((entries) => entries.flat());
+    if (present.length === 0) return;
+    const filter: Tar.TarOptionsWithAliases["filter"] = (entry, stat) => {
+      if (!("isFile" in stat)) return false;
+      stat.nlink = 1;
+      stat.mode &= ~0o7000;
+      if (stat.isDirectory()) return true;
+      const target = NodePath.join(cwd, entry);
+      const fits =
+        !entry.includes("\\") &&
+        bytes + stat.size <= room &&
+        ((stat.isFile() && isReadable(target)) ||
+          (stat.isSymbolicLink() &&
+            prefix === "folder" &&
+            isInside(entry, NodeFS.readlinkSync(target))));
+      if (fits) bytes += stat.size;
+      else if (NodeFS.existsSync(target) || stat.isSymbolicLink()) {
+        stayed.push(entry.replace(/^\.\//, ""));
+      }
+      return fits;
+    };
+    await Tar.replace(
+      {
+        cwd,
+        file,
+        prefix,
+        filter,
+        follow,
+        statCache,
+        noDirRecurse: true,
+        portable: true,
+        strict: true,
+      },
+      present,
+    );
+  }).pipe(
+    Effect.retry({
+      times: 5,
+      while: ({ code }) => isFirst && (code === "ENOENT" || code === "EOF"),
+    }),
   );
   return stayed;
 });
@@ -256,7 +348,7 @@ export const open = Effect.fn("Cargo.open")(function* (file: string, cwd: string
             isInside(name, entry.linkpath ?? "/", top)));
       refused ||=
         !plain ||
-        !["bundle", "folder", "env", "session"].includes(top) ||
+        !["bundle", "folder", "env", "session", "attachments"].includes(top) ||
         rest.length === 0 ||
         rest.some((part) => ["", ".", ".."].includes(part) || part.includes("\\"));
       return !refused && top === "bundle";
