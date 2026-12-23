@@ -1114,6 +1114,39 @@ it("leaves a deleted thread's link when the environment has no other threads", a
   expect(await leftDeletedThread).toBe("/");
 });
 
+it("the panel fills a phone's screen and stays beside the chat in a narrow desktop window", async () => {
+  await import("~/index.css");
+  const thread = threadWithHistory("thread-panel", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(390, 844);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "files"));
+  const panel = page.getByRole("dialog", { name: "Workspace panel" });
+  const maximize = panel.getByRole("button", { name: "Maximize panel" });
+  await expect.element(maximize).toBeVisible();
+  expect(panel.element().getBoundingClientRect().width).toBeLessThan(390);
+
+  const touch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await touch(true);
+  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+
+  await expect.element(maximize).not.toBeInTheDocument();
+  const { left, right } = panel.element().getBoundingClientRect();
+  expect(left).toBeLessThanOrEqual(0);
+  expect(right).toBe(390);
+});
+
 it("a delegated thread names its source by the environment's current name in both places", async () => {
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
