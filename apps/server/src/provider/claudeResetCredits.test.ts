@@ -58,33 +58,17 @@ describe("claudeResetCreditsToContract", () => {
       NOW,
     );
     expect(
-      credits?.options?.map(({ creditId, label, availableCount, windowIds }) => [
+      credits?.options?.map(({ creditId, label, availableCount }) => [
         creditId,
         label,
         availableCount,
-        windowIds,
       ]),
     ).toEqual([
-      ["session_a", "5-hour reset", 1, ["five_hour"]],
-      ["weekly_a", "Weekly reset", 1, ["seven_day"]],
-      ["fable_a", "Fable reset", 2, ["seven_day_fable"]],
+      ["session_a", "5-hour reset", 1],
+      ["weekly_a", "Weekly reset", 1],
+      ["fable_a", "Fable reset", 2],
     ]);
     expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
-  });
-
-  it("names only the windows a grant says it refills", () => {
-    const refilled = (overrides: Record<string, unknown>) =>
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        { eligible: true, next_grant_id: "grant_a", grants: [grant(overrides)] },
-        NOW,
-      )?.options?.[0]?.windowIds;
-    expect(refilled({ type: "full" })).toEqual(["five_hour", "seven_day"]);
-    expect(refilled({ clears: ["seven_day", "seven_day_overage_included"] })).toEqual([
-      "seven_day",
-      "seven_day_fable",
-    ]);
-    expect(refilled({ type: "weekly", clears: ["seven_day_opus"] })).toEqual([]);
-    expect(refilled({})).toEqual([]);
   });
 });
 

@@ -51,13 +51,8 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
-      const move = pool ? yield* pool.moveLimited(thread) : null;
-      if (move === "later") {
-        acted = true;
-        break;
-      }
       const command =
-        move ??
+        (pool && (yield* pool.moveLimited(thread))) ??
         limitRecoveryCommand(
           thread,
           preferences.autoResumeLimitedThreads,
