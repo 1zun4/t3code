@@ -857,6 +857,34 @@ it.live("a lost import reply still ends with one copy, even with the checkout go
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a move goes on when the app that started it disconnects", () =>
+  Effect.gen(function* () {
+    const { root, projects, expectWork } = yield* makeUnpushed;
+    const reached = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects,
+      onRequest: ({ method }) =>
+        method === "PUT"
+          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+          : Effect.void,
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const handoff = yield* laptop.handoff;
+    const client = yield* Effect.forkChild(
+      handoff.start({ threadId, environmentId: box.environmentId }),
+    );
+    yield* Deferred.await(reached);
+    yield* Fiber.interrupt(client);
+    yield* Deferred.succeed(resume, undefined);
+    const there = yield* expectOneCopy(laptop, box);
+    yield* expectWork(box, there.thread.worktreePath);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("the target restarting between upload and import loses nothing", () =>
   Effect.gen(function* () {
     const { root, projects, expectWork } = yield* makeUnpushed;
