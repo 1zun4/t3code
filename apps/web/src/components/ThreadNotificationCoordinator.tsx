@@ -46,6 +46,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
+import { leavesAlertToPush, showThreadNotification } from "../webPush";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -212,6 +213,7 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    if (status !== "request" && leavesAlertToPush(registry, environmentId)) return;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -297,6 +299,18 @@ export function startThreadNotifications(
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
+      pending.get(tag)?.notification.close();
+      pending.delete(tag);
+      void showThreadNotification(threadRef, title, {
+        body: thread.title,
+        tag,
+        silent: true,
+      }).then(
+        (notification) => {
+          if (notification) trackNotification(environmentId, thread, notification);
+        },
+        () => undefined,
+      );
     }
   };
 
