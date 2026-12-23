@@ -8890,6 +8890,8 @@
     ["error"],
     " Aparecerá en la barra lateral cuando este cliente se ponga al día."
   ],
+  "6d2604968e1fc6e1": ["No se pudo abrir el hilo en ", ["machine"]],
+  "0e06d9c1d407bd3d": ["Abierto en ", ["machine"]],
   "d2c9a067a5175e4c": "T3 Code no pudo añadir el proyecto.",
   "fb68ae7ea4686b5e": "Conecta el entorno seleccionado y vuelve a intentarlo.",
   "12c17fc60b42a941": ["Conecta ", ["environment"], " y vuelve a intentarlo."],
@@ -10780,6 +10782,14 @@
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
+  "ad5d56bcdb24eb6b": ["Puede estar ejecutándose en ", ["machine"]],
+  "1bad827e3f58d777": [
+    "Es posible que ",
+    ["machine"],
+    " haya continuado este hilo después de apagarse este equipo. Se aclarará cuando ",
+    ["machine"],
+    " responda; envía un mensaje para continuar aquí."
+  ],
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "99203222db28dd1c": "Esta copia es de solo lectura.",
@@ -17246,6 +17256,7 @@
   "fe2704928c9f0189": "Olvidar",
   "01e73558dca53712": "Acceso",
   "cc77db78ab83646f": "Estado",
+  "a0e673172f0a85a2": "Servidor principal",
   "58e23eb01b2ad23a": "Caduca",
   "e39e295ef3422539": "Direcciones",
   "cad025754d337625": "Vinculado",
@@ -17414,6 +17425,28 @@
   "9eae463720500113": "Guardado en el servidor.",
   "b6e27ab2537ef874": "Crear uno",
   "6d8e4ebc889bace9": "Añadir cuenta",
+  "b530a9237cb6df05": ["Hilos guardados en ", ["machine"]],
+  "d527aa73d5f6e078": ["Ausente desde ", ["time"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " hilo"], "many": [["count"], " hilos"], "other": [["count"], " hilos"] }
+    ]
+  ],
+  "7a21c0745218db89": ["Abrir sus hilos (", ["count"], ")"],
+  "93cf5e7512939b8f": ["Hilos de ", ["machine"]],
+  "5984fc4e31fadb49": [
+    "Abre la copia en ",
+    ["machine"],
+    ". Continúa allí cuando escribes en ella."
+  ],
+  "5576fbfe6ee82d77": "Cargando hilos…",
+  "2cd76da715a088a8": "Prueba con otro título o proyecto.",
+  "3553f50660917b75": ["Última actividad ", ["time"]],
+  "d8d3806b6b4f443d": "Ya abierto",
+  "79fab79ee741061f": ["Copiado ", ["time"], ", sus archivos ", ["files"]],
+  "4e7167f3773090ce": ["Copiado ", ["time"]],
   "efcff280a5c896b4": "Borrar todas las condiciones",
   "f9acaf4dcbd2ad74": "Quitar condición",
   "5e4f65d543e41b85": "Quitar grupo y sus condiciones",
@@ -17770,6 +17803,26 @@
   "e23483a27292247a": "T3 Code se reiniciará y volverá a ejecutar un servidor en este equipo.",
   "ad4c0dc7cb149010": "Reiniciar y desactivar",
   "6cf55bab5d92fa90": "Reiniciar y activar",
+  "e0eacc771a6adb40": [
+    "¿Dejar de usar ",
+    ["server"],
+    " como servidor principal? ",
+    ["server"],
+    " elimina sus copias de los hilos de ",
+    ["machine"],
+    "."
+  ],
+  "ab2d839556b6b302": [
+    "¿Usar ",
+    ["server"],
+    " como servidor principal? Guarda una copia de todos los hilos de ",
+    ["machine"],
+    ", con los archivos de los recientes, incluidos los cambios sin confirmar y los archivos .env. Cuando ",
+    ["machine"],
+    " se apaga, los hilos en ejecución continúan en ",
+    ["server"],
+    " tras tres minutos."
+  ],
   "46d479d1b152442f": [["server"], " guardado"],
   "d4a54e392cc7b9aa": [["server"], " añadido"],
   "f59c4eab59b5c8dd": "Añadir un servidor MCP",
@@ -18668,6 +18721,23 @@
   "9e36adf4dc5897ed": "Apagar",
   "257f2edb4e1d924d": "Encender",
   "587680cf8c576047": ["Más acciones para ", ["label"]],
+  "671234f2277096ae": "Dejar de usar como servidor principal",
+  "3a098d86b7f6c820": "Usar como servidor principal",
+  "d3efaf1ffad35073": ["Servidor principal: ", ["machine"]],
+  "40daf3c3952a7c62": "No está vinculado, así que no se copia nada allí.",
+  "40bcc8bced15ae69": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Queda ", ["count"], " hilo por copiar"],
+        "many": ["Quedan ", ["count"], " hilos por copiar"],
+        "other": ["Quedan ", ["count"], " hilos por copiar"]
+      }
+    ]
+  ],
+  "08ea302a4269c62b": "Aún no se ha copiado nada",
+  "0847ac1506f9e201": ["Todo copiado ", ["time"]],
   "72d9ee76f49fdc3f": "Ocultar rutas",
   "ef20582ba8216c2d": "Quitar de este dispositivo…",
   "aaa7548f8f1caed4": [
@@ -21391,6 +21461,7 @@
   "f3ad6fb1c4a347e5": "localhost loopback reenvío de puertos abrir en este dispositivo pestañas navegador transmitir seguridad port forwarding",
   "c9830652a255727f": "conexiones servidor backend local remoto acceso administrativo permisos ámbito enlaces de emparejamiento código qr clientes autorizados sesiones revocar endpoint",
   "7a08bf5ecf7df3eb": "vincular par otra máquina vps agentes trabajar allí traspaso código de emparejamiento",
+  "b2bedf81a191dae0": "servidor principal guardar copias de hilos máquina sin conexión apagar",
   "e20f0878193be8ee": "añadir emparejar backend host código ssh config agente túnel guardado t3 connect",
   "4bfcc5874edbfbc4": "Equilibrio de carga",
   "71d313d6073a3f20": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",

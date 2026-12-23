@@ -41,6 +41,7 @@ import {
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { MainServerMenu, UnlinkedMainServer, useCopying } from "./MainServerSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -832,6 +833,12 @@ function NodeDetails({
         />
         {linkedFrom}
       </div>
+      {loaded ? (
+        <UnlinkedMainServer
+          environmentId={node.environmentId}
+          linkedIds={out.map((edge) => edge.link.environmentId)}
+        />
+      ) : null}
     </>
   );
 }
@@ -858,6 +865,7 @@ function LinkDetails({
     peerLinkEnvironment.unlink.permissionAtom(edge.sourceEnvironmentId),
   );
   const { busy, forget } = useForgetPeerLink(edge.sourceEnvironmentId, link);
+  const copying = useCopying(edge.sourceEnvironmentId, link);
   const access = accessConfig[link.access];
   const when = (value: DateTime.Utc) =>
     formatAccessTimestamp(DateTime.formatIso(value), timestampFormat);
@@ -904,6 +912,7 @@ function LinkDetails({
               {busy ? gt`Forgetting…` : gt`Forget`}
             </Button>
           ) : null}
+          <MainServerMenu environmentId={edge.sourceEnvironmentId} link={link} />
         </div>
       </div>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
@@ -925,6 +934,14 @@ function LinkDetails({
           <HealthGlyph health={health} />
           {peerLinkStatusText(health, gt)}
         </dd>
+        {copying ? (
+          <>
+            <dt className={term}>{gt`Main server`}</dt>
+            <dd className={copying.failed ? "text-destructive" : "text-foreground"}>
+              {copying.text}
+            </dd>
+          </>
+        ) : null}
         <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>
         <dt className={term}>{gt`Addresses`}</dt>
