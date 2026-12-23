@@ -529,6 +529,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
+    id: "sidebar-meters",
+    title: msg("Usage and machines"),
+    to: "/settings/general",
+    searchTerms: [msg("hide show sidebar limits quota accounts cpu memory disk load resources")],
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",
