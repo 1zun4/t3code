@@ -64,6 +64,7 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
@@ -71,6 +72,7 @@ import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
+import { withSecretReferences } from "../mcp/mcpSecretReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -553,6 +555,29 @@ export const layerWithOptions = (
         }
         return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
       });
+      const secretResolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+      const withReferences = Effect.fn("ProviderSessionManagerV2.withReferences")(function* (
+        threadId: ThreadId,
+        configured: McpProviderSessionTools,
+      ) {
+        const tools = yield* withEnvironmentReferences(threadId, configured);
+        if (Option.isNone(secretResolver)) return tools;
+        const filled = yield* withSecretReferences(secretResolver.value, tools.servers);
+        const missing = filled.flatMap(({ server, unreadable }) =>
+          unreadable.map((name) => `${server.name} ${name}`),
+        );
+        if (missing.length > 0) {
+          yield* Effect.logWarning("Left out MCP servers whose secrets couldn't be read.", {
+            threadId,
+            missing,
+          });
+        }
+        return agentTools(
+          filled.flatMap(({ server, unreadable }) => (unreadable.length === 0 ? [server] : [])),
+          tools.disabledSkills,
+          tools.disabledAgentMcpServers,
+        );
+      });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -636,7 +661,7 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
+                  tools: yield* withReferences(
                     threadId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
@@ -647,7 +672,7 @@ export const layerWithOptions = (
               mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
+              tools: yield* withReferences(
                 threadId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
               ),

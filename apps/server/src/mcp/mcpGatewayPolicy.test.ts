@@ -1,9 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, McpServerName } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  McpServerName,
+  SecretProviderId,
+  type SecretReference,
+} from "@t3tools/contracts";
 
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 
-const settingsWith = (url: string, authorization: string) => ({
+const settingsWith = (url: string, authorization: string, secret?: SecretReference) => ({
   ...DEFAULT_SERVER_SETTINGS,
   mcpGatewayEnabled: true,
   mcpServers: {
@@ -12,7 +17,14 @@ const settingsWith = (url: string, authorization: string) => ({
       transport: {
         type: "http" as const,
         url,
-        headers: [{ name: "Authorization", value: authorization, sensitive: true }],
+        headers: [
+          {
+            name: "Authorization",
+            value: authorization,
+            sensitive: true,
+            ...(secret && { secret }),
+          },
+        ],
       },
     },
   },
@@ -43,4 +55,19 @@ it("allows a route whose config is the configured one with its references expand
   assert.isFalse(
     gatewayStillAllows(settingsWith("${NOTES_URL}", "Token ${TOKEN}"), thread, routed),
   );
+});
+
+it("allows a route whose header was read from the secret its settings name", () => {
+  const secret = { provider: SecretProviderId.make("work"), reference: "op://Work/Notes/token" };
+  const [header] = routed.transport.headers;
+  const filled = { ...routed.transport, headers: [{ ...header!, secret }] };
+  const allows = (named: SecretReference | undefined) =>
+    gatewayStillAllows(
+      settingsWith("https://notes.example/mcp", "", named),
+      { projectId: null },
+      { ...routed, transport: filled },
+    );
+  assert.isTrue(allows(secret));
+  assert.isFalse(allows({ ...secret, reference: "op://Work/Notes/other" }));
+  assert.isFalse(allows(undefined));
 });

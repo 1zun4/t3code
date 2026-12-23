@@ -5,12 +5,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient } from "effect/http";
 
+import { layerVault, vaultReference } from "../../testkit/SecretVault.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -47,6 +49,7 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          readonly basicClients: Array<string>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
@@ -56,6 +59,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          const basicClients: Array<string> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -110,6 +114,8 @@ const oauthServer = (
                   basic: (request.headers.authorization ?? "").startsWith("Basic "),
                   secretInBody: form.has("client_secret"),
                 });
+                const [, client = ""] = (request.headers.authorization ?? "").split("Basic ");
+                basicClients.push(Buffer.from(client, "base64").toString());
                 if (options.tokenError !== undefined) {
                   return json(400, { error: options.tokenError });
                 }
@@ -132,6 +138,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            basicClients,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -157,8 +164,10 @@ const approve = (authorizationUrl: string) => {
   return callback;
 };
 
+const vault = new Map<string, string>();
 const layer = McpClientOAuth.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(layerVault(vault)),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
@@ -251,6 +260,46 @@ it.effect("sends a configured client secret only to the sign-in server settings 
     assert.isUndefined(yield* oauth.accessToken(confidential("https://accounts.example")));
     assert.isUndefined(yield* oauth.accessToken(confidential()));
     assert.deepStrictEqual(elsewhere.grants, ["authorization_code"]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("reads a client secret from its provider when it is sent, and never goes without", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const elsewhere = yield* oauthServer({ authorizationServer: mock.base });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const resolver = yield* SecretResolver.SecretResolver;
+    const server = (url: string): ResolvedMcpServer => ({
+      name: "mail",
+      transport: {
+        type: "http",
+        url,
+        headers: [],
+        oauth: {
+          clientId: "mine",
+          clientSecret: { value: "", sensitive: true, secret: vaultReference("mail-client") },
+        },
+      },
+    });
+    const mail = server(mock.url);
+    assert.isTrue((yield* Effect.flip(oauth.start(server(elsewhere.url)))).untrusted);
+    const locked = yield* Effect.flip(oauth.start(mail));
+    assert.isTrue(locked.secretUnreadable);
+    assert.include(locked.detail, '"Work"');
+
+    vault.set("mail-client", "from-the-vault");
+    yield* oauth.complete(mail, approve((yield* oauth.start(mail)).authorizationUrl).toString());
+    assert.deepStrictEqual(mock.basicClients, ["mine:from-the-vault"]);
+
+    vault.delete("mail-client");
+    yield* resolver.invalidate();
+    assert.strictEqual(yield* oauth.accessToken(mail), "first");
+    assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+
+    vault.set("mail-client", "rotated");
+    yield* resolver.invalidate();
+    assert.strictEqual(yield* oauth.accessToken(mail), "second");
+    assert.deepStrictEqual(mock.basicClients, ["mine:from-the-vault", "mine:rotated"]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

@@ -3,6 +3,7 @@ import {
   CloudSpeechProvider,
   EasDeviceHostConfig,
   isSecretReference,
+  type McpServerTransport,
   secretReferencesInSettings,
   type ServerSettings,
   SimlockDeviceHostConfig,
@@ -26,6 +27,8 @@ type SecretUseSettings = Pick<
   | "easDeviceHosts"
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
+  | "mcpServers"
+  | "projectSettingsOverrides"
 >;
 
 interface SecretProviderUse {
@@ -62,6 +65,27 @@ export function secretProviderUses(
           : [],
     );
   };
+
+  const mcpUses = (
+    ownerId: string,
+    servers: Readonly<Record<string, { readonly transport?: McpServerTransport }>> = {},
+  ) =>
+    Object.entries(servers).flatMap(([server, { transport }]) => {
+      if (transport === undefined) return [];
+      const variables = transport.type === "stdio" ? transport.env : transport.headers;
+      const oauth = transport.type === "http" ? transport.oauth?.clientSecret : undefined;
+      return [
+        ...variables,
+        {
+          name: resolve(msg({ context: "OAuth client of an MCP server" })`Client secret`),
+          secret: oauth?.secret,
+        },
+      ].flatMap(({ name, secret }) =>
+        secret?.provider === providerId
+          ? [{ id: `mcp:${ownerId}:${server}:${name}`, label: `${server} · ${name}` }]
+          : [],
+      );
+    });
 
   return [
     ...Object.entries(settings.providerInstances).flatMap(([instanceId, instance]) => {
@@ -124,5 +148,9 @@ export function secretProviderUses(
           ]
         : [];
     }),
+    ...mcpUses("", settings.mcpServers),
+    ...Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, { mcpServers }]) =>
+      mcpUses(projectId, mcpServers),
+    ),
   ];
 }

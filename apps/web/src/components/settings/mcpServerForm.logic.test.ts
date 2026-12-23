@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@t3tools/contracts";
+import { type McpServerConfig, SecretProviderId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
@@ -31,6 +31,36 @@ describe("MCP server form", () => {
         },
       ],
     });
+  });
+
+  it("saves a secret provider reference and asks for the value once it is dropped", () => {
+    const secret = {
+      provider: SecretProviderId.make("work"),
+      reference: "op://Work/Tracker/token",
+    };
+    const referenced: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://tracker.example/mcp",
+        headers: [{ name: "Authorization", value: "", sensitive: true, secret }],
+        oauth: { clientId: "t3", clientSecret: { value: "", sensitive: true, secret } },
+      },
+    };
+    const sent = structuredClone(referenced) as typeof referenced & {
+      transport: { headers: Array<object>; oauth: { clientSecret: object } };
+    };
+    Object.assign(sent.transport.headers[0]!, { valueRedacted: true });
+    Object.assign(sent.transport.oauth.clientSecret, { valueRedacted: true });
+    const draft = draftOf("tracker", sent.transport);
+    expect(configOf(draft, referenced)).toEqual(referenced);
+
+    const [variable] = draft.variables;
+    const withVariable = (patch: object) =>
+      draftProblem({ ...draft, variables: [{ ...variable!, ...patch }] }, new Set());
+    expect(withVariable({})).toBeUndefined();
+    expect(withVariable({ secret: undefined })).toMatchObject({ reason: "value" });
+    expect(withVariable({ unfinished: true })).toMatchObject({ reason: "value" });
   });
 
   it("keeps arguments exactly unless they're edited", () => {
