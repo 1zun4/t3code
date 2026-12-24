@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -296,6 +297,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
       expect(second.capabilities.wsAckWindow).toBe(4);
       expect(second.capabilities.agentActivityPublishing).toBe(false);
+    }),
+  );
+
+  it.effect("says when the load of this machine means nothing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-resources-test-",
+      });
+      const read = (env: Record<string, string>) =>
+        Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return (yield* serverEnvironment.getDescriptor).capabilities.hostResources;
+        }).pipe(
+          Effect.provide(
+            layerServerEnvironment(baseDir).pipe(
+              Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+            ),
+          ),
+        );
+      expect(yield* read({})).toBeUndefined();
+      expect(yield* read({ T3CODE_HOST_RESOURCES: "false" })).toBe(false);
     }),
   );
 

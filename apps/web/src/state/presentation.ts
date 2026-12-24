@@ -64,11 +64,22 @@ export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
 
 export const hasMcpFailuresAtom = Atom.make((get) => get(mcpFailuresByEnvironmentAtom).length > 0);
 
+const hidesHostResources = (config: Pick<ServerConfig, "environment">) =>
+  config.environment.capabilities.hostResources === false;
+
+export const environmentHidesHostResourcesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const config = get(environmentServerConfigsAtom).get(environmentId);
+    return config !== undefined && hidesHostResources(config);
+  }).pipe(Atom.withLabel(`web-environment-hides-host-resources:${environmentId}`)),
+);
+
 // Host telemetry replaces the config on every sample. Only pressure widgets read the samples.
 export const environmentHostPressureAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, HostPressure>();
   for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
-    if (config.hostPressure !== undefined) next.set(environmentId, config.hostPressure);
+    if (config.hostPressure !== undefined && !hidesHostResources(config))
+      next.set(environmentId, config.hostPressure);
   }
   const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
   return previous !== null && shallow(previous, next) ? previous : next;
