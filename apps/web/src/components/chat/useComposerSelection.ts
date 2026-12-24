@@ -152,7 +152,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
             : undefined,
         )
       : pickedInstanceId;
-    const account = options?.automaticAccount ? {} : { accountChosen: true };
+    const account =
+      options?.automaticAccount ||
+      (started && activeThread.modelSelection.instanceId === pickedInstanceId)
+        ? {}
+        : { accountChosen: true };
     const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
     const resolvedDriverKind = entry?.driver ?? null;
     if (
