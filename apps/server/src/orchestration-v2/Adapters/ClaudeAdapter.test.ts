@@ -7043,6 +7043,10 @@ describe("ClaudeAdapter rollback", () => {
         assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
         if (withOutput) {
           yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
+          yield* h.harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) => event.providerThread.nativeConversationHeadRef === null,
+          );
         }
         const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
         yield* h.runtime.interruptTurn({

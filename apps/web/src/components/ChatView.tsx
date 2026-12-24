@@ -3236,7 +3236,9 @@ export default function ChatView(props: ChatViewProps) {
                 resetsAt: fallback.resetsAt,
                 timestampFormat,
                 onUseDefault: () =>
-                  onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model),
+                  onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model, {
+                    automaticAccount: true,
+                  }),
                 onDismiss: () => setDismissedFallbackWindow(fallbackWindow),
               },
               messages,

@@ -1,7 +1,6 @@
 import {
   CommandId,
   idleCompactionOf,
-  isProviderAvailable,
   MessageId,
   type OrchestrationV2Command,
   type ProjectId,
@@ -11,13 +10,12 @@ import {
   type ServerSettings as Settings,
 } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { chooseAccount } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -34,65 +32,6 @@ export class AccountPool extends Context.Service<
   AccountPool,
   { readonly moveLimited: (thread: LimitedThread) => Effect.Effect<OrchestrationV2Command | null> }
 >()("t3/orchestration-v2/AccountPool") {}
-
-const limitingWindow = (
-  provider: ServerProvider,
-  model: string,
-  now: number,
-  full: number,
-  windows = provider.usageLimits?.windows ?? [],
-) =>
-  exhaustedUsageWindow(
-    provider.usageLimits === undefined
-      ? provider
-      : {
-          ...provider,
-          usageLimits: {
-            ...provider.usageLimits,
-            windows: windows.map((window) => ({
-              ...window,
-              usedPercent: window.usedPercent >= full ? 100 : 0,
-            })),
-          },
-        },
-    now,
-    model,
-  );
-
-const renewsAt = (provider: ServerProvider, model: string, now: number) =>
-  Date.parse(
-    limitingWindow(
-      provider,
-      model,
-      now,
-      0,
-      provider.usageLimits?.windows.filter((window) => window.kind !== "session"),
-    )?.resetsAt ?? "",
-  ) || Number.MAX_SAFE_INTEGER;
-
-export function chooseAccount(
-  accounts: ReadonlyArray<ServerProvider>,
-  model: string,
-  now: number,
-  current?: ProviderInstanceId,
-): ProviderInstanceId | undefined {
-  const able = accounts.filter(
-    (account) =>
-      account.enabled &&
-      account.installed &&
-      account.auth.status !== "unauthenticated" &&
-      isProviderAvailable(account) &&
-      account.models.some((entry) => entry.slug === model || entry.aliases?.includes(model)),
-  );
-  for (const full of [98, 100]) {
-    const open = able.filter((account) => limitingWindow(account, model, now, full) === undefined);
-    const chosen =
-      open.find((account) => account.instanceId === current) ??
-      open.toSorted((a, b) => renewsAt(a, model, now) - renewsAt(b, model, now))[0];
-    if (chosen) return chosen.instanceId;
-  }
-  return undefined;
-}
 
 function accountsOf(
   settings: Settings,
@@ -112,31 +51,6 @@ function accountsOf(
     .toSorted((a, b) => order.indexOf(a.instanceId) - order.indexOf(b.instanceId));
 }
 
-export function hiddenDuplicates(settings: Settings, providers: ReadonlyArray<ServerProvider>) {
-  const hidden = (instanceId: ProviderInstanceId) =>
-    settings.providerModelPreferences?.[instanceId]?.hiddenModels ?? [];
-  return [...new Set(providers.map((provider) => provider.driver))].flatMap((driver) => {
-    const first = providers.find((provider) => provider.driver === driver)!;
-    const accounts = accountsOf(settings, providers, first.instanceId, null);
-    const lead = accounts[0];
-    const listed = new Set<string>();
-    return accounts.flatMap((account) => {
-      const changes =
-        account === lead
-          ? []
-          : account.models.flatMap(({ slug }) => {
-              const hide = listed.has(slug) || hidden(lead!.instanceId).includes(slug);
-              return hide === hidden(account.instanceId).includes(slug)
-                ? []
-                : [{ provider: account.instanceId, model: slug, hidden: hide }];
-            });
-      if (account.enabled && account.auth.status !== "unauthenticated")
-        for (const { slug } of account.models) listed.add(slug);
-      return changes;
-    });
-  });
-}
-
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -153,8 +67,10 @@ const make = Effect.gen(function* () {
       accountsOf(current, providers, instanceId, projectId),
     );
 
-  const place = Effect.fn("AccountPool.place")(function* (command: DispatchCommand) {
-    if (!("modelSelection" in command) || command.modelSelection === undefined) return command;
+  const place = Effect.fn("AccountPool.place")(function* (request: DispatchCommand) {
+    if (!("modelSelection" in request) || request.modelSelection === undefined) return request;
+    const { accountChosen, ...wanted } = request.modelSelection;
+    const command = { ...request, modelSelection: wanted };
     if (
       command.type === "delegated_task.remote.request" ||
       (command.type === "thread.create" && command.importedNativeThread !== undefined) ||
@@ -163,7 +79,6 @@ const make = Effect.gen(function* () {
           (command.manualContinuationOfRunId !== undefined && command.creationSource === "server")))
     )
       return command;
-    const wanted = command.modelSelection;
     const records =
       command.type === "thread.create"
         ? undefined
@@ -183,10 +98,14 @@ const make = Effect.gen(function* () {
       ? current?.instanceId
       : undefined;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const choose = (preferred?: ProviderInstanceId) =>
+      chooseAccount(accounts, wanted.model, now, preferred);
     const instanceId =
-      stays !== undefined && records?.runs.some(isActiveRun)
-        ? stays
-        : (chooseAccount(accounts, wanted.model, now, stays) ?? stays ?? wanted.instanceId);
+      accountChosen && choose(wanted.instanceId) === wanted.instanceId
+        ? wanted.instanceId
+        : stays !== undefined && records?.runs.some(isActiveRun)
+          ? stays
+          : (choose(stays) ?? stays ?? wanted.instanceId);
     const modelSelection = { ...wanted, instanceId };
     if (
       command.type === "message.dispatch" &&
@@ -295,23 +214,6 @@ const make = Effect.gen(function* () {
       creationSource: "server",
     } satisfies OrchestrationV2Command;
   });
-
-  yield* Stream.concat(
-    Stream.fromEffect(Effect.void),
-    Stream.merge(registry.streamChanges, settings.streamChanges),
-  ).pipe(
-    Stream.runForEach(() =>
-      Effect.zipWith(settings.getSettings, registry.getProviders, hiddenDuplicates).pipe(
-        Effect.flatMap((changes) =>
-          changes.length === 0
-            ? Effect.void
-            : settings.updateSettings({ setModelsHidden: changes }),
-        ),
-        Effect.ignoreCause({ log: true }),
-      ),
-    ),
-    Effect.forkScoped,
-  );
 
   return Context.make(Orchestrator.OrchestratorV2, {
     ...orchestrator,

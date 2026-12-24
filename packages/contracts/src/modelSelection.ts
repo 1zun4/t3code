@@ -10,6 +10,7 @@ const ModelSelectionWire = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
+  accountChosen: Schema.optionalKey(Schema.Boolean),
 });
 
 const ModelSelectionSource = Schema.Struct({
@@ -18,6 +19,7 @@ const ModelSelectionSource = Schema.Struct({
   model: Schema.Unknown,
   // Keep decoding array or object forms; advertised MCP JSON Schema uses the object map.
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+  accountChosen: Schema.optional(Schema.Boolean),
 });
 
 export const ModelSelection = ModelSelectionSource.pipe(
@@ -36,6 +38,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           model: raw.model,
         };
         if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
+        if (raw.accountChosen === true) base.accountChosen = true;
         return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
       },
       encode: (value) => {
@@ -44,6 +47,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           model: value.model,
         };
         if (value.options !== undefined) base.options = value.options;
+        if (value.accountChosen === true) base.accountChosen = true;
         return Effect.succeed(base as typeof ModelSelectionSource.Type);
       },
     }),

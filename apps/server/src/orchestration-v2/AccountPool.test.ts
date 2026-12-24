@@ -1,10 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
   ProjectId,
   ProviderDriverKind,
@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { chooseAccount } from "@t3tools/shared/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,7 +26,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
-import { AccountPool, chooseAccount, hiddenDuplicates } from "./AccountPool.ts";
+import { AccountPool } from "./AccountPool.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -107,33 +108,10 @@ describe("chooseAccount", () => {
   });
 });
 
-describe("hiddenDuplicates", () => {
-  const now = Date.parse("2026-12-22T12:00:00.000Z");
-  const providerInstances = {
-    [first]: { driver, enabled: true },
-    [second]: { driver, enabled: true },
-  };
-
-  it("lists each model once, on the first account that is signed in", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances,
-      providerModelPreferences: { [first]: { hiddenModels: ["old"], modelOrder: [] } },
-    };
-    const lead = account(first, [], now, [model, "old"]);
-    const other = account(second, [], now, [model, "old", "extra"]);
-    assert.deepEqual(hiddenDuplicates(settings, [other, lead]), [
-      { provider: second, model, hidden: true },
-      { provider: second, model: "old", hidden: true },
-    ]);
-    assert.deepEqual(
-      hiddenDuplicates(settings, [{ ...lead, auth: { status: "unauthenticated" } }, other]),
-      [{ provider: second, model: "old", hidden: true }],
-    );
-  });
-});
-
-const limitThreads = Effect.fnUntraced(function* (count: number) {
+const limitThreads = Effect.fnUntraced(function* (
+  count: number,
+  modelSelection: ModelSelection = { instanceId: first, model },
+) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cwd = yield* checkpointWorkspace("account-pool");
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -202,7 +180,7 @@ const limitThreads = Effect.fnUntraced(function* (count: number) {
           threadId,
           projectId: ProjectId.make("project:account-pool"),
           title: "Pool",
-          modelSelection: { instanceId: first, model },
+          modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
@@ -302,6 +280,21 @@ it.effect("a run that hits its limit continues on the other account", () =>
     const { accounts, sweep } = yield* limitThreads(1);
     yield* Effect.repeat(sweep, { times: 1 });
     assert.deepEqual(yield* accounts, [first, second]);
+  }),
+);
+
+it.effect("a chosen account runs until its quota is spent", () =>
+  Effect.gen(function* () {
+    const { accounts, orchestrator, sweep, threadIds } = yield* limitThreads(1, {
+      instanceId: second,
+      model,
+      accountChosen: true,
+    });
+    assert.deepEqual(yield* accounts, [second]);
+    const { thread } = yield* orchestrator.getThreadProjection(threadIds[0]!);
+    assert.deepEqual(thread.modelSelection, { instanceId: second, model });
+    yield* Effect.repeat(sweep, { times: 1 });
+    assert.deepEqual(yield* accounts, [second, first]);
   }),
 );
 
