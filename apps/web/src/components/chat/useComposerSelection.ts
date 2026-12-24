@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import { automaticAccount } from "@t3tools/shared/usageLimits";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -133,12 +134,25 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   );
 
   const onProviderModelSelect = (
-    instanceId: ProviderInstanceId,
+    pickedInstanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; automaticAccount?: boolean },
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    const started = threadHasStarted(activeThread);
+    const instanceId = options?.automaticAccount
+      ? automaticAccount(
+          providerStatuses,
+          pickedInstanceId,
+          model,
+          Date.now(),
+          started
+            ? (activeRuntime?.providerInstanceId ?? activeThread.modelSelection.instanceId)
+            : undefined,
+        )
+      : pickedInstanceId;
+    const account = options?.automaticAccount ? {} : { accountChosen: true };
     const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
     const resolvedDriverKind = entry?.driver ?? null;
     if (
@@ -176,15 +190,14 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       {
         preserveUnavailableSelection: true,
         preserveHiddenSelection:
-          threadHasStarted(activeThread) &&
-          activeThread.modelSelection.instanceId === instanceId &&
-          activeThread.modelSelection.model === model,
+          options?.automaticAccount === true ||
+          (started &&
+            activeThread.modelSelection.instanceId === instanceId &&
+            activeThread.modelSelection.model === model),
       },
     );
     const storedDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-    const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
-      ? storedDraft
-      : null;
+    const draft = draftModelSelectionApplies(storedDraft, started) ? storedDraft : null;
     const shownInstanceId =
       draft?.activeProvider ??
       activeRuntime?.providerInstanceId ??
@@ -197,6 +210,14 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {
+      if (resolvedModel && !started) {
+        const { accountChosen: _, ...kept } = shownSelection;
+        setComposerDraftModelSelection(
+          composerDraftTarget,
+          { ...kept, ...account },
+          { explicit: true, replaceOptions: true },
+        );
+      }
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -242,10 +263,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
-      explicit: true,
-      replaceOptions: true,
-    });
+    setComposerDraftModelSelection(
+      composerDraftTarget,
+      { ...nextModelSelection, ...account },
+      { explicit: true, replaceOptions: true },
+    );
     setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();

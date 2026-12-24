@@ -55,7 +55,6 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -1598,11 +1597,10 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
-    const threadCreateModelSelection = createModelSelection(
-      ctxSelectedModelSelection.instanceId,
-      ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-      ctxSelectedModelSelection.options,
-    );
+    const threadCreateModelSelection = {
+      ...ctxSelectedModelSelection,
+      model: ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+    };
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
