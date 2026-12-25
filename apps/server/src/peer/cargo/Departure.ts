@@ -1159,13 +1159,16 @@ const carry = Effect.fn("Departure.carry")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { handoff, providerThreads } = moving;
+  const isSent = handoff.confirmingImport === true;
   const thread = yield* Pause.withWatches(moving.thread);
   const chosen = Cargo.chosenProject(handoff.projectId);
   const ordered = yield* orderFor(thread, chosen, input.cwd, stock.canPack);
-  if (ordered.order.kind === "repository" && (yield* Pause.isBusy(thread.id))) {
-    yield* rehearse(input.cwd, stock.pack);
+  if (!isSent) {
+    if (ordered.order.kind === "repository" && (yield* Pause.isBusy(thread.id))) {
+      yield* rehearse(input.cwd, stock.pack);
+    }
+    yield* Pause.goQuiet(thread.id);
   }
-  yield* Pause.goQuiet(thread.id);
   const described = yield* describe(thread, ordered, input, stock.canPack);
   const answer = yield* prepare(handoff.environmentId, input.handoffId, described.order);
   const bundlePath = path.join(input.outDir, "placeholder.bundle");
@@ -1173,7 +1176,7 @@ const carry = Effect.fn("Departure.carry")(function* (
   const placeholder = { bundlePath, bundleBytes: 1024, baseRemoteUrl: null };
   if (answer.state === "sealed") return { ...answer.packed, ...placeholder };
   if (answer.state === "failed") return yield* new DepartureError({ detail: answer.message });
-  if (answer.state !== "ready" || handoff.confirmingImport === true) {
+  if (answer.state !== "ready" || isSent) {
     return yield* new DepartureError({
       detail: "The files sent with this move are no longer on the other machine.",
     });

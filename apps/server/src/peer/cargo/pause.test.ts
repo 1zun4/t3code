@@ -532,6 +532,21 @@ it.live("background work stops before the thread leaves, and the agent is told",
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a move that only waits for its answer leaves the thread alone", () =>
+  Effect.gen(function* () {
+    const lostImportReplies = yield* Ref.make(2);
+    const { laptop, box } = yield* shopWith({ lostImportReplies });
+    yield* asked(laptop, "project:shop");
+    yield* refusal(laptop, box);
+    yield* leaveCommand(laptop, "dev server");
+    yield* Effect.flatMap(laptop.handoff, (one) => one.settle(threadId));
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff?.state).toBe("departed");
+    const tasks = left.providerThreads.flatMap((one) => one.pendingBackgroundTasks ?? []);
+    expect(tasks).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a No project folder moves by its own rules while a command runs in it", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
