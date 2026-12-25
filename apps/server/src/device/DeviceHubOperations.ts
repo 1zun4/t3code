@@ -600,6 +600,7 @@ export const makeDeviceHubOperations = (options: {
                   new DeviceOperationError({
                     operation: "shutdown",
                     reason: "hub_rejected",
+                    diagnostics: boundDiagnostics(errorHead(result.error ?? "")),
                     cause: result,
                   }),
                 ),
