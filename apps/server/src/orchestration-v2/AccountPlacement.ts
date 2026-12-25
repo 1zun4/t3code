@@ -200,7 +200,7 @@ export const releaseLimitedStarts = Effect.fnUntraced(function* (
       const release = Effect.suspend(() => {
         admission = released;
         return Scope.close(place, Exit.void);
-      });
+      }).pipe(Effect.andThen(slot.setResendWaiting?.(false) ?? Effect.void), Effect.ignore);
       if (admission === released) yield* release;
       return {
         valid: Effect.gen(function* () {

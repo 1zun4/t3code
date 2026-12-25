@@ -1117,12 +1117,17 @@ it.effect("a subagent that waits for its start leaves once its account refuses r
     const { launches, state } = yield* startPool();
     const at = yield* DateTime.now;
     const parentThreadId = ThreadId.make("thread:parent");
+    const resendWaiting = new Map<string, boolean>();
     const acquire = (id: string) =>
       launches.acquire(
         first,
         parentThreadId,
         RunAttemptId.make(id),
-        { capacity: 8, release: Effect.void },
+        {
+          capacity: 8,
+          release: Effect.void,
+          setResendWaiting: (waiting) => Effect.sync(() => resendWaiting.set(id, waiting)),
+        },
         model,
         "/workspace/project",
       );
@@ -1160,6 +1165,7 @@ it.effect("a subagent that waits for its start leaves once its account refuses r
     assert.isTrue(yield* holdsTurn.valid);
     yield* TestClock.adjust("15 seconds");
     assert.isTrue(yield* Fiber.join(waiting));
+    assert.isFalse(resendWaiting.get("waits"));
 
     yield* TestClock.adjust("5 hours");
     const next = yield* acquire("next").pipe(
