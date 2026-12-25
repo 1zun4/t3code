@@ -56,9 +56,11 @@ export const webPushAllowedAtom = Atom.make((get) => {
   if (!isWebPushSupported()) return false;
   void navigator.permissions
     .query({ name: "notifications" })
-    .then((status) =>
-      status.addEventListener("change", () => get.setSelf(Notification.permission === "granted")),
-    )
+    .then((status) => {
+      const read = () => get.setSelf(Notification.permission === "granted");
+      status.addEventListener("change", read);
+      get.addFinalizer(() => status.removeEventListener("change", read));
+    })
     .catch(() => undefined);
   return Notification.permission === "granted";
 }).pipe(Atom.keepAlive, Atom.withLabel("web-push-allowed"));
