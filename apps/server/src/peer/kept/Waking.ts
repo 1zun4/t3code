@@ -33,6 +33,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type { ImportedHistoryMessage } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import type * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -43,6 +44,7 @@ import * as Destination from "../cargo/Destination.ts";
 import { Landing } from "../cargo/Landing.ts";
 import * as Staging from "../cargo/Staging.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
+import { adopt } from "./family.ts";
 import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
 import * as Shelf from "./Shelf.ts";
 import * as Wire from "./Wire.ts";
@@ -144,6 +146,7 @@ const make = Effect.gen(function* () {
     | EventSink.EventSinkV2
     | FileSystem.FileSystem
     | Path.Path
+    | ThreadCommandExecutor.ThreadCommandExecutor
     | ThreadManagement.ThreadManagementService
   >();
   const locks = yield* KeyedLock.make<string>();
@@ -414,11 +417,17 @@ const make = Effect.gen(function* () {
         if (!pending.delete(threadId)) return;
         const children = goodbye.children.filter((child) => child.parentThreadId === threadId);
         for (const child of children) yield* visit(child.threadId);
+        const hereOf = (child: (typeof children)[number]) =>
+          landed.get(child.threadId) ?? (child.environmentId === own ? child.threadId : undefined);
         const family = children.map((child) => {
-          const here = landed.get(child.threadId);
-          return here === undefined
-            ? `Your task "${child.title}" did not come along: ${placeOf(child, child.title)}. Its result does not come here. Read it there with t3_thread_read.`
-            : `Your task "${child.title}" goes on here as ${formatThreadLink({ environmentId: own, threadId: here }, child.title)} (thread ${here}). Wait for it with t3_thread_wait or read it with t3_thread_read.`;
+          const here = hereOf(child);
+          if (here !== undefined) {
+            return `Your task "${child.title}" goes on here as ${formatThreadLink({ environmentId: own, threadId: here }, child.title)} (thread ${here}). It reports to you when it ends.`;
+          }
+          const there = placeOf(child, child.title);
+          return child.environmentId === environmentId
+            ? `Your task "${child.title}" did not come along: ${there}. Its result does not come here. Read it there with t3_thread_read.`
+            : `Your task "${child.title}" goes on where it was: ${there}. Its result does not come here. Wait for it with t3_thread_wait and that environmentId, then read it with t3_thread_read.`;
         });
         const found = yield* wakeOne(environmentId, goodbye, threadId, family).pipe(
           Effect.catchCause((cause) =>
@@ -435,7 +444,16 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.orElseSucceed(() => null)),
           ),
         );
-        if (found !== null) landed.set(threadId, found.threadId);
+        if (found === null) return;
+        landed.set(threadId, found.threadId);
+        for (const child of children) {
+          const here = hereOf(child);
+          if (here === undefined) continue;
+          yield* adopt(found.threadId, here, child.title).pipe(
+            Effect.provideContext(services),
+            Effect.ignoreCause({ log: true }),
+          );
+        }
       },
     );
     for (const { threadId } of goodbye.threads) yield* visit(threadId);

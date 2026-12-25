@@ -144,7 +144,7 @@ With less than full access the thread also arrives limited. It runs at most in t
 
 Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files.
 
-- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes. If it is back sooner, nothing moves.
+- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes, and so do threads that only wait for a subagent. Results reach them there. If this machine is back sooner, nothing moves.
 - **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
 - **It is back:** threads that continued elsewhere are marked as moved. Nothing here is overwritten.
 - **Windows:** closing the desktop app or shutting down counts as just gone.

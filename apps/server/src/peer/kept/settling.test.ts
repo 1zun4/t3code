@@ -9,7 +9,7 @@ import {
   git,
   idle,
   layerTestHost,
-  noteOn,
+  promptTo,
   send,
   threadId,
   threadsOn,
@@ -115,9 +115,9 @@ it.live("a parent woken on a second try is told where its children went on", () 
     yield* fileSystem.rename(`${messages}.aside`, messages);
     yield* box.restart;
     yield* idle(box, yield* landedOn(box, laptop));
-    const note = yield* noteOn(box);
+    const note = yield* promptTo(box);
     expect(note).toContain('Your task "Read the logs" goes on here as [');
-    expect(note).toContain(`(thread ${there}). Wait for it with t3_thread_wait`);
+    expect(note).toContain(`(thread ${there}). It reports to you when it ends.`);
     expect(note).toContain('Your task "Ask first" did not come along: [');
     expect(note).toContain("(thread thread:behind in environment environment-laptop)");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),

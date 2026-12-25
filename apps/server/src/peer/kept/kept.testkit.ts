@@ -7,6 +7,7 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2PendingBackgroundTask,
+  ProviderDriverKind,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -153,6 +154,49 @@ export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: str
   });
   const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
   return subagents[0]!.childThreadId!;
+});
+
+export const delegateTo = Effect.fnUntraced(function* (
+  laptop: Machine,
+  { environmentId, label }: Pick<Machine, "environmentId" | "label">,
+  child: ThreadId,
+  title: string,
+  parent = threadId,
+) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(parent);
+  const { id, rootNodeId } = runs.at(-1)!;
+  yield* laptop.orchestrator.dispatch({
+    type: "delegated_task.remote.request",
+    commandId: CommandId.make(`command:delegate:${child}`),
+    parentThreadId: parent,
+    parentRunId: id,
+    parentNodeId: rootNodeId!,
+    title,
+    task: title,
+    driver: ProviderDriverKind.make("remote"),
+    modelSelection,
+    remoteChild: { environmentId, threadId: child, label, title },
+    completionWake: "always",
+  });
+});
+
+export const turnEnded = Effect.fnUntraced(function* (laptop: Machine, id = threadId) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(id);
+  const run = runs.at(-1)!;
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:ended:${run.id}`),
+        type: "run.updated",
+        threadId: id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", completedAt: now },
+      },
+    ],
+  });
 });
 
 export const listed = Effect.fnUntraced(function* (

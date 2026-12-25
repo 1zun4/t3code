@@ -19,6 +19,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
+import { remoteTasks, unfinished } from "./family.ts";
 import * as MainServer from "./MainServer.ts";
 import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
 import * as Wire from "./Wire.ts";
@@ -50,8 +51,6 @@ const setHandoff = Effect.fn("Parting.setHandoff")(function* (
   });
 });
 
-const unfinished = { subagentStatuses: ["pending", "running", "waiting"] } as const;
-
 const leaving = Effect.gen(function* () {
   const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -59,7 +58,13 @@ const leaving = Effect.gen(function* () {
   const own = yield* environment.getEnvironmentId;
   const found = new Set<ThreadId>();
   const children = new Map<ThreadId, Wire.Goodbye["children"][number]>();
-  const pending = (yield* recovery.continuations).map(({ threadId }) => threadId);
+  const running = (yield* recovery.continuations).map(({ threadId }) => threadId);
+  const waiting = (yield* remoteTasks).flatMap(({ parent }) =>
+    parent.archivedAt === null && parent.deletedAt === null && parent.settledOverride !== "settled"
+      ? [parent.id]
+      : [],
+  );
+  const pending = [...running, ...waiting];
   for (const threadId of pending) {
     if (found.has(threadId)) continue;
     const { thread, subagents } = yield* threads.getThreadRecords(

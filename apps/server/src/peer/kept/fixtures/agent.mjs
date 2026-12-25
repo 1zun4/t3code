@@ -92,6 +92,7 @@ const prompt = async (session, id, blocks) => {
   const [, task] = /DELEGATE (\w+)/.exec(said) ?? [];
   if (said.includes("This thread moved from")) {
     const who = task === undefined ? name : "parent";
+    save(id, { name: who });
     NodeFS.writeFileSync(`${folder}/${who}.txt`, said);
     log("woke", who);
     say(id, `went on as ${who}`);
