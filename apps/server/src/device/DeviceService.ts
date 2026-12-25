@@ -1036,6 +1036,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           ],
         }));
         const bootedId = yield* ready.devices.boot(device, context).pipe(
+          Effect.tapError(() => Effect.ignore(refresh(ready))),
           Effect.ensuring(
             publish((current) => ({
               ...current,

@@ -1,6 +1,7 @@
 import { DeviceOperationError, type HubDeviceHostConfig } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
 
@@ -33,6 +34,7 @@ export const make = Effect.fn("HubDeviceHost.make")(function* (config: HubDevice
       http,
       run,
       platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      bootTimeout: Duration.minutes(10),
     });
     ready = {
       nodePath,

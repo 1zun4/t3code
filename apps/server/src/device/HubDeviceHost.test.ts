@@ -101,6 +101,31 @@ describe("HubDeviceHost", () => {
     }).pipe(Effect.provide(secretsReading(() => token)));
   });
 
+  it.effect("gives a machine ten minutes to boot and tells the hub so", () =>
+    Effect.gen(function* () {
+      const patience: Array<string | undefined> = [];
+      const host = yield* HubDeviceHost.make(config).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const boots = request.url.endsWith("/api/devices/boot");
+            if (boots) patience.push(request.headers.prefer);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: "win-1" })),
+            ).pipe(Effect.delay(boots ? "590 seconds" : "0 seconds"));
+          }),
+        ),
+      );
+      const { devices } = yield* host.ensureReady(() => Effect.void);
+      const booting = yield* devices
+        .boot({ ...image, platform: "ios", os: "windows" })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("590 seconds");
+      expect(yield* Fiber.join(booting)).toBe("win-1");
+      expect(patience).toEqual(["wait=600"]);
+    }).pipe(Effect.provide(secretsReading(() => "hub-token"))),
+  );
+
   it.effect("asks for nothing while its token cannot be read", () =>
     Effect.gen(function* () {
       const hub = fakeHub();

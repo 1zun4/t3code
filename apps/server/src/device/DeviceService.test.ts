@@ -772,7 +772,9 @@ it.effect.each([
     expect(error._tag).toBe("DeviceBootError");
     expect(error.message).toContain(message);
     expect(error.message).toContain(diagnostic);
-    expect((yield* service.state).bootingDevices).toEqual([]);
+    const state = yield* service.state;
+    expect(state.bootingDevices).toEqual([]);
+    expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
   }),
 );
 
