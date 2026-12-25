@@ -3758,10 +3758,15 @@ const make = Effect.gen(function* () {
         )
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
-        return yield* failure(
-          "task_not_cancellable",
-          `Delegated task ${input.taskId} has no interruptible child run.`,
-        );
+        if (
+          !(yield* threadManagement
+            .delegatedTaskResultPending(childThreadId)
+            .pipe(Effect.mapError(threadManagementFailure)))
+        )
+          return yield* failure(
+            "task_not_cancellable",
+            `Delegated task ${input.taskId} has no interruptible child run.`,
+          );
       }
       yield* stopWithinLimit;
       yield* disposeCompletionDelivery.pipe(

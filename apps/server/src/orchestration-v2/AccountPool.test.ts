@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -206,7 +207,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
       },
     },
   }).pipe(Layer.provideMerge(registry));
-  const context = yield* UsageLimitRecoveryWorker.layer.pipe(
+  const context = yield* Layer.merge(
+    OrchestratorMcpService.layer,
+    UsageLimitRecoveryWorker.layer,
+  ).pipe(
     Layer.provide(
       Layer.succeed(Scheduler.Scheduler, {
         register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
@@ -226,6 +230,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const launches = yield* DelegateLaunches.DelegateLaunches;
+    const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
     const drain = worker
       .runOnce({ launchSlot: { capacity: 8, release: Effect.void } })
       .pipe(Effect.repeat({ while: (worked) => worked }));
@@ -405,6 +410,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
       end,
       eventSink,
       launches,
+      mcp,
       orchestrator,
       send,
       startedBy,
@@ -1041,6 +1047,35 @@ describe("the parent of a limited subagent", () => {
         "Continue where you left off.: completed",
         "Review the change: failed",
       ]);
+    }),
+  );
+
+  it.effect("can still cancel the task before its thread moves", () =>
+    Effect.gen(function* () {
+      const { accounts, child, end, heard, mcp, orchestrator, parentThreadId, sweep } =
+        yield* delegate;
+      yield* end(child, { limitedForHours: 1 });
+      yield* sweep;
+      const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+      const { status } = yield* mcp.cancelTask(
+        {
+          environmentId: EnvironmentId.make("environment:account-pool"),
+          requestNamespace: "provider-session:parent",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:parent",
+            providerInstanceId: first,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        },
+        { taskId: subagents[0]!.id, clientRequestId: "cancel" },
+      );
+      assert.equal(status, "cancel_requested");
+      yield* Effect.repeat(sweep, { times: 2 });
+      assert.deepEqual(yield* accounts(child.turn.threadId), [first]);
+      assert.deepEqual(yield* heard, ["Review the change: failed"]);
     }),
   );
 

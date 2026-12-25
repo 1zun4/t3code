@@ -142,7 +142,11 @@ export const makeAwaitsMove = Effect.gen(function* () {
       );
       const failure = latestRootProviderFailure(run, turnItems);
       const nowMs = DateTime.toEpochMillis(now);
-      if (failure?.class !== "usage_limit" || !(Date.parse(failure.resetAt ?? "") > nowMs))
+      if (
+        failure?.class !== "usage_limit" ||
+        !(Date.parse(failure.resetAt ?? "") > nowMs) ||
+        (thread.limitRecovery?.runId === run.id && !thread.limitRecovery.autoResume)
+      )
         return false;
       const others = accountsOf(
         current,
