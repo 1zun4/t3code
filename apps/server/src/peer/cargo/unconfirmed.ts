@@ -1,16 +1,11 @@
-import {
-  CommandId,
-  type EnvironmentId,
-  type OrchestrationV2AppThread,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -66,32 +61,28 @@ export const follow = Effect.fnUntraced(function* <R>(
   });
 
   const isCopyLeft = Effect.fn("unconfirmed.isCopyLeft")(function* (
-    { id, providerInstanceId }: OrchestrationV2AppThread,
+    threadId: ThreadId,
     move: string,
     environmentId: EnvironmentId,
   ) {
-    const name = `handoff:${id}`;
+    const name = `handoff:${threadId}`;
+    const scope: McpInvocationScope = {
+      environmentId: own,
+      requestNamespace: name,
+      thread: undefined,
+      client: { sessionId: name, label: name, access: "full-access" },
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 0,
+    };
+    const copy = yield* threadIdOf({ environmentId: own, threadId }, move);
+    yield* forwarding
+      .interruptThread(scope, environmentId, { threadId: copy, stop: true })
+      .pipe(Effect.ignore);
     const failure = yield* forwarding
-      .call(
-        {
-          environmentId: own,
-          requestNamespace: name,
-          thread: {
-            threadId: id,
-            providerSessionId: ProviderSessionId.make(name),
-            providerInstanceId,
-          },
-          client: undefined,
-          capabilities: new Set(["orchestration"]),
-          issuedAt: 0,
-        },
-        ThreadToolkit.tools.t3_thread_organize,
-        environmentId,
-        {
-          threadId: yield* threadIdOf({ environmentId: own, threadId: id }, move),
-          action: "archive",
-        },
-      )
+      .call(scope, ThreadToolkit.tools.t3_thread_organize, environmentId, {
+        threadId: copy,
+        action: "archive",
+      })
       .pipe(Effect.as(null), Effect.catch(Effect.succeed));
     if (failure === null || failure.code === "thread_not_found") return miss(move) < 10;
     return failure.code === "orchestration_error" && !failure.message.includes("already archived");
@@ -102,13 +93,12 @@ export const follow = Effect.fnUntraced(function* <R>(
     move: string,
     environmentId: EnvironmentId,
   ) {
-    const { thread } = yield* threads.getThreadRecords(threadId, []);
-    const { deletedAt, handoff } = thread;
+    const { deletedAt, handoff } = (yield* threads.getThreadRecords(threadId, [])).thread;
     if (handoff?.handoffId === move) {
       if (handoff.state === "departing") return;
-    } else if (deletedAt === null) {
-      if (handoff?.state !== "departed") yield* giveBack(threadId);
-      if (yield* isCopyLeft(thread, move, environmentId)) return;
+    } else {
+      if (deletedAt === null && handoff?.state !== "departed") yield* giveBack(threadId);
+      if (yield* isCopyLeft(threadId, move, environmentId)) return;
     }
     misses.delete(move);
     yield* logbook.noteThread(threadId, ({ unconfirmed = {}, ...entry }) => {

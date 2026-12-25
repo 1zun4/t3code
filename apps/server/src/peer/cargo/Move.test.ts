@@ -897,7 +897,7 @@ const takenBack = Effect.fnUntraced(function* (there: Parameters<typeof makeMach
     runs.some(({ status }) => status === "queued"),
   );
   const archived = until(box, copy!.id, ({ thread }) => thread.archivedAt !== null);
-  return { root, laptop, box, left, archived };
+  return { root, laptop, box, copy: copy!.id, left, archived };
 });
 
 it.live("a machine that goes away while a thread lands leaves the thread usable here", () =>
@@ -928,6 +928,48 @@ it.live("a copy left on a silent machine ends too after the thread moved on", ()
     yield* box.restart;
     yield* archived;
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live.each(["in plan mode", "deleted"] as const)(
+  "a copy with a task at work ends, also when the thread here is %s",
+  (state) =>
+    Effect.gen(function* () {
+      const { holdTurn, started } = yield* heldTurns;
+      const { laptop, box, copy } = yield* takenBack({ holdTurn });
+      yield* started;
+      const { runs } = yield* until(box, copy, (there) =>
+        there.runs.some(({ status }) => status === "running"),
+      );
+      yield* box.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("command:delegate"),
+        parentThreadId: copy,
+        parentRunId: runs[0]!.id,
+        parentNodeId: runs[0]!.rootNodeId!,
+        task: "SUBAGENT_TASK: bisect the flake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* started;
+      const command = { commandId: CommandId.make("command:meanwhile"), threadId };
+      yield* laptop.orchestrator.dispatch(
+        state === "deleted"
+          ? { ...command, type: "thread.delete" }
+          : { ...command, type: "thread.interaction-mode.set", interactionMode: "plan" },
+      );
+      yield* box.restart;
+      yield* until(
+        box,
+        copy,
+        (there) =>
+          there.thread.archivedAt !== null &&
+          [...there.runs, ...there.subagents].every(({ status }) => status === "interrupted"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.live("a move that was given up does not end the one after it", () =>
