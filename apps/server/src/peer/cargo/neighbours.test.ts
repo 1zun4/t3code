@@ -56,14 +56,14 @@ it.live("a folder of a moved thread is removed once the thread took its work alo
     const fileSystem = yield* FileSystem.FileSystem;
     const { path, laptop, box, id, folder, clone } = yield* visiting;
     expect(yield* box.neighbours.used).toEqual([folder]);
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* write(path.join(folder, "more.ts"), "box\n");
     yield* write(path.join(folder, ".env"), "TOKEN=2\n");
 
     yield* move(box, laptop, id);
     yield* left(box, id);
     const reason = "Its thread continues on another machine";
-    expect(yield* box.neighbours.sweep(closed)).toMatchObject([
+    expect(yield* box.neighbours.sweep(closed, closed)).toMatchObject([
       { outcome: "removed", path: folder, reason },
     ]);
     expect(yield* fileSystem.exists(folder)).toBe(false);
@@ -79,13 +79,15 @@ it.live("a folder with anything that was not sent on stays", () =>
     yield* move(box, laptop, id);
     yield* left(box, id);
     yield* write(path.join(folder, ".env"), "TOKEN=3\n");
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* write(path.join(folder, ".env"), "TOKEN=1\n");
     yield* write(path.join(folder, "draft.ts"), "done\n");
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* write(path.join(folder, "draft.ts"), "half\n");
-    expect(yield* box.neighbours.sweep(() => Effect.succeed(true))).toEqual([]);
-    expect(yield* box.neighbours.sweep(closed)).toMatchObject([{ path: folder }]);
+    const open = () => Effect.succeed(true);
+    expect(yield* box.neighbours.sweep(open, closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, open)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toMatchObject([{ path: folder }]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -98,10 +100,10 @@ it.live("a folder whose env file the other machine did not take stays", () =>
     yield* move(box, laptop, id);
     yield* left(box, id);
     expect(yield* noteOn(laptop)).toContain("Kept as they are here, although Box has other");
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     expect(yield* read(path.join(folder, ".env"))).toBe("TOKEN=2\n");
     yield* fileSystem.remove(path.join(folder, ".env"));
-    expect(yield* box.neighbours.sweep(closed)).toMatchObject([{ path: folder }]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toMatchObject([{ path: folder }]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -115,12 +117,12 @@ it.live("a folder of a deleted thread waits until its work is on a remote", () =
       threadId: id,
     });
     expect(yield* box.neighbours.used).toEqual([]);
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* fileSystem.remove(path.join(folder, "draft.ts"));
     yield* fileSystem.remove(path.join(folder, ".env"));
-    expect(yield* box.neighbours.sweep(closed)).toEqual([]);
+    expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* git(folder, "push", "--quiet", "origin", "fix/api");
-    expect(yield* box.neighbours.sweep(closed)).toMatchObject([
+    expect(yield* box.neighbours.sweep(closed, closed)).toMatchObject([
       { path: folder, reason: "Its thread was deleted" },
     ]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),

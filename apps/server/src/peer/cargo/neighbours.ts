@@ -21,10 +21,13 @@ import { nestedRepositories } from "./nestedRepositories.ts";
 import { movesDirectory } from "./Staging.ts";
 import { branchOf, stateOf, unfinishedIn } from "./workingTree.ts";
 
+type Check = (folder: string) => Effect.Effect<boolean>;
+
 export const Neighbours = Context.Reference<{
   readonly used: Effect.Effect<ReadonlyArray<string>>;
   readonly sweep: (
-    isTaken: (folder: string) => Effect.Effect<boolean>,
+    isTaken: Check,
+    hidesWork: Check,
   ) => Effect.Effect<ReadonlyArray<StorageCleanupReportEntry>>;
 }>("t3/peer/cargo/neighbours/Neighbours", {
   defaultValue: () => ({ used: Effect.succeed([]), sweep: () => Effect.succeed([]) }),
@@ -141,7 +144,8 @@ export const layer = Layer.effect(
 
     const remove = Effect.fn("neighbours.remove")(function* (
       folder: string,
-      isTaken: (folder: string) => Effect.Effect<boolean>,
+      isTaken: Check,
+      hidesWork: Check,
     ) {
       const { here, orphaned, used: taken } = yield* owned;
       const inside = [...taken, ...here.flatMap(({ worktreePath }) => worktreePath ?? [])];
@@ -149,6 +153,7 @@ export const layer = Layer.effect(
       if (yield* isTaken(folder)) return [];
       yield* detach(folder);
       if (!(yield* isSpare(folder, (yield* logbook.folders)[folder]?.sent))) return [];
+      if (yield* hidesWork(folder)) return [];
       const [main = folder] = yield* Leftovers.worktreesOf(folder);
       yield* git(main, ["worktree", "remove", "--force", folder]);
       const entry: StorageCleanupReportEntry = {
@@ -168,7 +173,7 @@ export const layer = Layer.effect(
     });
 
     const sweep = Effect.fn("neighbours.sweep")(
-      function* (isTaken: (folder: string) => Effect.Effect<boolean>) {
+      function* (isTaken: Check, hidesWork: Check) {
         const landing = yield* fileSystem
           .readDirectory(movesDirectory(config, path))
           .pipe(Effect.orElseSucceed(() => []));
@@ -176,7 +181,7 @@ export const layer = Layer.effect(
         const folders = Object.keys(yield* logbook.folders).filter(isOurs);
         const present = yield* Effect.filter(folders, (folder) => fileSystem.exists(folder));
         const removed = yield* Effect.forEach(present, (folder) =>
-          withWorkspaceLease(folder, remove(folder, isTaken)).pipe(
+          withWorkspaceLease(folder, remove(folder, isTaken, hidesWork)).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("peer-cargo.neighbour-not-removed", { cause }).pipe(Effect.as([])),
             ),

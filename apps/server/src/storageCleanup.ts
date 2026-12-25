@@ -2483,7 +2483,22 @@ const make = Effect.gen(function* () {
           containsProjectRoot([folder], allProjects),
           (open, project) => open || project,
         );
-      entries.push(...(yield* neighbours.sweep(isTaken)));
+      const hidesWork = Effect.fnUntraced(
+        function* (folder: string) {
+          const gitlinks: Gitlink[] = [];
+          const reason =
+            (yield* hiddenTrackedChange(folder, gitlinks)) ??
+            (yield* measureWorktreeBounded(folder, true)).reason ??
+            (yield* submoduleRemoval(
+              folder,
+              { ...serverSettings.storageCleanup, worktreeKeepWhen: "any-local-files" },
+              gitlinks,
+            )).reason;
+          return reason !== null;
+        },
+        Effect.orElseSucceed(() => true),
+      );
+      entries.push(...(yield* neighbours.sweep(isTaken, hidesWork)));
     }
     yield* reportOrphanWorktrees(roots, allProjects, entries, scratchRoot, trigger);
     return { waiting, kept };
