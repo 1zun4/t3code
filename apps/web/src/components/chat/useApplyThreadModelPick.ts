@@ -7,6 +7,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { runsInClaudeCloud } from "@t3tools/shared/model";
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
@@ -29,9 +30,13 @@ export function useApplyThreadModelPick() {
     const pick = draft.modelSelectionByProvider[draft.activeProvider];
     const thread = registry.get(environmentThreadShells.threadShellAtom(target));
     if (!pick || !thread || store.draftThreadsByThreadKey[scopedThreadKey(target)]) return;
-    // Another instance replaces the live session, which may hold an open question; that pick
-    // still waits for a sent message.
-    if (pick.instanceId !== thread.modelSelection.instanceId) return;
+    // Another instance, or a flipped Claude Cloud switch, replaces the live session, which may hold
+    // an open question; that pick still waits for a sent message.
+    if (
+      pick.instanceId !== thread.modelSelection.instanceId ||
+      runsInClaudeCloud(pick) !== runsInClaudeCloud(thread.modelSelection)
+    )
+      return;
     const result = await setModelSelection({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, modelSelection: pick },

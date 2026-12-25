@@ -71,3 +71,12 @@ Create a separate Claude instance with its own config directory (e.g. `~/.claude
 | `ANTHROPIC_API_KEY`    | Explicitly empty                         |
 
 Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
+
+## Claude Cloud
+
+Set `T3CODE_CLAUDE_CLOUD_AGENT` for the server to the path of an ACP agent that runs a thread in [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web). Every Claude model then has a **Claude Cloud** switch next to Ultracode:
+
+- **On**: Your next message goes to a cloud session of the same account, with the conversation so far.
+- **Off**: Your next message goes to Claude on this machine. It continues its own conversation and reads what happened in the cloud.
+
+The agent gets the instance's environment and its id as `T3CODE_PROVIDER_INSTANCE_ID`. Its session ids start with `cloud-`. A prompt that fails with the error data `{ "limit": true, "resetsAt": "<time>" }` counts as a usage limit.

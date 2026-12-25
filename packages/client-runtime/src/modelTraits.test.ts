@@ -53,4 +53,17 @@ describe("buildTraitsTriggerDisplay", () => {
 
     expect(display).toMatchObject({ label: "Rápido", speedIcon: "fast" });
   });
+
+  it.each([
+    { on: true, label: "Claude Cloud", cloud: true },
+    { on: false, label: "", cloud: false },
+  ])("names Claude Cloud only while it is on: $on", ({ on, label, cloud }) => {
+    const display = buildTraitsTriggerDisplay({
+      descriptors: [{ id: "cloud", label: "Claude Cloud", type: "boolean", currentValue: on }],
+      primarySelectDescriptorId: null,
+      ultrathinkPromptControlled: false,
+    });
+
+    expect(display).toMatchObject({ label, cloud });
+  });
 });
