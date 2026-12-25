@@ -34,7 +34,7 @@ function isIpadosDesktopUserAgent(identity: BrowserIdentity): boolean {
 
 function isAndroidDesktopUserAgent(identity: BrowserIdentity): boolean {
   return (
-    /x11; linux/i.test(identity.userAgent) &&
+    /x11; (linux|cros)/i.test(identity.userAgent) &&
     /^linux a/i.test(identity.platform) &&
     identity.maxTouchPoints > 0
   );

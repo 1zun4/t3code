@@ -82,9 +82,9 @@ Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude
 
 ## Web app on a phone
 
-Open `app.t3.codes` or your server's HTTPS address in the browser, then choose **Install app** in Chrome or **Share → Add to Home Screen** in Safari.
+Open your server's HTTPS address in the browser, then choose **Install app** in Chrome or **Share → Add to Home Screen** in Safari.
 
-- **Offline**: The installed app opens without a connection, shows the threads it loaded before, and reconnects by itself. With T3 Connect on `app.t3.codes`, close it and open it again once you are online.
+- **Offline**: The installed app opens without a connection, shows the threads it loaded before, and reconnects by itself.
 - **Lost phone**: Revoke it in **Settings → Sharing & access**. Until it is online again, it can still show the threads it loaded before.
 - **Android**: Hold the icon to start a new thread, or share text, a link, or images to T3 Code from another app to start one with them.
 

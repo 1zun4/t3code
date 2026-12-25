@@ -41,6 +41,9 @@ const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(SharedLogin
 const decodeBody = Schema.decodeUnknownEffect(SharedLogin);
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Json));
 const encodeFile = Schema.encodeEffect(Schema.fromJsonString(Json));
+const Paths = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodePaths = Schema.decodeUnknownEffect(Paths);
+const encodePaths = Schema.encodeEffect(Paths);
 
 class SharedLoginsError extends Schema.TaggedError<SharedLoginsError>()("SharedLoginsError", {
   message: Schema.String,
@@ -55,6 +58,7 @@ interface LoginFile {
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const http = yield* HttpClient.HttpClient;
@@ -132,14 +136,18 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const nextTry = new Map<string, number>();
   const renew = files.pipe(
     Effect.flatMap(
       Effect.forEach(
         Effect.fnUntraced(function* (file) {
           const login = yield* read(file);
-          if (!login) return;
-          const left = file.format.expiresAt(login) - (yield* Clock.currentTimeMillis);
-          if (left < 4 * 60_000 && left > -10 * 60_000) {
+          if (!login || !file.format.renewable(login)) return;
+          const now = yield* Clock.currentTimeMillis;
+          const late = now - file.format.expiresAt(login);
+          if (late <= -4 * 60_000) nextTry.delete(file.path);
+          else if (now >= (nextTry.get(file.path) ?? 0)) {
+            nextTry.set(file.path, now + late / 10);
             yield* providers.refreshUsageLimits(file.instance.instanceId, { fresh: true });
           }
         }),
@@ -150,8 +158,23 @@ const make = Effect.gen(function* () {
   );
 
   const borrow = Effect.fn("SharedLogins.borrow")(function* (owner: EnvironmentId) {
+    const signedInPath = path.join(stateDir, "shared-logins.json");
+    const signedIn = new Set(
+      yield* fs.readFileString(signedInPath).pipe(
+        Effect.flatMap(decodePaths),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      ),
+    );
+    const remember = Effect.fnUntraced(function* (file: LoginFile, present: boolean) {
+      if (signedIn.has(file.path) === present) return;
+      if (present) signedIn.add(file.path);
+      else signedIn.delete(file.path);
+      yield* writeFileStringAtomically({
+        filePath: signedInPath,
+        contents: yield* encodePaths([...signedIn]),
+      }).pipe(Effect.provide(context));
+    });
     const owned = new Map<ProviderInstanceId, Login | null>();
-    const borrowed = new Set<ProviderInstanceId>();
     const lock = yield* Semaphore.make(1);
     const ask = (request: (url: string) => HttpClientRequest.HttpClientRequest) =>
       links.resolve(owner).pipe(
@@ -176,12 +199,13 @@ const make = Effect.gen(function* () {
           const id = file.instance.instanceId;
           const login = owned.get(id);
           const local = yield* read(file);
+          if (local === undefined) yield* remember(file, true);
           if (login === undefined || local === undefined) return;
-          const next = nextStep(file.format, login, local, borrowed.has(id));
+          const next = nextStep(file.format, login, local, signedIn.has(file.path));
+          if (local) yield* remember(file, next !== "forget");
           if (next === "send" && local) yield* send(id, local);
           if (next === "borrow" || next === "forget") yield* write(file, login);
-          if (next === "borrow") borrowed.add(id);
-          if (next === "send" || login === null) borrowed.delete(id);
+          if (next === "borrow") yield* remember(file, true);
         }).pipe(
           Effect.catchCause(() =>
             Effect.logWarning("Could not share a provider login.", {
