@@ -1,8 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { McpServerName, SecretProviderId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
+import { layerVault, vaultReference } from "../../testkit/SecretVault.ts";
 import { withSecretReferences } from "./mcpSecretReferences.ts";
 
 const variable = (name: string, reference: string) => ({
@@ -12,7 +16,7 @@ const variable = (name: string, reference: string) => ({
   secret: { provider: SecretProviderId.make("work"), reference },
 });
 
-it.effect("fills every server's secrets from one read and names those it could not read", () =>
+it.effect("fills every server's secrets together and names those two reads could not get", () =>
   Effect.gen(function* () {
     const reads: Array<ReadonlyArray<string>> = [];
     const secrets: Readonly<Record<string, string>> = {
@@ -49,7 +53,8 @@ it.effect("fills every server's secrets from one read and names those it could n
       http("gone", [variable("X-Key", "token"), variable("Authorization", "missing")]),
     ]);
 
-    assert.deepStrictEqual(reads, [["token", "token", "basic", "token", "token", "missing"]]);
+    const asked = ["token", "token", "basic", "token", "token", "missing"];
+    assert.deepStrictEqual(reads, [asked, asked]);
     assert.deepStrictEqual(
       filled.map(({ server: { transport }, unreadable }) => [
         (transport.type === "http" ? transport.headers : transport.env).map(({ value }) => value),
@@ -64,3 +69,29 @@ it.effect("fills every server's secrets from one read and names those it could n
     );
   }),
 );
+
+it.effect("asks again for a secret that could not be read before", () => {
+  const vault = new Map<string, string>();
+  const mail = {
+    name: McpServerName.make("mail"),
+    transport: {
+      type: "http" as const,
+      url: "https://mcp.example.test",
+      headers: [variable("Authorization", "token")],
+    },
+  };
+  return Effect.gen(function* () {
+    const resolver = yield* SecretResolver.SecretResolver;
+    const unreadable = withSecretReferences(resolver, [mail]).pipe(
+      Effect.map((filled) => filled.flatMap((read) => read.unreadable)),
+    );
+    assert.deepStrictEqual(yield* unreadable, ["Authorization"]);
+    assert.deepStrictEqual(yield* resolver.read([vaultReference("token")]), [undefined]);
+    vault.set("token", "abc");
+    assert.deepStrictEqual(yield* unreadable, []);
+  }).pipe(
+    Effect.provide(
+      layerVault(vault).pipe(Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+    ),
+  );
+});

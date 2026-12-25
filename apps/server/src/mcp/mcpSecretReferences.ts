@@ -18,11 +18,17 @@ export const withSecretReferences = Effect.fn("mcpSecretReferences.withSecretRef
   function* (
     resolver: SecretResolver.SecretResolver["Service"],
     servers: ReadonlyArray<ResolvedMcpServer>,
+    options?: { readonly holdUnreadable?: boolean },
   ) {
     const references = servers.flatMap((server) =>
       variablesOf(server).flatMap(({ variable }) => variable.secret ?? []),
     );
-    const values = references.length === 0 ? [] : yield* resolver.read(references);
+    let values = references.length === 0 ? [] : yield* resolver.read(references);
+    const unread = references.filter((_, index) => !values[index]?.trim());
+    if (unread.length > 0 && options?.holdUnreadable !== true) {
+      yield* resolver.invalidate(unread);
+      values = yield* resolver.read(references);
+    }
     const secrets = new Map(
       references.map((reference, index) => [referenceKey(reference), values[index]]),
     );
@@ -54,7 +60,9 @@ export const routeStillAllowed = Effect.fn("mcpSecretReferences.routeStillAllowe
   if (!gatewayStillAllows(settings, thread, upstream)) return false;
   const configured = gatewayCandidate(settings, thread, upstream.name);
   if (configured === undefined || Option.isNone(resolver)) return true;
-  const filled = yield* withSecretReferences(resolver.value, [configured]);
+  const filled = yield* withSecretReferences(resolver.value, [configured], {
+    holdUnreadable: true,
+  });
   const routed = variablesOf(upstream);
   return filled.every(({ server }) =>
     variablesOf(server).every(
