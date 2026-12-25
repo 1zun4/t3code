@@ -3,6 +3,7 @@ package net.ccbluex.izunacode
 import android.app.Activity
 import android.os.Bundle
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -49,6 +50,7 @@ class ServerActivity : Activity() {
 
     private fun connect(text: String) {
         if (!button.isEnabled) return
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(button.windowToken, 0)
         val link = pairingLink(text)
         if (link == null) {
             message.setText(R.string.no_address)
