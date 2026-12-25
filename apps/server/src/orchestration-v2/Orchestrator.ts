@@ -9751,10 +9751,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
+    const endedWork = yield* EndedBackgroundWork;
     for (const detaching of releasableSessions) {
-      const endedWork = (yield* EndedBackgroundWork).get(detaching.id);
-      if (endedWork !== undefined) {
-        yield* Ref.update(events, (existing) => [...existing, ...endedWork]);
+      const ended = endedWork.get(detaching.id);
+      if (ended !== undefined) {
+        yield* Ref.update(events, (existing) => [...existing, ...ended]);
       } else if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
@@ -11246,7 +11247,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionId: session.id,
             detail: detachDetail,
             ...(canResumeAcrossInstances && activeProviderThread.providerSessionId === session.id
-              ? { handoffProviderThread: activeProviderThread, handoffRunId: runId }
+              ? {
+                  handoffProviderThread: activeProviderThread,
+                  handoffRunId: endedWork.has(session.id) ? undefined : runId,
+                }
               : {}),
           },
         } satisfies PendingOrchestrationEffectV2,

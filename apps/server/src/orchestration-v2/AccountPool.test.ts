@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -49,6 +50,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 
@@ -272,6 +274,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const launches = yield* DelegateLaunches.DelegateLaunches;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
     const drain = worker
       .runOnce({ launchSlot: { capacity: 8, release: Effect.void } })
@@ -488,6 +491,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
       notice,
       orchestrator,
       send,
+      sessions,
       startedBy,
       startNext,
       state,
@@ -1043,6 +1047,22 @@ describe("a session that still works in the background", () => {
         providerThreads.map((row) => row.pendingBackgroundTasks?.length),
         [1],
       );
+    }),
+  );
+
+  it.effect("is ended although its thread is stopped before the message starts", () =>
+    Effect.gen(function* () {
+      const { drain, orchestrator, send, sessions, state, threadId } = yield* startWorking(true);
+      const [working] = (yield* orchestrator.getThreadProjection(threadId)).providerSessions;
+      state.usedPercent = [100, 10];
+      yield* send(threadId, "Is it done?");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop"),
+        threadId,
+      });
+      yield* drain;
+      assert.isTrue(Option.isNone(yield* sessions.get(working!.id)));
     }),
   );
 
