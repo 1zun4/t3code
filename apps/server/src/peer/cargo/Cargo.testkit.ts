@@ -762,4 +762,10 @@ export const stagedOn = (machine: Machine) =>
 export const rolloutOf = (id = threadId) =>
   `sessions/2026/12/01/rollout-2026-12-01T00-00-00-codex:${id}.jsonl`;
 export const said = (...texts: ReadonlyArray<string>) =>
-  texts.map((text) => `${JSON.stringify({ type: "response_item", text })}\n`).join("");
+  texts
+    .map((text) => {
+      const payload = { type: "message", role: "user", content: [{ type: "input_text", text }] };
+      const timestamp = "2100-01-01T00:00:00.000Z";
+      return `${JSON.stringify({ timestamp, type: "response_item", payload })}\n`;
+    })
+    .join("");

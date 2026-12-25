@@ -1,4 +1,11 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  formatComposerContextHref,
+  projectComposerContextForProvider,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -103,13 +110,72 @@ it.effect("a session brings no files of other sessions or of the memory", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.effect("a message the session file lacks is noticed, however it is escaped", () =>
+const sentAt = DateTime.makeUnsafe("2026-12-20T10:00:00.000Z");
+const entry = (rest: object, timestamp = "2026-12-20T10:00:03.000Z") =>
+  `${JSON.stringify({ timestamp, ...rest })}\n`;
+const turn = (content: unknown, timestamp?: string) =>
+  entry({ type: "user", message: { role: "user", content } }, timestamp);
+const design = threadContextRecord(
+  { environmentId: EnvironmentId.make("box"), threadId: ThreadId.make("design") },
+  "Old design",
+);
+const look = `Look at [Old design](${formatComposerContextHref("thread", design.contextId)}) first`;
+
+it.effect.each([
+  ['say "hi"\nand größe', turn('say "hi"\nand größe')],
+  [
+    "check it passes $unslop, then push",
+    turn([
+      { type: "text", text: "check it passes /unslop, then push" },
+      { type: "text", text: "/unslop , then push" },
+    ]),
+  ],
+  [
+    "/goal Fix the login",
+    turn(
+      "<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>Fix the login</command-args>",
+    ),
+  ],
+  [
+    look,
+    entry({
+      type: "attachment",
+      attachment: {
+        type: "queued_command",
+        prompt: projectComposerContextForProvider({ text: look, records: [design] }),
+      },
+    }),
+  ],
+  [
+    "/goal Fix the login",
+    entry({
+      type: "event_msg",
+      payload: { type: "thread_goal_updated", goal: { objective: "Fix the login" } },
+    }),
+  ],
+] as const)("the agent read %j in whatever form its session has it", ([text, line]) =>
   Effect.gen(function* () {
     const { path, here } = yield* makeHomes;
     const file = path.join(here, `${session}.jsonl`);
-    yield* write(file, said('say "hi"\nand größe'));
-    expect(yield* Transcript.holds([file], 'say "hi"\nand größe')).toBe(true);
-    expect(yield* Transcript.holds([file], "also fix the logout")).toBe(false);
+    yield* write(file, said("one") + line);
+    const context = { version: 1, records: [design] } as const;
+    expect(yield* Transcript.holds([file], { text, context, createdAt: sentAt })).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.effect("a message counts as unread unless the agent got it after it was sent", () =>
+  Effect.gen(function* () {
+    const { path, here } = yield* makeHomes;
+    const file = path.join(here, `${session}.jsonl`);
+    yield* write(
+      file,
+      turn("yes", "2026-12-20T09:00:00.000Z") +
+        entry({ type: "assistant", message: { role: "assistant", content: "yes" } }) +
+        turn([{ type: "tool_result", tool_use_id: "toolu_1", content: "yes" }]),
+    );
+    expect(yield* Transcript.holds([file], { text: "yes", createdAt: sentAt })).toBe(false);
+    yield* write(file, turn("yes"));
+    expect(yield* Transcript.holds([file], { text: "yes", createdAt: sentAt })).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

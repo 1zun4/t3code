@@ -6,6 +6,7 @@ import {
   MessageId,
   type OrchestrationV2Notification,
   type OrchestrationV2ThreadProjection,
+  RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +16,7 @@ import * as Ref from "effect/Ref";
 
 import {
   asked,
+  createThread,
   git,
   heldTurns,
   idle,
@@ -408,6 +410,67 @@ it.live("a message the session does not hold yet reaches the agent there", () =>
     expect(yield* noteOn(box)).toContain(
       "The user sent this just before the move, and it was not answered:\n\nSECOND: also fix the logout",
     );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("what the agent already read is not told again", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { path, laptop, box } = yield* shopWith({ holdTurn });
+    yield* createThread(laptop, "project:shop");
+    yield* send(laptop, "Check that it passes $unslop, then push");
+    yield* started;
+    const { runs, providerSessions } = yield* until(laptop, threadId, (left) =>
+      left.runs.some(({ status }) => status === "running"),
+    );
+    const { id: runId, requestedAt, rootNodeId } = runs[0]!;
+    const requestId = RuntimeRequestId.make("request:branch");
+    const event = { threadId, runId, occurredAt: requestedAt };
+    yield* laptop.sink.write({
+      events: [
+        {
+          ...event,
+          id: EventId.make("event:asked"),
+          type: "runtime-request.updated",
+          payload: {
+            id: requestId,
+            nodeId: rootNodeId!,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "resolved",
+            responseCapability: { type: "live", providerSessionId: providerSessions[0]!.id },
+            createdAt: requestedAt,
+            resolvedAt: requestedAt,
+          },
+        },
+        {
+          ...event,
+          id: EventId.make("event:answered"),
+          type: "message.updated",
+          payload: {
+            id: MessageId.make(`async-answer:${requestId}`),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "user",
+            text: "Which branch?\nThe release branch",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: requestedAt,
+            updatedAt: requestedAt,
+          },
+        },
+      ],
+    });
+    yield* write(
+      path.join(laptop.codexHome, rolloutOf()),
+      said("Check that it passes /unslop, then push"),
+    );
+    yield* move(laptop, box);
+    expect(yield* noteOn(box)).not.toContain("it was not answered");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

@@ -155,10 +155,17 @@ const messagesOf = Effect.fn("pause.messagesOf")(function* (
 export const interruptedMessages = Effect.fn("pause.interruptedMessages")(function* (
   threadId: ThreadId,
 ) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const logbook = yield* Logbook.Logbook;
   const { interrupted } = yield* logbook.thread(threadId);
   const { messages } = yield* messagesOf(threadId, interrupted);
-  return messages.filter(({ notification }) => notification === undefined);
+  const { runtimeRequests } = yield* threads.getThreadRecords(threadId, ["runtimeRequests"]);
+  const answers = new Set<string>(
+    runtimeRequests.flatMap(({ id, responseCapability }) =>
+      responseCapability.type === "live" ? [`async-answer:${id}`, `approval-feedback:${id}`] : [],
+    ),
+  );
+  return messages.filter(({ id, notification }) => notification === undefined && !answers.has(id));
 });
 
 export const heldMessages = Effect.fn("pause.heldMessages")(function* (threadId: ThreadId) {

@@ -960,8 +960,8 @@ const waitingFor = Effect.fn("Departure.waitingFor")(function* (
   const unread =
     sessionFiles.length === 0
       ? []
-      : yield* Effect.filter(yield* Pause.interruptedMessages(threadId), ({ text }) =>
-          Effect.map(Transcript.holds(sessionFiles, text), (isHeld) => !isHeld),
+      : yield* Effect.filter(yield* Pause.interruptedMessages(threadId), (message) =>
+          Effect.map(Transcript.holds(sessionFiles, message), (isHeld) => !isHeld),
         );
   const held = yield* Pause.heldMessages(threadId);
   const messages = [
