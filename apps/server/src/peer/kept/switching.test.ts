@@ -3,13 +3,34 @@ import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { asked, layerTestHost } from "../cargo/Cargo.testkit.ts";
-import { copiedTo, eventually, keptOn, makeCopied, makePair } from "./kept.testkit.ts";
+import {
+  aheadBy,
+  copiedTo,
+  eventually,
+  keptOn,
+  makeCopied,
+  makePair,
+  relayTo,
+} from "./kept.testkit.ts";
 
 const isGone = <A>(entry: A | undefined): entry is undefined => entry === undefined;
 
-it.live("switching off and on again copies everything anew", () =>
+it.live("switching off and on again copies everything anew, however long the last copy took", () =>
   Effect.gen(function* () {
-    const { laptop, box } = yield* makeCopied();
+    const { laptop, box } = yield* makePair();
+    let minutes = 0;
+    const relay = yield* relayTo(
+      box,
+      (url) =>
+        Effect.sync(() => {
+          if (url.endsWith("/seal")) minutes = 0.5;
+        }),
+      () => Effect.succeed(true),
+    );
+    yield* laptop.linkTo(relay);
+    yield* laptop.restart.pipe(aheadBy(() => minutes));
+    yield* asked(laptop, "project:shop");
+    yield* copiedTo(box, laptop);
     yield* laptop.choose(null);
     yield* eventually(keptOn(box, laptop), isGone);
     yield* laptop.choose(box.environmentId);

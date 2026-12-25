@@ -392,8 +392,10 @@ const make = Effect.gen(function* () {
     const server = yield* MainServer.connect(main);
     if (listedOn !== main) {
       const listed = new Map((yield* inventoryOf(server)).map((kept) => [kept.threadId, kept]));
-      for (const threadId of sent.keys()) {
-        if (listed.get(threadId)?.stamp !== copies.get(threadId)?.stamp) sent.delete(threadId);
+      for (const [threadId, { stamp }] of copies) {
+        if (listed.get(threadId)?.stamp === stamp) continue;
+        sent.delete(threadId);
+        rests.delete(threadId);
       }
       copies = listed;
       listedOn = main;
