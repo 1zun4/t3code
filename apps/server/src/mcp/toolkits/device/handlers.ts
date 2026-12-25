@@ -287,6 +287,24 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   return holders;
 });
 
+const requireUnattendedHubDevice = Effect.fn("handlers.requireUnattendedHubDevice")(function* (
+  state: DeviceServiceState,
+  device: DeviceSummary,
+) {
+  const refusal = !device.booted
+    ? "is not running. Call device_list for current ids."
+    : state.sessions.some(
+          (session) => session.hostId === device.hostId && session.deviceId === device.id,
+        )
+      ? "is open in another thread, so it was not turned off."
+      : state.hosts.find((host) => host.id === device.hostId)?.kind !== "hub"
+        ? "is not open in this thread, so it was not turned off. Call device_open first."
+        : undefined;
+  if (refusal !== undefined) {
+    return yield* new DeviceToolUnavailableError({ reason: `Device ${device.id} ${refusal}` });
+  }
+});
+
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
 const handlers = {
@@ -482,7 +500,9 @@ const handlers = {
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
       if (input.shutdown === true) {
         const sessions = yield* devices.sessionsForThread(scope.thread.threadId);
-        const personal = (yield* devices.state).devices.find(
+        const unopened = deviceId !== undefined && Option.isNone(open);
+        const state = yield* unopened ? devices.list : devices.state;
+        const personal = state.devices.find(
           (device) =>
             device.agentTool?.mayShutDown === false &&
             (hostId === undefined || device.hostId === hostId) &&
@@ -495,6 +515,22 @@ const handlers = {
         if (personal !== undefined) {
           return yield* new DeviceToolUnavailableError({
             reason: `Only the user turns ${personal.name} off, in the Device panel. Call device_close without shutdown to detach.`,
+          });
+        }
+        if (unopened) {
+          const target = yield* pickDevice(state, { deviceId, hostId });
+          yield* requireUnattendedHubDevice(state, target);
+          yield* devices.shutdown({
+            hostId: target.hostId,
+            deviceId: target.id,
+            platform: target.platform,
+          });
+          return {};
+        }
+        if (!sessions.some((session) => hostId === undefined || session.hostId === hostId)) {
+          return yield* new DeviceToolUnavailableError({
+            reason:
+              "No device is open in this thread, so none was turned off. Call device_list and pass the deviceId of one that still runs.",
           });
         }
       }
