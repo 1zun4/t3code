@@ -11,8 +11,10 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import {
   asked,
@@ -398,13 +400,23 @@ it.live("a thread that waits for its usage limit still resumes by itself after a
 it.live("work that cannot be packed is refused while its turn still runs", () =>
   Effect.gen(function* () {
     const { holdTurn, started } = yield* heldTurns;
-    const { path, publish, repo, laptop, box } = yield* shopWith({ holdTurn });
+    const { path, publish, repo, laptop, box } = yield* shopWith({
+      holdTurn,
+      maxBundleBytes: 32 * 1024,
+    });
     const url = yield* publish("lib");
     yield* git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", url, "lib");
     yield* git(repo, "commit", "--quiet", "-m", "lib");
     yield* write(path.join(repo, "lib", "draft.ts"), "half\n");
     yield* running(laptop, "project:shop", started);
     expect(yield* refusal(laptop, box)).toContain("Submodule lib has uncommitted changes.");
+    yield* git(path.join(repo, "lib"), "clean", "--quiet", "--force");
+    const { randomBytes } = yield* SecureRandom.SecureRandom;
+    const fileSystem = yield* FileSystem.FileSystem;
+    yield* fileSystem.writeFile(path.join(repo, "model.bin"), yield* randomBytes(64 * 1024));
+    yield* git(repo, "add", "model.bin");
+    yield* git(repo, "commit", "--quiet", "-m", "model");
+    expect(yield* refusal(laptop, box)).toContain("The thread's files take");
     const { runs, thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
     expect(runs.map(({ status }) => status)).toEqual(["running"]);
     expect(thread.handoff).toBeUndefined();

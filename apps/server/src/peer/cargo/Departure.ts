@@ -62,7 +62,7 @@ import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
 import * as Transcript from "./Transcript.ts";
 import * as Unconfirmed from "./unconfirmed.ts";
-import { branchOf, checkoutOf, repositoryOf, stateOf, unfinishedIn } from "./workingTree.ts";
+import { branchOf, checkoutOf, repositoryOf, unfinishedIn } from "./workingTree.ts";
 
 type Order = typeof Cargo.Order.Type;
 type Answer = typeof Cargo.Answer.Type;
@@ -100,6 +100,16 @@ const decodeRefusal = Schema.decodeUnknownOption(
 
 const Moving = Context.Reference<boolean>("t3/peer/cargo/Departure/Moving", {
   defaultValue: () => false,
+});
+
+export const Bundling = Context.Reference<{
+  readonly maxBytes: number;
+  readonly bundleArgs?: ReadonlyArray<string>;
+}>("t3/peer/cargo/Departure/Bundling", {
+  defaultValue: () => ({
+    maxBytes: Cargo.MAX_BYTES,
+    bundleArgs: ["-c", "core.bigFileThreshold=1m"],
+  }),
 });
 
 class DepartureError extends Schema.TaggedError<DepartureError>()("DepartureError", {
@@ -231,11 +241,22 @@ const requireMovable = Effect.fn("Departure.requireMovable")(function* (cwd: str
   if (bytes > 4 * Cargo.MAX_BYTES) return yield* new DepartureError({ detail: tooLarge(bytes) });
 });
 
+const makeOutbox = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const directory = movesDirectory(config, yield* Path.Path);
+  yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+  return yield* fileSystem.makeTempDirectoryScoped({ directory, prefix: "out-" });
+});
+
 const rehearse = Effect.fn("Departure.rehearse")(
   function* (cwd: string, pack: HandoffGit.HandoffGit["Service"]["pack"]) {
     const random = yield* SecureRandom.SecureRandom;
-    yield* stateOf(pack, cwd, yield* random.uuidV4());
+    const input = { cwd, handoffId: yield* random.uuidV4(), outDir: yield* makeOutbox };
+    const allowance = { ...(yield* Bundling), exclude: yield* withoutNested };
+    yield* pack(input).pipe(Effect.provideService(Allowance, allowance));
   },
+  Effect.scoped,
   Effect.catchTags({
     HandoffTooLargeError: ({ bundleBytes }) =>
       Effect.fail(new DepartureError({ detail: tooLarge(bundleBytes) })),
@@ -275,6 +296,7 @@ export const layer = Layer.effect(
       | ProviderRegistry.ProviderRegistry
       | RepositoryIdentityResolver.RepositoryIdentityResolver
       | SecureRandom.SecureRandom
+      | ServerConfig.ServerConfig
       | ServerEnvironment.ServerEnvironment
       | ThreadManagement.ThreadManagementService
       | VcsProcess.VcsProcess
@@ -1132,7 +1154,6 @@ const carry = Effect.fn("Departure.carry")(function* (
   moving: NonNullable<Effect.Success<ReturnType<typeof departing>>>,
   allowance: Context.Service.Shape<typeof Allowance>,
 ) {
-  const config = yield* ServerConfig.ServerConfig;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const logbook = yield* Logbook.Logbook;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1158,9 +1179,7 @@ const carry = Effect.fn("Departure.carry")(function* (
     });
   }
 
-  const directory = movesDirectory(config, path);
-  yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
-  const staging = yield* fileSystem.makeTempDirectoryScoped({ directory, prefix: "out-" });
+  const staging = yield* makeOutbox;
   const { archive, main, packed, siblings, stayed } = yield* load(
     stock,
     input,
@@ -1269,6 +1288,7 @@ export const packing = Effect.gen(function* () {
     | VcsProcess.VcsProcess
   >();
   const exclude = yield* withoutNested;
+  const bundling = yield* Bundling;
 
   const canPack: HandoffGit.HandoffGit["Service"]["canPack"] = (cwd) =>
     Effect.flatMap(Moving, (moving) => (moving ? Effect.succeed(true) : stock.canPack(cwd)));
@@ -1278,10 +1298,9 @@ export const packing = Effect.gen(function* () {
       const moving = yield* departing(input.handoffId);
       if (moving === null) return yield* stock.pack(input);
       return yield* carry(stock, input, moving, {
+        ...bundling,
         exclude,
-        maxBytes: Cargo.MAX_BYTES,
         timeoutMs: 30 * 60 * 1000,
-        bundleArgs: ["-c", "core.bigFileThreshold=1m"],
       });
     },
     Effect.provideContext(services),
