@@ -54,7 +54,9 @@ it.live("what was said last arrives although the machine did not hear of its las
       "then fix the logout",
       "and tell me when",
     ]);
-    expect(yield* noteOn(box)).not.toContain("more was said after that");
+    const note = yield* noteOn(box);
+    expect(note).not.toContain("more was said after that");
+    expect(note).toMatch(/session was saved \([^)]+\):\n\nUser: LAPTOP_QUESTION/);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

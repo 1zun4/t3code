@@ -187,8 +187,8 @@ const make = Effect.gen(function* () {
   const stage = Effect.fn("Waking.stage")(function* (
     entry: Shelf.Entry,
     sessionId: string,
-    messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
-    { newer, isBehind, knownUntil }: ReturnType<typeof newest>,
+    quoted: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    { isBehind, knownUntil }: ReturnType<typeof newest>,
     { family, hasFiles, how }: Bringing,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -236,11 +236,7 @@ const make = Effect.gen(function* () {
         conversation: knownUntil,
         folder: folder?.takenAt ?? null,
         session: entry.session?.takenAt ?? null,
-        newer: quotedIn(
-          messages,
-          newer?.position ?? messages.length,
-          entry.waiting.filter((one) => one.kind === "queued").length,
-        ),
+        newer: quoted,
         isBehind,
         family,
       },
@@ -335,8 +331,12 @@ const make = Effect.gen(function* () {
     entry: Shelf.Entry,
     { newer }: ReturnType<typeof newest>,
   ) {
-    const messages = yield* shelf.messages(entry);
-    return newer === null ? messages : [...messages.slice(0, newer.position), ...newer.messages];
+    const copied = yield* shelf.messages(entry);
+    const position = newer?.position ?? copied.length;
+    const messages = [...copied.slice(0, position), ...(newer?.messages ?? [])];
+    const queued = entry.waiting.filter(({ kind }) => kind === "queued").length;
+    const unheard = copied.slice(position).filter(({ role }) => role === "user").length;
+    return { messages, quoted: quotedIn(messages, position, Math.max(0, queued - unheard)) };
   });
 
   const bring = Effect.fn("Waking.bring")(function* <E>(
@@ -348,8 +348,8 @@ const make = Effect.gen(function* () {
     const { goodbye, label, environmentId } = machine;
     const said = newest(goodbye, entry);
     const { knownUntil } = said;
-    const messages = yield* saidIn(entry, said);
-    const staged = yield* stage(entry, machine.sessionId, messages, said, bringing);
+    const { messages, quoted } = yield* saidIn(entry, said);
+    const staged = yield* stage(entry, machine.sessionId, quoted, said, bringing);
     const files = !bringing.hasFiles
       ? "Its files could not be put in place here."
       : entry.folder === null
