@@ -76,7 +76,11 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  agentAccountPick,
+  getProviderOptionCurrentValue,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -2139,7 +2143,7 @@ const make = Effect.gen(function* () {
         instanceId,
         model,
         ...(options === undefined ? {} : { options }),
-        ...(requestedInstanceId === undefined ? {} : { accountChosen: true }),
+        ...agentAccountPick(requestedInstanceId, inheritedSelection.instanceId),
       },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };

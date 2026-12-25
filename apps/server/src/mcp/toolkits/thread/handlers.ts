@@ -14,7 +14,7 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
+import { agentAccountPick, modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -327,6 +327,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
+          caller,
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
@@ -348,7 +349,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             type,
             threadId: thread.id,
             commandId: yield* newCommandId(),
-            modelSelection: { ...modelSelection, accountChosen: true },
+            modelSelection: {
+              ...modelSelection,
+              ...agentAccountPick(modelSelection.instanceId, caller?.modelSelection.instanceId),
+            },
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };

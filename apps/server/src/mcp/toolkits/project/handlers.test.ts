@@ -547,7 +547,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   ),
 );
 
-it.effect("a thread's launch keeps to an account only when it names one", () =>
+it.effect("a thread's launch keeps to an account only when it names another than its own", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -568,10 +568,13 @@ it.effect("a thread's launch keeps to an account only when it names one", () =>
           },
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Named", modelSelection });
+      const other = { ...modelSelection, instanceId: "claude_work" };
+      yield* call("t3_thread_launch", { projectId, title: "Named", modelSelection: other });
+      yield* call("t3_thread_launch", { projectId, title: "Repeated", modelSelection });
       yield* call("t3_thread_launch", { projectId, title: "Inherited" });
       expect(launched.map((launch) => launch.modelSelection)).toEqual([
-        { ...modelSelection, accountChosen: true },
+        { ...other, accountChosen: true },
+        modelSelection,
         modelSelection,
       ]);
     }),

@@ -1470,19 +1470,30 @@ it.effect("a task naming another driver there never runs its model on the parent
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a task that names an account there keeps to it", () =>
+it.effect.each([
+  {
+    name: "another account there keeps to it",
+    named: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+    launched: { accountChosen: true },
+  },
+  { name: "its parent's own account stays automatic", named: modelSelection, launched: {} },
+])("a task that names $name", ({ launched, named }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, a } = yield* setupDelegation();
 
       const result = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
-        target: { environmentId: box.environmentId, providerInstanceId: instanceId },
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: named.instanceId,
+          model: named.model,
+        },
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
-        ...modelSelection,
-        accountChosen: true,
+        ...named,
+        ...launched,
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

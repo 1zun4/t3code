@@ -615,6 +615,13 @@ export function pickModelSelection(
   return account.automaticAccount ? automatic : { ...automatic, accountChosen: true };
 }
 
+export function agentAccountPick(
+  named: ProviderInstanceId | undefined,
+  own: ProviderInstanceId | undefined,
+): { readonly accountChosen?: boolean } {
+  return named === undefined || named === own ? {} : { accountChosen: true };
+}
+
 export function replaceModelOptions(
   { options: _, ...selection }: ModelSelection,
   options: ReadonlyArray<ProviderOptionSelection> | null | undefined,

@@ -39,6 +39,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { agentAccountPick } from "@t3tools/shared/model";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -599,7 +600,13 @@ const launchesThread = McpToolAccess.startsThreads(
       const modelSelection =
         launchedModel ??
         (caller && validatedModelSelection
-          ? { ...validatedModelSelection, accountChosen: true }
+          ? {
+              ...validatedModelSelection,
+              ...agentAccountPick(
+                validatedModelSelection.instanceId,
+                caller.modelSelection.instanceId,
+              ),
+            }
           : validatedModelSelection) ??
         caller?.modelSelection ??
         (projectDefaults

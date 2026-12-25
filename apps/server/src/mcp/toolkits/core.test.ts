@@ -756,6 +756,48 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   );
 });
 
+it.effect("a thread picks an account for another only when it is not its own", () => {
+  const workerThreadId = ThreadId.make("mcp-core-worker");
+  const picks: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    for (const instanceId of ["codex", "codex_work"]) {
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_configure",
+          arguments: { threadId: workerThreadId, modelSelection: { instanceId, model: "gpt-5" } },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    }
+    expect(picks).toEqual([
+      { instanceId: "codex", model: "gpt-5" },
+      { instanceId: "codex_work", model: "gpt-5", accountChosen: true },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId),
+          McpToolAccessTestkit.liveThreadShell(workerThreadId, { activeRunId: null }),
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            "modelSelection" in command
+              ? Effect.sync(() => {
+                  picks.push(command.modelSelection);
+                  return { sequence: 7, storedEvents: [] };
+                })
+              : real.dispatch(command),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("hides act-as-caller tools from a client caller", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
