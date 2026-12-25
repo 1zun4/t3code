@@ -98,9 +98,14 @@
         </activity>
 
         <activity
-            android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"
+            android:name=".PermissionActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"
+            android:exported="false"
+            android:targetActivity=".PermissionActivity" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
