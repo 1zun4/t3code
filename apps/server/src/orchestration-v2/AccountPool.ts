@@ -4,9 +4,11 @@ import {
   isCompactionCommandMessage,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderSession,
   type ProjectId,
   type ProviderInstanceId,
+  type ProviderSessionId,
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   accountsOf,
   type DispatchCommand,
+  EndedBackgroundWork,
   hasQuotaAgain,
   OwnAccountCommand,
   sleepsUntilReset,
@@ -48,6 +51,7 @@ interface Placement {
   readonly command: DispatchCommand;
   readonly ownAccount?: DispatchCommand;
   readonly left?: ProviderInstanceId;
+  readonly ends?: Effect.Success<typeof EndedBackgroundWork>;
   readonly wakes?: boolean;
 }
 
@@ -126,11 +130,11 @@ const make = Effect.gen(function* () {
     return working.find((session) => session.id === conversation?.providerSessionId);
   });
 
-  const endSession = Effect.fn("AccountPool.endSession")(function* (
+  const endedWork = Effect.fn("AccountPool.endedWork")(function* (
     threadId: ThreadId,
-    session: OrchestrationV2ProviderSession,
+    sessions: ReadonlyArray<OrchestrationV2ProviderSession>,
   ) {
-    const records = yield* orchestrator.getThreadRecords(
+    const { providerThreads, runs, turnItems } = yield* orchestrator.getThreadRecords(
       threadId,
       ["providerThreads", "runs", "turnItems"],
       {
@@ -138,13 +142,14 @@ const make = Effect.gen(function* () {
         turnItemStatuses: ["pending", "running", "waiting"],
       },
     );
-    const { runs, turnItems } = records;
-    const providerThreads = records.providerThreads.filter(
-      (thread) => thread.providerSessionId === session.id && thread.ownerNodeId === null,
+    const ended = new Map<ProviderSessionId, Array<OrchestrationV2DomainEvent>>(
+      sessions.map(({ id }) => [id, []]),
     );
     for (const thread of providerThreads) {
+      const events =
+        thread.providerSessionId === null ? undefined : ended.get(thread.providerSessionId);
       const run = latestStartedRun(runs, thread.id);
-      if (run === undefined) continue;
+      if (events === undefined || thread.ownerNodeId !== null || run === undefined) continue;
       const restartCancelledBackgroundWork = mergeRestartCancelledBackgroundWork(
         run.restartCancelledBackgroundWork ?? [],
         (thread.pendingBackgroundTasks ?? []).map(cancelledRosterTaskWork),
@@ -156,29 +161,17 @@ const make = Effect.gen(function* () {
         ),
       );
       if (restartCancelledBackgroundWork.length === 0) continue;
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* ids.allocate.event({ threadId }),
-            type: "run.background-work-cancelled",
-            threadId,
-            runId: run.id,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: yield* DateTime.now,
-            payload: { runId: run.id, restartCancelledBackgroundWork },
-          },
-        ],
+      events.push({
+        id: yield* ids.allocate.event({ threadId }),
+        type: "run.background-work-cancelled",
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: { runId: run.id, restartCancelledBackgroundWork },
       });
     }
-    const moving = providerThreads.find(
-      (thread) => thread.id === records.thread.activeProviderThreadId,
-    );
-    yield* sessions.detach({
-      providerSessionId: session.id,
-      threadId,
-      detail: "Provider account changed.",
-      ...(moving === undefined ? {} : { handoffProviderThread: moving }),
-    });
+    return ended;
   });
 
   const moveQueue = Effect.fn("AccountPool.moveQueue")(function* (
@@ -250,7 +243,10 @@ const make = Effect.gen(function* () {
       return { command };
     if (command.type === "message.dispatch" && command.commandId.startsWith(MOVE_ID)) {
       const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
-      return { command, left: thread.modelSelection.instanceId };
+      const left = thread.modelSelection.instanceId;
+      const working =
+        left === wanted.instanceId ? [] : yield* sessionsWithWork(command.threadId, [left]);
+      return { command, left, ends: yield* endedWork(command.threadId, working) };
     }
     const records =
       command.type === "thread.create"
@@ -290,17 +286,18 @@ const make = Effect.gen(function* () {
       : isRunning
         ? stays
         : (choose(stays) ?? stays ?? wanted.instanceId);
-    if (!picked && !isRunning && stays !== undefined) {
-      const threadId = records!.thread.id;
-      const working = yield* conversationWithWork(
-        threadId,
-        accounts.map((account) => account.instanceId).filter((id) => id !== instanceId),
-      );
-      if (working !== undefined) {
-        if (command.type !== "message.dispatch" || isUsable(working.providerInstanceId))
-          instanceId = working.providerInstanceId;
-        else if (!isSideRun) yield* endSession(threadId, working);
-      }
+    const working =
+      picked || isRunning || stays === undefined
+        ? undefined
+        : yield* conversationWithWork(
+            records!.thread.id,
+            accounts.map((account) => account.instanceId).filter((id) => id !== instanceId),
+          );
+    let ends: Effect.Success<typeof EndedBackgroundWork> = new Map();
+    if (working !== undefined) {
+      if (command.type !== "message.dispatch" || isUsable(working.providerInstanceId))
+        instanceId = working.providerInstanceId;
+      else if (!isSideRun) ends = yield* endedWork(command.threadId, [working]);
     }
     const modelSelection = { ...wanted, instanceId };
     const own = { ...wanted, instanceId: stays ?? wanted.instanceId };
@@ -314,10 +311,11 @@ const make = Effect.gen(function* () {
       )
     ) {
       const { modelSelection: _, ...follows } = command;
-      return { command: follows, isOpen };
+      return { command: follows, ends, isOpen };
     }
     return {
       command: { ...command, modelSelection },
+      ends,
       isOpen,
       ...(picked || own.instanceId === instanceId
         ? {}
@@ -342,7 +340,7 @@ const make = Effect.gen(function* () {
     const wakes = placed.isOpen === true && sleepsUntilReset(thread, yield* settings.getSettings);
     return "ownAccount" in placed
       ? { ...placed, ownAccount: request, wakes }
-      : { command: request, wakes };
+      : { ...placed, command: request, wakes };
   });
 
   const moveLimited = Effect.fn("AccountPool.moveLimited")(function* (limited: LimitedThread) {
@@ -417,10 +415,6 @@ const make = Effect.gen(function* () {
     }
     if (target === undefined || (yield* orchestrator.hasUnsettledCheckpointCapture(limited.id)))
       return null;
-    if (target.instanceId !== limited.providerInstanceId) {
-      const working = yield* sessionsWithWork(limited.id, [limited.providerInstanceId]);
-      yield* Effect.forEach(working, (session) => endSession(limited.id, session));
-    }
     const id = `${MOVE_ID}${latestRunId}:${Math.floor(now / 60_000)}`;
     const compaction = messages.find(isCompactionCommandMessage);
     return {
@@ -456,8 +450,9 @@ const make = Effect.gen(function* () {
             Effect.as({ command: request }),
           ),
         ),
-        Effect.flatMap(({ command, left, ownAccount, wakes }: Placement) =>
+        Effect.flatMap(({ command, ends = new Map(), left, ownAccount, wakes }: Placement) =>
           orchestrator.dispatch(command).pipe(
+            Effect.provideService(EndedBackgroundWork, ends),
             Effect.provideService(OwnAccountCommand, ownAccount),
             Effect.tap(() =>
               command.type === "message.dispatch" && wakes === true

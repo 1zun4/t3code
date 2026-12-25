@@ -1,10 +1,12 @@
 import {
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type ProjectId,
   type ProviderInstanceId,
+  type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings as Settings,
@@ -36,6 +38,10 @@ export const OwnAccountCommand = Context.Reference<DispatchCommand | undefined>(
   "t3/orchestration-v2/OwnAccountCommand",
   { defaultValue: () => undefined },
 );
+
+export const EndedBackgroundWork = Context.Reference<
+  ReadonlyMap<ProviderSessionId, ReadonlyArray<OrchestrationV2DomainEvent>>
+>("t3/orchestration-v2/EndedBackgroundWork", { defaultValue: () => new Map() });
 
 export const planOrKeepAccount = <A, E, R>(
   command: DispatchCommand,

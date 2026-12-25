@@ -5,8 +5,10 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -20,6 +22,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -118,6 +121,25 @@ describe("chooseAccount", () => {
     assert.isUndefined(choose([signedOut, without]));
   });
 });
+
+type Reported<Item = OrchestrationV2TurnItem> = Item extends OrchestrationV2TurnItem
+  ? Omit<
+      Item,
+      | "id"
+      | "threadId"
+      | "runId"
+      | "nodeId"
+      | "providerThreadId"
+      | "providerTurnId"
+      | "nativeItemRef"
+      | "parentItemId"
+      | "ordinal"
+      | "title"
+      | "startedAt"
+      | "completedAt"
+      | "updatedAt"
+    >
+  : never;
 
 const startPool = Effect.fnUntraced(function* (options?: {
   readonly sharesSessions?: boolean;
@@ -296,7 +318,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
       outcome?: {
         readonly limitedForHours?: number;
         readonly leaves?: string;
-        readonly says?: string;
+        readonly reports?: ReadonlyArray<Reported>;
       },
     ) {
       const { providerThreads, providerTurns } = yield* orchestrator.getThreadProjection(
@@ -311,12 +333,13 @@ const startPool = Effect.fnUntraced(function* (options?: {
           event.payload.id === turn.runId &&
           event.payload.completedAt !== null,
       );
-      if (outcome?.says !== undefined) {
+      for (const [index, item] of (outcome?.reports ?? []).entries()) {
         yield* Queue.offer(events, {
           type: "turn_item.updated",
           driver,
           turnItem: {
-            id: TurnItemId.make(`item:${turn.runId}`),
+            ...item,
+            id: TurnItemId.make(`item:${turn.runId}:${index}`),
             threadId: turn.threadId,
             runId: turn.runId,
             nodeId: turn.rootNodeId,
@@ -324,18 +347,39 @@ const startPool = Effect.fnUntraced(function* (options?: {
             providerTurnId: providerTurn.id,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: turn.providerTurnOrdinal * 100 + 1,
-            type: "assistant_message",
-            messageId: MessageId.make(`reply:${turn.runId}`),
-            text: outcome.says,
-            streaming: false,
-            status: "completed",
+            ordinal: turn.providerTurnOrdinal * 100 + 1 + index,
             title: null,
             startedAt: at,
-            completedAt: at,
+            completedAt: item.status === "completed" ? at : null,
             updatedAt: at,
           },
         });
+        if (item.type === "subagent")
+          yield* Queue.offer(events, {
+            type: "subagent.updated",
+            driver,
+            subagent: {
+              id: item.subagentId,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              parentNodeId: turn.rootNodeId,
+              origin: item.origin,
+              createdBy: "agent",
+              driver,
+              providerInstanceId: item.providerInstanceId,
+              providerThreadId: null,
+              childThreadId: item.childThreadId,
+              nativeTaskRef: null,
+              prompt: item.prompt,
+              title: null,
+              model: null,
+              status: item.status,
+              result: item.result,
+              startedAt: at,
+              completedAt: null,
+              updatedAt: at,
+            },
+          });
       }
       if (outcome?.leaves !== undefined) {
         state.worksInBackground = true;
@@ -410,6 +454,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     return {
       accounts,
       create,
+      drain,
       end,
       eventSink,
       launches,
@@ -439,6 +484,18 @@ const startPool = Effect.fnUntraced(function* (options?: {
       turns,
     };
   }).pipe(Effect.provideContext(context));
+});
+
+const subagent = (prompt: string): Reported => ({
+  type: "subagent",
+  status: "running",
+  subagentId: NodeId.make(`node:${prompt}`),
+  origin: "provider_native",
+  driver,
+  providerInstanceId: first,
+  childThreadId: null,
+  prompt,
+  result: null,
 });
 
 const limitThreads = Effect.fnUntraced(function* (
@@ -786,12 +843,13 @@ it.effect.each([
 
 describe("a session that still works in the background", () => {
   const endedWork =
-    /Note: the agent runtime process exited, .* cancelled[^\n]*\n- shell: Build the app \(id task\)\n/u;
+    /Note: the agent runtime process exited, .* cancelled[^\n]*\n- shell: Build the app \(id task\)\n- subagent: Review the app\n/u;
   const startWorking = Effect.fnUntraced(function* (sharesSessions: boolean) {
     const pool = yield* startPool({ sharesSessions });
     const threadId = yield* pool.create("thread:working");
     yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Start the build")), {
       leaves: "Build the app",
+      reports: [subagent("Review the app")],
     });
     return { ...pool, threadId };
   });
@@ -830,8 +888,14 @@ describe("a session that still works in the background", () => {
         assert.deepEqual(yield* accounts(threadId), [first, second]);
         assert.match(turn.message.text, endedWork);
         assert.include(turn.message.text, "Is it done?");
-        const { providerSessions, providerThreads } =
+        const { providerSessions, providerThreads, subagents, turnItems } =
           yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          [...subagents, ...turnItems.filter((item) => item.type === "subagent")].map(
+            ({ status }) => status,
+          ),
+          ["interrupted", "interrupted"],
+        );
         assert.deepEqual(
           providerSessions.map((session) => session.providerInstanceId),
           [second],
@@ -841,6 +905,55 @@ describe("a session that still works in the background", () => {
           [],
         );
       }),
+  );
+
+  it.effect.each<{
+    readonly name: string;
+    readonly state: Partial<LimitedThreads["state"]>;
+    readonly act: (
+      pool: Effect.Success<ReturnType<typeof startWorking>>,
+    ) => Effect.Effect<unknown, Orchestrator.OrchestratorV2Error>;
+    readonly refused?: RegExp;
+    readonly accounts: ReadonlyArray<ProviderInstanceId>;
+  }>([
+    {
+      name: "a message its thread cannot take",
+      state: { usedPercent: [100, 10] },
+      act: ({ send, threadId }) =>
+        send(threadId, "Is it done? ".repeat(12_000), { commandId: CommandId.make("too-long") }),
+      refused: /Message exceeds/u,
+      accounts: [first],
+    },
+    {
+      name: "a message that was sent before",
+      state: { usedPercent: [100, 10] },
+      act: ({ send, threadId }) => send(threadId, "Start the build"),
+      accounts: [first],
+    },
+  ])("keeps working after $name", ({ accounts, act, refused, state }) =>
+    Effect.gen(function* () {
+      const pool = yield* startWorking(true);
+      Object.assign(pool.state, state);
+      const answer = yield* act(pool).pipe(
+        Effect.as("accepted"),
+        Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+      );
+      yield* pool.drain;
+      if (refused === undefined) assert.equal(answer, "accepted");
+      else assert.match(answer, refused);
+      const { providerThreads, runs, thread } = yield* pool.orchestrator.getThreadProjection(
+        pool.threadId,
+      );
+      assert.deepEqual(
+        runs.map((run) => run.providerInstanceId),
+        accounts,
+      );
+      assert.equal(thread.modelSelection.model, model);
+      assert.deepEqual(
+        providerThreads.map((row) => row.pendingBackgroundTasks?.length),
+        [1],
+      );
+    }),
   );
 
   it.effect("is left alone by a scheduled run in a fresh session", () =>
@@ -906,18 +1019,19 @@ describe("a session that still works in the background", () => {
       });
       const threadId = yield* create("thread:limited");
       yield* end(yield* startedBy(send(threadId, "Start the build")), {
-        limitedForHours: 1,
         leaves: "Build the app",
+        reports: [subagent("Review the app")],
       });
+      yield* end(yield* startedBy(send(threadId, "Is it done?")), { limitedForHours: 1 });
       yield* Effect.repeat(sweep, { times: 1 });
-      assert.deepEqual(yield* accounts(threadId), [first, second]);
+      assert.deepEqual(yield* accounts(threadId), [first, first, second]);
       assert.match(turns.at(-1)!.turn.message.text, endedWork);
     }),
   );
 });
 
 describe("a background command that ends after the limit", () => {
-  const wakeLimited = Effect.fnUntraced(function* (says?: string) {
+  const wakeLimited = Effect.fnUntraced(function* (...reports: ReadonlyArray<Reported>) {
     const pool = yield* startPool({ sharesSessions: true });
     pool.state.usedPercent = [100, 100];
     const threadId = yield* pool.create("thread:waiting");
@@ -937,7 +1051,7 @@ describe("a background command that ends after the limit", () => {
         creationSource: "provider",
       }),
     );
-    yield* pool.end(wake, says === undefined ? undefined : { says });
+    yield* pool.end(wake, { reports });
     return { ...pool, threadId };
   });
 
@@ -963,7 +1077,13 @@ describe("a background command that ends after the limit", () => {
 
   it.effect("ends the wait when the agent went on by itself", () =>
     Effect.gen(function* () {
-      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited("The build is green.");
+      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited({
+        type: "assistant_message",
+        messageId: MessageId.make("message:reply"),
+        text: "The build is green.",
+        streaming: false,
+        status: "completed",
+      });
       state.usedPercent = [100, 10];
       yield* sweep;
       assert.deepEqual(yield* moves, []);

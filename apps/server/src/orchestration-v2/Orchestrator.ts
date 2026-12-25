@@ -147,7 +147,12 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { makeAwaitsMove, MOVE_GRACE, planOrKeepAccount } from "./AccountPlacement.ts";
+import {
+  EndedBackgroundWork,
+  makeAwaitsMove,
+  MOVE_GRACE,
+  planOrKeepAccount,
+} from "./AccountPlacement.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
@@ -9740,7 +9745,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
-      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
+      const endedWork = (yield* EndedBackgroundWork).get(detaching.id);
+      if (endedWork !== undefined) {
+        yield* Ref.update(events, (existing) => [...existing, ...endedWork]);
+      } else if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
         // A handoff starts its own session, so the busy one stays up, as for a queued handoff.

@@ -1321,6 +1321,7 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly handoffProviderThread?: OrchestrationV2ProviderThread;
         }) {
           if (
             input.reason === "server_shutdown" ||
@@ -1335,7 +1336,9 @@ export const layerWithOptions = (
               "providerThreads",
             ]);
             const sessionThreads = projection.providerThreads.filter(
-              (providerThread) => providerThread.providerSessionId === providerSessionId,
+              (providerThread) =>
+                providerThread.providerSessionId === providerSessionId ||
+                providerThread.id === input.handoffProviderThread?.id,
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
@@ -1854,6 +1857,7 @@ export const layerWithOptions = (
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
         readonly detachedThreadId?: ThreadId;
+        readonly handoffProviderThread?: OrchestrationV2ProviderThread;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
@@ -1873,9 +1877,8 @@ export const layerWithOptions = (
                       ? {}
                       : { detachedThreadId: input.detachedThreadId };
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
+                    ...input,
                     entry,
-                    reason: input.reason,
-                    ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
@@ -4218,6 +4221,7 @@ export const layerWithOptions = (
                 reason: "manual_shutdown",
                 ...(input.detail === undefined ? {} : { detail: input.detail }),
                 detachedThreadId: input.threadId,
+                ...(handoff === undefined ? {} : { handoffProviderThread: handoff }),
               });
               return;
             }
