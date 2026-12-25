@@ -496,3 +496,14 @@ it.live("linked pull requests go along, and a watched one is watched there", () 
     ]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
+
+it.live("what a running thread watched is watched there", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { laptop, box } = yield* shopWith({ holdTurn });
+    yield* running(laptop, "project:shop", started);
+    yield* watchPull(laptop, 7);
+    const { there } = yield* move(laptop, box);
+    expect(watchedOn(there)).toEqual([[7, "merged"]]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);

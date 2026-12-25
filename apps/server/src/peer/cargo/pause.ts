@@ -94,6 +94,21 @@ export const stop = Effect.fn("pause.stop")(function* (threadId: ThreadId) {
   );
 });
 
+export const withWatches = Effect.fn("pause.withWatches")(function* (
+  thread: OrchestrationV2AppThread,
+) {
+  const logbook = yield* Logbook.Logbook;
+  const { before } = yield* logbook.thread(thread.id);
+  return {
+    ...thread,
+    pullRequests: (thread.pullRequests ?? []).map((link) =>
+      link.watch === undefined && before?.watched.includes(nameOf(link)) === true
+        ? { ...link, watch: link.endedWatch }
+        : link,
+    ),
+  };
+});
+
 export const goQuiet = Effect.fn("pause.goQuiet")(
   function* (threadId: ThreadId) {
     const threads = yield* ThreadManagement.ThreadManagementService;

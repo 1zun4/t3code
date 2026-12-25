@@ -995,7 +995,8 @@ const carry = Effect.fn("Departure.carry")(function* (
   const logbook = yield* Logbook.Logbook;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { thread, handoff, providerThreads } = moving;
+  const { handoff, providerThreads } = moving;
+  const thread = yield* Pause.withWatches(moving.thread);
   if (yield* Pause.isBusy(thread.id)) yield* rehearse(input.cwd, stock.pack);
   yield* Pause.goQuiet(thread.id);
   const described = yield* describe(thread, handoff, input, stock.canPack);
