@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -80,7 +81,7 @@ const leaving = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const own = yield* environment.getEnvironmentId;
-  const found = new Set<ThreadId>();
+  const found = new Map<ThreadId, string>();
   const children = new Map<ThreadId, Wire.Goodbye["children"][number]>();
   const running = yield* Effect.filter(
     (yield* recovery.continuations).map(({ threadId }) => threadId),
@@ -111,7 +112,7 @@ const leaving = Effect.gen(function* () {
     const isMoving = thread.handoff !== undefined && thread.handoff.state !== "failed";
     const isFenced = thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin);
     if (isMoving || isFenced) continue;
-    found.add(threadId);
+    found.set(threadId, DateTime.formatIso(thread.updatedAt));
     for (const { childThreadId, origin, prompt, remoteChild, title } of subagents) {
       const there = remoteChild?.threadId ?? childThreadId;
       if (origin !== "app_owned" || there === null) continue;
@@ -354,34 +355,40 @@ export const settle = Effect.fn("Parting.settle")(function* (
 export const goodbye = Effect.fn("Parting.goodbye")(function* (
   main: EnvironmentId,
   boot: string,
-  sentOf: (threadId: ThreadId) => ReadonlyArray<string> | null | undefined,
+  copyOf: (
+    threadId: ThreadId,
+  ) => { readonly stamp: string; readonly sent: ReadonlyArray<string> | null } | undefined,
 ) {
   const handoffs = yield* ThreadHandoff.ThreadHandoff;
   const random = yield* SecureRandom.SecureRandom;
-  const parting = Effect.gen(function* () {
-    const { found, children } = yield* leaving;
-    let room = NEWER_BYTES;
-    const named: Array<Wire.Goodbye["threads"][number]> = [];
-    for (const threadId of found) {
-      const sent = sentOf(threadId);
-      if (sent === undefined) {
-        named.push({ threadId, isBehind: true, newer: null });
-        continue;
-      }
-      const now = yield* handoffs.transcript(threadId);
-      const newer = newerThan(sent, now);
-      const isCurrent = newer.messages.length === 0;
-      const bytes = isCurrent ? 0 : Buffer.byteLength(encodeMessages(newer.messages));
-      const fits = bytes <= room;
-      if (fits) room -= bytes;
-      named.push({ threadId, isBehind: !fits, newer: fits && !isCurrent ? newer : null });
-    }
-    return { named, children };
-  });
-  const [server, { named, children }] = yield* Effect.all([MainServer.connect(main), parting], {
+  const readUntil = (yield* Clock.currentTimeMillis) + 1_000;
+  const [server, { found, children }] = yield* Effect.all([MainServer.connect(main), leaving], {
     concurrency: 2,
   }).pipe(Effect.timeout("1500 millis"));
-  if (named.length === 0) return [];
+  if (found.size === 0) return [];
+
+  const known = { isBehind: false, newer: null };
+  const behind = { isBehind: true, newer: null };
+  let room = NEWER_BYTES;
+  const newest = Effect.fnUntraced(
+    function* (threadId: ThreadId, updatedAt: string) {
+      const copy = copyOf(threadId);
+      if (copy?.stamp === updatedAt) return known;
+      const left = readUntil - (yield* Clock.currentTimeMillis);
+      if (copy === undefined || left <= 0) return behind;
+      const said = yield* handoffs.transcript(threadId).pipe(Effect.timeout(left));
+      const newer = newerThan(copy.sent, said);
+      if (newer.messages.length === 0) return known;
+      const bytes = Buffer.byteLength(encodeMessages(newer.messages));
+      if (bytes > room) return behind;
+      room -= bytes;
+      return { isBehind: false, newer };
+    },
+    Effect.orElseSucceed(() => behind),
+  );
+  const named = yield* Effect.forEach(found, ([threadId, updatedAt]) =>
+    Effect.map(newest(threadId, updatedAt), (one) => ({ threadId, ...one })),
+  );
 
   const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
   const held = yield* Effect.filter(

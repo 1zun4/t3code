@@ -25,6 +25,7 @@ import {
   copiedMachine,
   copiedTo,
   delegate,
+  delegateTo,
   isHeld,
   keptOn,
   landedOn,
@@ -33,6 +34,8 @@ import {
   makeCopied,
   makeRunning,
   relayTo,
+  settled,
+  turnEnded,
   woken,
 } from "./kept.testkit.ts";
 
@@ -178,6 +181,52 @@ it.live("a parent that goes on there alone is told that its child stayed", () =>
     const note = yield* noteOn(box);
     expect(note).toContain('Your task "Read the logs" did not come along: [Read the logs](');
     expect(note).toContain(`(thread ${child} in environment ${laptop.environmentId})`);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("threads go along although nobody has time to read what was said last", () =>
+  Effect.gen(function* () {
+    let isLeaving = false;
+    const { laptop, box } = yield* makeRunning({
+      laptop: {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (id, fields, filter) =>
+            isLeaving && filter?.recentMessageLimit === 2_000
+              ? Effect.never
+              : store.getThreadRecords(id, fields, filter),
+        }),
+      },
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "0 millis" } },
+    });
+    const waiting = ThreadId.make("thread:waiting");
+    const running = [threadId, ThreadId.make("thread:logout"), ThreadId.make("thread:signup")];
+    for (const id of [waiting, ...running.slice(1)]) {
+      yield* createThread(laptop, "project:shop", null, id);
+      yield* send(laptop, "look at this too", false, id);
+      yield* until(laptop, id, ({ runs }) => runs[0]?.status === "running");
+      yield* copiedTo(box, laptop, ({ folder }) => folder !== null, id);
+    }
+    yield* delegateTo(laptop, box, ThreadId.make("thread:task"), "Read the logs", waiting);
+    yield* turnEnded(laptop, waiting);
+    yield* settled(laptop, box, waiting);
+    isLeaving = true;
+    for (const id of running) {
+      yield* laptop.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`command:rename:${id}`),
+        threadId: id,
+        title: "Renamed since the copy",
+      });
+    }
+    yield* laptop.stop;
+    const left = yield* Effect.forEach([waiting, ...running], (id) =>
+      laptop.orchestrator.getThreadProjection(id),
+    );
+    expect(left.map(isHeld)).toEqual([true, true, true, true]);
+    const { goodbye } = yield* copiedMachine(box, laptop, (machine) => machine.goodbye !== null);
+    const behind = goodbye?.threads.flatMap((one) => (one.isBehind ? [one.threadId] : []));
+    expect(new Set(behind)).toEqual(new Set(running));
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

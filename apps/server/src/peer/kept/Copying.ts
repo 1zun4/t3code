@@ -465,9 +465,10 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const main = yield* mainServer;
       if (main === null || (yield* restartExpected)) return;
-      const accepted = yield* Parting.goodbye(main, boot, (threadId) =>
-        copies.has(threadId) ? (sent.get(threadId) ?? null) : undefined,
-      );
+      const accepted = yield* Parting.goodbye(main, boot, (threadId) => {
+        const copy = copies.get(threadId);
+        return copy && { stamp: copy.stamp, sent: sent.get(threadId) ?? null };
+      });
       yield* Effect.logInfo("Said goodbye to the main server", { threads: accepted.length });
     }).pipe(
       Effect.withSpan("server.shutdown.goodbye"),
