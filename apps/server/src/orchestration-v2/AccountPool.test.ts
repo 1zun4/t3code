@@ -1257,8 +1257,8 @@ it.effect.each([
 );
 
 describe("a background command that ends after the limit", () => {
-  const limitThread = Effect.gen(function* () {
-    const pool = yield* startPool({ sharesSessions: true });
+  const limitThread = Effect.fnUntraced(function* (sharesSessions: boolean) {
+    const pool = yield* startPool({ sharesSessions });
     pool.state.usedPercent = [100, 100];
     const threadId = yield* pool.create("thread:waiting");
     yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Fix the build")), {
@@ -1274,39 +1274,58 @@ describe("a background command that ends after the limit", () => {
       });
     return { ...pool, report, threadId };
   });
-  const wakeLimited = Effect.fnUntraced(function* (...reports: ReadonlyArray<Reported>) {
-    const pool = yield* limitThread;
+  const wakeLimited = Effect.fnUntraced(function* (
+    reports: ReadonlyArray<Reported> = [],
+    sharesSessions = true,
+  ) {
+    const pool = yield* limitThread(sharesSessions);
     yield* pool.end(yield* pool.startedBy(pool.report("Build finished")), { reports });
     return pool;
   });
+  const commandEnd: Reported = {
+    type: "command_execution",
+    status: "completed",
+    input: "cargo test",
+    output: "Duration: 3m19s",
+    exitCode: 0,
+  };
 
   it.effect.each<{ readonly name: string; readonly reports: ReadonlyArray<Reported> }>([
     { name: "a wake without anything", reports: [] },
-    {
-      name: "a wake with the command's end",
-      reports: [
-        {
-          type: "command_execution",
-          status: "completed",
-          input: "cargo test",
-          output: "Duration: 3m19s",
-          exitCode: 0,
-        },
-      ],
-    },
+    { name: "a wake with the command's end", reports: [commandEnd] },
   ])("leaves the thread to the next open account after $name", ({ reports }) =>
     Effect.gen(function* () {
-      const { accounts, state, sweep, threadId } = yield* wakeLimited(...reports);
+      const { accounts, state, sweep, threadId } = yield* wakeLimited(reports);
       state.usedPercent = [100, 10];
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts(threadId), [first, first, second]);
     }),
   );
 
+  it.effect.each([
+    { name: "by itself", message: undefined },
+    { name: "with a message", message: "Are the tests green?" },
+  ])(
+    "reaches the agent of an account with sessions of its own when the thread goes on $name",
+    ({ message }) =>
+      Effect.gen(function* () {
+        const { accounts, send, startedBy, state, sweep, threadId } = yield* wakeLimited(
+          [commandEnd],
+          false,
+        );
+        state.usedPercent = [100, 10];
+        const { turn } = yield* message === undefined
+          ? startedBy(Effect.repeat(sweep, { times: 1 }))
+          : startedBy(send(threadId, message));
+        assert.deepEqual(yield* accounts(threadId), [first, first, second]);
+        assert.include(turn.message.text, "Duration: 3m19s");
+      }),
+  );
+
   it.effect("does not keep the next one waiting", () =>
     Effect.gen(function* () {
       const { accounts, end, orchestrator, report, startedBy, startNext, state, sweep, threadId } =
-        yield* limitThread;
+        yield* limitThread(true);
       const wake = yield* startedBy(report("Build finished"));
       yield* report("Tests finished");
       yield* end(yield* startNext(wake));
@@ -1334,9 +1353,9 @@ describe("a background command that ends after the limit", () => {
 
   it.effect("ends the wait when the agent went on by itself", () =>
     Effect.gen(function* () {
-      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited(
+      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited([
         says("The build is green."),
-      );
+      ]);
       state.usedPercent = [100, 10];
       yield* sweep;
       assert.deepEqual(yield* moves, []);

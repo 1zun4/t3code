@@ -1876,7 +1876,8 @@ function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
     run.status === "failed" ||
     run.status === "interrupted" ||
     // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null)
+    (run.status === "cancelled" &&
+      (run.startedAt !== null || run.usageLimitContinuationOfRunId !== undefined))
   );
 }
 
