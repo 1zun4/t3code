@@ -245,7 +245,9 @@ const make = Effect.gen(function* () {
       stopped: entry.stopped,
       subagents: entry.subagents,
       waiting: entry.waiting,
-      pullRequests: entry.pullRequests,
+      pullRequests: entry.pullRequests.map((one) =>
+        how === "woken" ? one : { ...one, watch: null },
+      ),
     };
     yield* fileSystem.writeFileString(
       path.join(at.opened, "manifest.json"),
@@ -740,7 +742,7 @@ const make = Effect.gen(function* () {
       for (const { environmentId } of yield* shelf.machines) {
         const opened = Effect.map(shelf.entries(environmentId), (entries) =>
           [...entries.values()].find(
-            ({ landed }) => landed?.threadId === worked && landed.how === "opened",
+            ({ landed }) => landed?.threadId === worked && landed.how !== "woken",
           ),
         );
         if ((yield* opened) === undefined) continue;
@@ -750,6 +752,21 @@ const make = Effect.gen(function* () {
             const entry = yield* opened;
             if (entry === undefined || entry.landed === null) return;
             yield* shelf.noteEntry({ ...entry, landed: { ...entry.landed, how: "woken" } });
+            for (const { host, number, repository, watch } of entry.pullRequests) {
+              if (watch === null) continue;
+              yield* threads.dispatch({
+                type: "thread.pull-request.watch",
+                commandId: CommandId.make(
+                  `command:kept:${worked}:watch:${host}/${repository}#${number}`,
+                ),
+                threadId: worked,
+                host,
+                repository,
+                number,
+                watching: true,
+                ...watch,
+              });
+            }
           }),
         );
       }

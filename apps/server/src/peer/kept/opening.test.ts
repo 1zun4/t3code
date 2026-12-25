@@ -99,6 +99,35 @@ it.live("whoever writes in it goes on with its session, its note and what was sa
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("an opened copy watches its pull request only once somebody writes in it", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied();
+    const pull = { host: "github.com", repository: "acme/shop", number: 7 };
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.pull-request.watch",
+      commandId: CommandId.make("command:watch"),
+      threadId,
+      ...pull,
+      watching: true,
+      until: "merged",
+      link: { url: "https://github.com/acme/shop/pull/7", source: "agent" },
+    });
+    yield* send(laptop, "I opened a pull request");
+    yield* idle(laptop, threadId);
+    yield* copiedTo(box, laptop, ({ pullRequests }) => pullRequests.length > 0);
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* waking.open(laptop.environmentId, threadId);
+    const { thread } = yield* box.orchestrator.getThreadProjection(there);
+    expect(thread.pullRequests).toMatchObject([pull]);
+    expect(thread.pullRequests?.[0]?.watch).toBeUndefined();
+    yield* send(box, "please go on", false, there);
+    const isWatching = (found: { readonly thread: typeof thread }) =>
+      found.thread.pullRequests?.[0]?.watch?.until === "merged";
+    yield* until(box, there, isWatching);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a thread of a provider that is not signed in there can still be read", () =>
   Effect.gen(function* () {
     const { box, there } = yield* opened({ box: { signedIn: false } });
