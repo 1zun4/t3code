@@ -889,7 +889,7 @@ describe("a session that still works in the background", () => {
   const endedWork =
     /Note: the agent runtime process exited, .* cancelled[^\n]*\n- shell: Build the app \(id task\)\n- subagent: Review the app\n/u;
   const startWorking = Effect.fnUntraced(function* (sharesSessions: boolean) {
-    const pool = yield* startPool({ sharesSessions });
+    const pool = yield* startPool({ sharesSessions, snoozeLimitedThreads: true });
     const threadId = yield* pool.create("thread:working");
     yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Start the build")), {
       leaves: "Build the app",
@@ -1045,6 +1045,30 @@ describe("a session that still works in the background", () => {
         providerThreads.map((thread) => thread.pendingBackgroundTasks?.length ?? 0),
         [1, 0],
       );
+    }),
+  );
+
+  it.effect("is left alone when a scheduled run in a fresh session hits the limit", () =>
+    Effect.gen(function* () {
+      const { end, orchestrator, send, startedBy, sweep, threadId } = yield* startWorking(true);
+      const report = yield* startedBy(
+        send(threadId, "Write the report", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("report"),
+        }),
+      );
+      yield* end(report, { limitedForHours: 1 });
+      const { turn } = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      assert.include(turn.message.text, "Write the report");
+      assert.equal(turn.modelSelection.instanceId, second);
+      const { providerThreads, runs, thread } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(new Set(runs.map((run) => run.providerThreadId)).size, 3);
+      assert.equal(
+        providerThreads.find((row) => row.id === runs[0]!.providerThreadId)?.pendingBackgroundTasks
+          ?.length,
+        1,
+      );
+      assert.isNull(thread.snoozedUntil);
     }),
   );
 

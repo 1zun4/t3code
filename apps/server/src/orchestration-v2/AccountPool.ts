@@ -242,6 +242,7 @@ const make = Effect.gen(function* () {
     )
       return { command };
     if (command.type === "message.dispatch" && command.commandId.startsWith(MOVE_ID)) {
+      if (command.freshContext === true) return { command, wakes: true };
       const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
       const left = thread.modelSelection.instanceId;
       const working =
@@ -427,16 +428,21 @@ const make = Effect.gen(function* () {
     if (target === undefined || (yield* orchestrator.hasUnsettledCheckpointCapture(limited.id)))
       return null;
     const id = `${MOVE_ID}${latestRunId}:${Math.floor(now / 60_000)}`;
-    const compaction = messages.find(isCompactionCommandMessage);
+    const freshContext = runs.find((run) => run.id === latestRunId)?.freshContext;
+    const repeated = messages.find(
+      (message) =>
+        isCompactionCommandMessage(message) ||
+        (freshContext === true && message.scheduledTaskId !== undefined),
+    );
     return {
       type: "message.dispatch",
       commandId: CommandId.make(id),
       messageId: MessageId.make(id),
       threadId: limited.id,
       modelSelection: { ...thread.modelSelection, instanceId: target.instanceId },
-      attachments: [],
+      attachments: repeated?.attachments ?? [],
       dispatchMode: { type: "start_immediately" },
-      ...(compaction === undefined
+      ...(repeated === undefined
         ? {
             manualContinuationOfRunId: latestRunId,
             text: "Continue where you left off.",
@@ -444,10 +450,12 @@ const make = Effect.gen(function* () {
             creationSource: "server",
           }
         : {
-            idleCompaction: compaction.idleCompaction,
-            text: compaction.text,
-            createdBy: compaction.createdBy,
-            creationSource: compaction.creationSource,
+            freshContext,
+            scheduledTaskId: repeated.scheduledTaskId,
+            idleCompaction: repeated.idleCompaction,
+            text: repeated.text,
+            createdBy: repeated.createdBy,
+            creationSource: repeated.creationSource,
           }),
     } satisfies OrchestrationV2Command;
   });
