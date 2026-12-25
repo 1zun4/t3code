@@ -909,6 +909,50 @@ it.live("a machine that goes away while a thread lands leaves the thread usable 
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a move that was given up does not end the one after it", () =>
+  Effect.gen(function* () {
+    const { root, projects } = yield* makeUnpushed;
+    const imports = yield* Ref.make(0);
+    const sent = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<void>();
+    const over = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects,
+      onImport: Effect.gen(function* () {
+        const isFirst = (yield* Ref.getAndUpdate(imports, (count) => count + 1)) === 0;
+        yield* Deferred.succeed(isFirst ? sent : answered, undefined);
+        yield* Deferred.await(isFirst ? answered : over);
+      }),
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const handoff = yield* laptop.handoff;
+    const first = yield* Effect.flip(
+      handoff.start({ threadId, environmentId: box.environmentId }),
+    ).pipe(Effect.ensuring(Deferred.succeed(over, undefined)), Effect.forkChild);
+    yield* Deferred.await(sent);
+    const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    if (thread.handoff?.state !== "departing") return yield* Effect.die("the move did not start");
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("command:hold"),
+      threadId,
+      expected: "departing",
+      handoff: { ...thread.handoff, held: true },
+    });
+    yield* send(laptop, "HERE: go on without it");
+    yield* idle(laptop, threadId);
+
+    const { there, id } = yield* move(laptop, box);
+    expect((yield* Fiber.join(first)).message).toBe("This move was given up in the meantime.");
+    expect(there.messages.map(({ text }) => text)).toContain("HERE: go on without it");
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff).toMatchObject({ state: "departed", threadId: id });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("pictures of earlier messages come along, the newest first", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

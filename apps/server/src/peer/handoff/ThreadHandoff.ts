@@ -831,6 +831,16 @@ const make = Effect.gen(function* () {
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
+    const { thread: now } = yield* threads
+      .getThreadRecords(threadId, [])
+      .pipe(Effect.orElseSucceed(() => ({ thread })));
+    if (now.handoff?.handoffId !== handoff.handoffId) {
+      stopRecovering();
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "This move was given up in the meantime.",
+      });
+    }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
       yield* failMove(threadId, "departing", {
