@@ -174,7 +174,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
             : gt`This thread continues on ${{ machine }}`
           : gt`Could not move to ${{ machine }}`;
   const detail =
-    handoff.state === "pending"
+    handoff.state === "pending" || (handoff.state === "departing" && handoff.held === true)
       ? gt`Sending a message keeps it here instead.`
       : handoff.state === "departed"
         ? gt`This copy is read-only.`
