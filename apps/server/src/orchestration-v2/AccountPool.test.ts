@@ -1418,11 +1418,13 @@ describe("the parent of a limited subagent", () => {
     Effect.gen(function* () {
       const { child, end, eventSink, heard, state } = yield* delegate;
       yield* end(child, { limitedForHours: 1 });
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(yield* heard, ["Review the change: running"]);
       state.usedPercent = [100, 100];
       const told = yield* eventSink
         .stream({ afterSequence: yield* eventSink.latestSequence(), eventType: "subagent.updated" })
         .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped);
-      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("25 seconds");
       yield* Fiber.join(told);
       assert.deepEqual(yield* heard, ["Review the change: failed"]);
     }),
