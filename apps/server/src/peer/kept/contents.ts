@@ -39,27 +39,35 @@ interface Taking {
 
 const encodeCopy = Schema.encodeEffect(Schema.fromJsonString(Copy));
 
-const stampOf = Effect.fn("contents.stampOf")(function* (topLevel: string) {
+const sumOf = Effect.fn("contents.sumOf")(function* (
+  root: string,
+  state: ReadonlyArray<string>,
+  files: ReadonlyArray<string>,
+) {
   const crypto = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const changed = entries(
-    yield* git(topLevel, ["ls-files", "-z", "--others", "--modified", "--exclude-standard"]),
-  );
-  const env = yield* Departure.envFiles(topLevel);
-  const parts = [
-    topLevel,
-    yield* git(topLevel, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]),
-    yield* git(topLevel, ["diff-index", "--cached", "--raw", "-z", "HEAD"]),
-  ];
-  for (const entry of [...new Set([...changed, ...env])].toSorted()) {
-    const info = yield* Effect.option(fileSystem.lstat(path.join(topLevel, entry)));
+  const parts = [root, ...state];
+  for (const entry of [...new Set(files)].toSorted()) {
+    const info = yield* Effect.option(fileSystem.lstat(path.join(root, entry)));
     const { mtime, size } = Option.getOrUndefined(info) ?? {};
     const at = mtime === undefined ? undefined : Option.getOrUndefined(mtime)?.getTime();
     parts.push(`${entry}\0${size}\0${at}`);
   }
   const sum = yield* crypto.digest(Digest.sha256, new TextEncoder().encode(parts.join("\n")));
   return Hex.encode(sum);
+});
+
+const stampOf = Effect.fn("contents.stampOf")(function* (topLevel: string) {
+  const changed = entries(
+    yield* git(topLevel, ["ls-files", "-z", "--others", "--modified", "--exclude-standard"]),
+  );
+  const env = yield* Departure.envFiles(topLevel);
+  const state = [
+    yield* git(topLevel, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]),
+    yield* git(topLevel, ["diff-index", "--cached", "--raw", "-z", "HEAD"]),
+  ];
+  return yield* sumOf(topLevel, state, [...changed, ...env]);
 });
 
 const baseOf = Effect.fn("contents.baseOf")(function* (topLevel: string) {
@@ -86,8 +94,9 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const takenAt = DateTime.formatIso(yield* DateTime.now);
-  const isRepository = ordered.order.kind === "repository";
-  const topLevel = isRepository ? yield* gitLine(cwd, ["rev-parse", "--show-toplevel"]) : null;
+  const { kind } = ordered.order;
+  const topLevel =
+    kind === "repository" ? yield* gitLine(cwd, ["rev-parse", "--show-toplevel"]) : null;
   const before = topLevel === null ? null : yield* stampOf(topLevel);
   if (before !== null && stored.has(before)) {
     return { folder: null, storedFolder: { stamp: before, takenAt } };
@@ -100,6 +109,19 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
     extras: [],
   };
   const described = yield* Departure.describe(thread, ordered, input, checkouts.canPack);
+  const loose = kind === "scratch" ? thread.worktreePath : cwd;
+  const files =
+    topLevel !== null || loose === null
+      ? []
+      : (yield* Departure.folderFiles(
+          loose,
+          path.join(staging, "listing.git"),
+          kind,
+          checkouts.canPack,
+          described.seen,
+        )).files;
+  const stamp = before ?? (yield* sumOf(cwd, [], files));
+  if (stored.has(stamp)) return { folder: null, storedFolder: { stamp, takenAt } };
   const env =
     topLevel === null
       ? undefined
@@ -121,8 +143,6 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
     staging,
   );
   const isEmpty = !(yield* fileSystem.exists(archive));
-  const stamp = before ?? `${cwd}\n${isEmpty ? "" : yield* Cargo.digest(archive)}`;
-  if (stored.has(stamp)) return { folder: null, storedFolder: { stamp, takenAt } };
   const bytes = isEmpty ? 0 : Number((yield* fileSystem.stat(archive)).size) - 1024;
   const folder = { id, stamp, bytes, takenAt, packed, checkout: main, stayed };
   return { folder, storedFolder: null };

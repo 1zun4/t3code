@@ -686,7 +686,7 @@ export const envFiles = Effect.fn("Departure.envFiles")(function* (
   );
 });
 
-const folderFiles = Effect.fn("Departure.folderFiles")(function* (
+export const folderFiles = Effect.fn("Departure.folderFiles")(function* (
   root: string,
   empty: string,
   kind: Order["kind"],

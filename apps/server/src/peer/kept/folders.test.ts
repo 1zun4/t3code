@@ -1,13 +1,25 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { asked, git, layerTestHost, read, threadId, write } from "../cargo/Cargo.testkit.ts";
+import {
+  asked,
+  git,
+  idle,
+  layerTestHost,
+  makeMachine,
+  makeWorld,
+  projectAt,
+  read,
+  send,
+  threadId,
+  write,
+} from "../cargo/Cargo.testkit.ts";
 import * as Cargo from "../cargo/Cargo.ts";
-import { copiedTo, eventually, makeCopied, makePair, recordOf } from "./kept.testkit.ts";
+import { copiedTo, eventually, makeCopied, makePair, recordOf, settled } from "./kept.testkit.ts";
 import type * as Shelf from "./Shelf.ts";
 
 it.live("a copy leaves nothing in the repository it is taken from", () =>
@@ -151,5 +163,40 @@ it.live("threads in one checkout share one packed folder, and each opens with it
       const { thread } = yield* box.orchestrator.getThreadProjection(opened.threadId);
       expect(yield* read(`${thread.worktreePath}/draft.md`)).toBe("# findings\n");
     }
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a folder without Git is read again only after something in it changed", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root } = yield* makeWorld;
+    const notes = path.join(root, "notes");
+    const plan = path.join(notes, "plan.md");
+    yield* write(plan, "# plan\n");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:notes", notes, { title: "Notes" })],
+      rhythm: { afterRun: "50 millis", beat: "200 millis" },
+      settings: { mainServer: EnvironmentId.make("environment-box") },
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:notes");
+    const next = Effect.fnUntraced(function* (text: string) {
+      yield* send(laptop, text);
+      yield* idle(laptop, threadId);
+      return (yield* settled(laptop, box)).folder;
+    });
+    const { folder: first } = yield* settled(laptop, box);
+    expect(first?.stayed).toEqual([]);
+
+    yield* fileSystem.chmod(plan, 0o000);
+    expect(yield* next("second")).toMatchObject({ id: first?.id, stayed: [] });
+    yield* fileSystem.chmod(plan, 0o600);
+    yield* write(plan, "# a longer plan\n");
+    const changed = yield* next("third");
+    expect(changed?.id).not.toBe(first?.id);
+    yield* fileSystem.rename(plan, path.join(notes, "old-plan.md"));
+    expect((yield* next("fourth"))?.id).not.toBe(changed?.id);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
