@@ -144,6 +144,7 @@ const make = Effect.gen(function* () {
   const sent = new Map<ThreadId, ReadonlyArray<string>>();
   const rests = new Map<ThreadId, { readonly from: number; readonly pause: number }>();
   const askedAt = new Map<ThreadId, number>();
+  const unanswered = new Set<ThreadId>();
   const refusedAt = new Map<EnvironmentId, number>();
   const memory = path.join(config.stateDir, "main-servers.json");
   const left = new Set<EnvironmentId>(
@@ -493,10 +494,14 @@ const make = Effect.gen(function* () {
     threads.streamDomainEvents.pipe(
       Stream.runForEach((event) => {
         const { threadId, type } = event;
-        const isAsked =
-          type === "message.updated" && event.payload.role === "user" && !isNotice(event.payload);
-        if (isAsked) askedAt.set(threadId, event.occurredAt.epochMilliseconds);
+        const message = type === "message.updated" ? event.payload : null;
+        const isAsked = message?.role === "user" && !isNotice(message);
+        if (isAsked) unanswered.add(threadId);
+        const isAnswer = message?.role === "assistant" && message.createdBy === "agent";
+        const isAnswered = isAnswer && unanswered.delete(threadId) && !askedAt.has(threadId);
+        if (isAsked || isAnswered) askedAt.set(threadId, event.occurredAt.epochMilliseconds);
         return isAsked ||
+          isAnswered ||
           [
             "run.created",
             "run.updated",

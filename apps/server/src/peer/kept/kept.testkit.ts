@@ -272,6 +272,31 @@ export const woken = Effect.fnUntraced(function* (laptop: Machine, text: string)
   return yield* idle(laptop, threadId);
 });
 
+export const answered = Effect.fnUntraced(function* (laptop: Machine, text: string) {
+  const { messages, runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:${text}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...messages.at(-1)!,
+          id: MessageId.make(`message:${text}`),
+          runId: runs.at(-1)!.id,
+          createdBy: "agent",
+          role: "assistant",
+          text,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+});
+
 export const recordOf = Effect.fnUntraced(function* (box: Machine, laptop: Machine, id = threadId) {
   const path = yield* Path.Path;
   const shelf = yield* box.shelf;

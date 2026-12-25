@@ -22,6 +22,7 @@ import {
 import {
   agentThat,
   aheadBy,
+  answered,
   copiedMachine,
   copiedTo,
   eventually,
@@ -231,31 +232,6 @@ it.live("a thread that kept working while its main server heard nothing stays op
     yield* until(box, there, (found) => noticesIn(found).length === 1);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
-
-const answered = Effect.fnUntraced(function* (laptop: Machine, text: string) {
-  const { messages, runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
-  const now = yield* DateTime.now;
-  yield* laptop.sink.write({
-    events: [
-      {
-        id: EventId.make(`event:${text}`),
-        type: "message.updated",
-        threadId,
-        occurredAt: now,
-        payload: {
-          ...messages.at(-1)!,
-          id: MessageId.make(`message:${text}`),
-          runId: runs.at(-1)!.id,
-          createdBy: "agent",
-          role: "assistant",
-          text,
-          createdAt: now,
-          updatedAt: now,
-        },
-      },
-    ],
-  });
-});
 
 const wentOnThere = Effect.fnUntraced(function* (box: Machine, laptop: Machine) {
   const waking = yield* box.waking;

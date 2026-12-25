@@ -14,6 +14,7 @@ import {
   write,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  answered,
   copiedTo,
   eventually,
   keptOn,
@@ -57,34 +58,34 @@ it.live("a running thread counts as copied, and its end is copied without waitin
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live(
-  "a running thread is not copied again before its pause is over, nor counted as missing",
-  () =>
-    Effect.gen(function* () {
-      const { laptop, box } = yield* makeRunning({
-        laptop: { rhythm: { whileRunning: "1 hour" } },
-      });
-      const { title } = yield* copiedTo(box, laptop);
-      yield* laptop.orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("command:rename"),
-        threadId,
-        title: "Renamed",
-      });
-      const other = ThreadId.make("thread:other");
-      yield* createThread(laptop, "project:shop", null, other);
-      for (const text of ["first", "second"]) {
-        yield* send(laptop, text, true, other);
-        const { thread } = yield* laptop.orchestrator.getThreadProjection(other);
-        const now = DateTime.formatIso(thread.updatedAt);
-        yield* copiedTo(box, laptop, ({ stamp }) => stamp >= now, other);
-      }
-      expect((yield* keptOn(box, laptop))?.title).toBe(title);
-      yield* eventually(
-        laptop.copying,
-        (found): found is NonNullable<typeof found> => found?.remaining === 0,
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+it.live("a running thread is copied with its first answer, then not before its pause is over", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({
+      laptop: { rhythm: { whileRunning: "1 hour" } },
+    });
+    yield* answered(laptop, "This runs in the cloud now.");
+    const { title } = yield* settled(laptop, box);
+    yield* answered(laptop, "Half of it is done.");
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:rename"),
+      threadId,
+      title: "Renamed",
+    });
+    const other = ThreadId.make("thread:other");
+    yield* createThread(laptop, "project:shop", null, other);
+    for (const text of ["first", "second"]) {
+      yield* send(laptop, text, true, other);
+      const { thread } = yield* laptop.orchestrator.getThreadProjection(other);
+      const now = DateTime.formatIso(thread.updatedAt);
+      yield* copiedTo(box, laptop, ({ stamp }) => stamp >= now, other);
+    }
+    expect((yield* keptOn(box, laptop))?.title).toBe(title);
+    yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found?.remaining === 0,
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.live(
