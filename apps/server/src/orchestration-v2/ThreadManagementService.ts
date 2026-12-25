@@ -1743,6 +1743,15 @@ const make = Effect.gen(function* () {
           runId: result.run.id,
         });
       }
+      if (yield* orchestrator.restartContinuationPending(result.run)) {
+        const dispatch = yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: input.commandId,
+          threadId: input.threadId,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        });
+        return { type: "interrupt_requested", run: result.run, dispatch } as const;
+      }
       return {
         type: "already_terminal",
         run: { ...result.run, status: result.run.status },

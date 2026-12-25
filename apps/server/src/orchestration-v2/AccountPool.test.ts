@@ -1465,6 +1465,26 @@ describe("the parent of a limited subagent", () => {
   );
 });
 
+it.effect("a workflow step cancelled before its thread moves stays cancelled", () =>
+  Effect.gen(function* () {
+    const { accounts, create, end, send, startedBy, sweep, threads } = yield* startPool();
+    const threadId = yield* create("thread:step");
+    const step = yield* startedBy(send(threadId, "Review the change"));
+    yield* end(step, { limitedForHours: 1 });
+    yield* sweep;
+    const { type } = yield* threads.interruptThread({
+      projectId: ProjectId.make("project:account-pool"),
+      threadId,
+      runId: step.turn.runId,
+      commandId: CommandId.make("workflow:interrupt"),
+      followRestart: true,
+    });
+    assert.equal(type, "interrupt_requested");
+    yield* Effect.repeat(sweep, { times: 2 });
+    assert.deepEqual(yield* accounts(threadId), [first]);
+  }),
+);
+
 it.effect("a subagent that waits for its start leaves once its account refuses runs", () =>
   Effect.gen(function* () {
     const { launches, state } = yield* startPool();
