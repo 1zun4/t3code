@@ -4,7 +4,7 @@ import * as Path from "effect/Path";
 
 import type * as HandoffGit from "../handoff/HandoffGit.ts";
 import { Allowance } from "./Allowance.ts";
-import type * as Cargo from "./Cargo.ts";
+import * as Cargo from "./Cargo.ts";
 import { entries, git, gitLine } from "./git.ts";
 import { withoutNested } from "./nestedRepositories.ts";
 
@@ -51,7 +51,7 @@ const stateOf = Effect.fn("workingTree.stateOf")(function* (
   const outDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-" });
   const exclude = yield* withoutNested;
   const packed = yield* pack({ cwd, handoffId, outDir }).pipe(
-    Effect.provideService(Allowance, { exclude, known: ["HEAD"] }),
+    Effect.provideService(Allowance, { exclude, known: ["HEAD"], maxBytes: Cargo.MAX_BYTES }),
   );
   const tree = yield* gitLine(cwd, ["rev-parse", `${packed.snapshot}^{tree}`]);
   return { branch: packed.branch, tip: packed.tip, tree };

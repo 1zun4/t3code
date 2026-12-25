@@ -667,7 +667,7 @@ it.live("a thread whose checkout is gone stays, and nothing is created there", (
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("sixty megabytes of work move", () =>
+it.live("sixty megabytes of work move, and back into the folder they left", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -679,15 +679,18 @@ it.live("sixty megabytes of work move", () =>
     });
     const box = yield* makeMachine("Box", root);
     yield* laptop.linkTo(box);
+    yield* box.linkTo(laptop);
     yield* asked(laptop, "project:shop");
     const capture = NodeCrypto.randomBytes(60 * 1024 * 1024);
     yield* fileSystem.writeFile(path.join(repo, "capture.bin"), capture);
 
-    const { there } = yield* move(laptop, box);
+    const { there, id } = yield* move(laptop, box);
     const arrived = yield* fileSystem.readFile(
       path.join(there.thread.worktreePath ?? "", "capture.bin"),
     );
     expect(Buffer.compare(arrived, capture)).toBe(0);
+    const back = yield* move(box, laptop, id);
+    expect(back.there.thread).toMatchObject({ worktreePath: null, branch: "main" });
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
