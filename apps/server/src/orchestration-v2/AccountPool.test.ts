@@ -396,6 +396,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     return {
       accounts,
       create,
+      drain,
       end,
       eventSink,
       launches,
@@ -421,6 +422,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
         return moves.filter((move) => move !== null);
       }).pipe(Effect.provideContext(context)),
       turns,
+      watch,
     };
   }).pipe(Effect.provideContext(context));
 });
@@ -567,6 +569,44 @@ it.effect.each([
     yield* Effect.repeat(limited.sweep, { times: 2 });
     assert.deepEqual(yield* limited.moves, []);
     assert.deepEqual(yield* limited.accounts, [first]);
+  }),
+);
+
+it.effect.each([
+  { name: "T3 sent it before a message", idleCompaction: "onReturn" as const },
+  { name: "a person asked for it", idleCompaction: undefined },
+])("a compaction that hits the limit is done on the other account: $name", ({ idleCompaction }) =>
+  Effect.gen(function* () {
+    const { create, drain, end, send, startedBy, sweep, turns, watch } = yield* startPool({
+      sharesSessions: true,
+    });
+    const modelSelection = { instanceId: first, model };
+    const threadId = yield* create("thread:compaction");
+    yield* end(yield* startedBy(send(threadId, "Refactor the parser")));
+    const compaction = yield* startedBy(
+      send(threadId, "/compact", {
+        modelSelection,
+        ...(idleCompaction === undefined ? {} : { idleCompaction }),
+      }),
+    );
+    yield* send(threadId, "Now the tests", { modelSelection });
+    yield* end(compaction, { limitedForHours: 1 });
+    const again = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+    const dequeued = yield* watch(
+      (event) => event.type === "run.updated" && event.payload.status === "starting",
+    );
+    yield* end(again);
+    yield* Fiber.join(dequeued);
+    yield* drain;
+    assert.deepEqual(
+      turns.map(({ turn }) => `${turn.message.text} on ${turn.modelSelection.instanceId}`),
+      [
+        `Refactor the parser on ${first}`,
+        `/compact on ${first}`,
+        `/compact on ${second}`,
+        `Now the tests on ${second}`,
+      ],
+    );
   }),
 );
 

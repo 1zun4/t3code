@@ -1,6 +1,7 @@
 import {
   CommandId,
   idleCompactionOf,
+  isCompactionCommandMessage,
   MessageId,
   type OrchestrationV2Command,
   type OrchestrationV2ProviderSession,
@@ -296,7 +297,7 @@ const make = Effect.gen(function* () {
       parent?.deletedAt != null ||
       thread.handoff?.state === "departing" ||
       thread.handoff?.state === "departed" ||
-      messages.some((message) => idleCompactionOf(message) !== undefined) ||
+      messages.some((message) => idleCompactionOf(message) === "beforeCacheExpires") ||
       thread.modelSelection.model !== model
     )
       return null;
@@ -332,18 +333,32 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(working, (session) => endSession(limited.id, session));
     }
     const id = `account-move:${latestRunId}:${Math.floor(now / 60_000)}`;
+    const compaction = messages.find(isCompactionCommandMessage);
     return {
       type: "message.dispatch",
       commandId: CommandId.make(id),
       messageId: MessageId.make(id),
       threadId: limited.id,
-      manualContinuationOfRunId: latestRunId,
-      modelSelection: { ...thread.modelSelection, instanceId: target.instanceId },
-      text: "Continue where you left off.",
+      modelSelection: {
+        ...thread.modelSelection,
+        instanceId: target.instanceId,
+        accountChosen: true,
+      },
       attachments: [],
       dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "server",
+      ...(compaction === undefined
+        ? {
+            manualContinuationOfRunId: latestRunId,
+            text: "Continue where you left off.",
+            createdBy: "agent",
+            creationSource: "server",
+          }
+        : {
+            idleCompaction: compaction.idleCompaction,
+            text: compaction.text,
+            createdBy: compaction.createdBy,
+            creationSource: compaction.creationSource,
+          }),
     } satisfies OrchestrationV2Command;
   });
 
