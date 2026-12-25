@@ -28,6 +28,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import type * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../../project/ProjectService.ts";
@@ -122,6 +123,7 @@ const make = Effect.gen(function* () {
     | ProjectService.ProjectService
     | ProviderRegistry.ProviderRegistry
     | ProviderRuntimeRecovery.ProviderRuntimeRecoveryService
+    | ProviderSessionManager.ProviderSessionManagerV2
     | RepositoryIdentityResolver.RepositoryIdentityResolver
     | ScheduledTaskService.ScheduledTaskService
     | SecureRandom.SecureRandom

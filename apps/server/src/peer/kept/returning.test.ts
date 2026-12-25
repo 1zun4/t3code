@@ -14,6 +14,7 @@ import {
   until,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  agentThat,
   aheadBy,
   copiedMachine,
   copiedTo,
@@ -246,17 +247,29 @@ it.live("a machine that crashed waits in a thread that a person continued elsewh
 );
 
 it.live.each([
-  { what: "a machine that slept stops", said: "Half of it is done.", isGreeting: false },
-  { what: "and so does one with no news", said: null, isGreeting: false },
-  { what: "and one that fell asleep while it greeted", said: null, isGreeting: true },
-])("$what", ({ isGreeting, said }) =>
+  {
+    what: "a machine that slept stops",
+    said: "Half of it is done.",
+    isGreeting: false,
+    isShared: false,
+  },
+  { what: "and so does one with no news", said: null, isGreeting: false, isShared: false },
+  {
+    what: "and one that fell asleep while it greeted",
+    said: null,
+    isGreeting: true,
+    isShared: true,
+  },
+])("$what", ({ isGreeting, isShared, said }) =>
   Effect.gen(function* () {
+    let isTold = false;
     let isCut = false;
     let isDozing = false;
     let slept = 0;
     const { laptop, box } = yield* makeRunning({
       laptop: {
         rhythm: { whileRunning: "1 hour" },
+        wrapAdapter: agentThat({ isShared, onStop: () => void (isTold = true) }),
         onRequest: ({ url }) =>
           Effect.suspend(() => {
             if (isDozing && url.endsWith("/hello")) {
@@ -276,16 +289,19 @@ it.live.each([
       slept = 10;
       isCut = false;
     }
-    const here = yield* until(
+    const { runs } = yield* until(
       laptop,
       threadId,
-      ({ runs }) => runs[0]?.status === "interrupted",
+      ({ runs, thread }) =>
+        runs[0]?.status === "interrupted" &&
+        (said !== null || thread.handoff?.state === "departed"),
     ).pipe(Effect.timeout("20 seconds"));
     yield* copiedTo(box, laptop, ({ landed }) => landed === null).pipe(
       Effect.when(Effect.succeed(said !== null)),
     );
     const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
-    expect(here.runs).toHaveLength(1);
+    expect(runs).toHaveLength(1);
     expect(thread.handoff?.state).toBe(said === null ? "departed" : undefined);
+    expect(isTold).toBe(isShared);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

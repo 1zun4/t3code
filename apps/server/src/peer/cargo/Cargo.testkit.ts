@@ -23,6 +23,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { vi } from "@effect/vitest";
+import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -268,6 +269,7 @@ const layerOrchestration = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn: Effect.Effect<void> | undefined,
   settings: Parameters<typeof ServerSettings.layerTest>[0],
+  { wrapAdapter = (adapter) => adapter, wrapProjectionStore }: Seams,
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -286,13 +288,18 @@ const layerOrchestration = (
       },
     },
     ProviderAdapterRegistry.layerSingle(
-      makeCapturingCodexAdapter(captured, {
-        response: `${name} replied.`,
-        modelSelection,
-        ...(holdTurn === undefined ? {} : { holdTurn }),
-      }),
+      wrapAdapter(
+        makeCapturingCodexAdapter(captured, {
+          response: `${name} replied.`,
+          modelSelection,
+          ...(holdTurn === undefined ? {} : { holdTurn }),
+        }),
+      ),
     ),
-    { databaseLayer: layerDatabase },
+    {
+      databaseLayer: layerDatabase,
+      ...(wrapProjectionStore === undefined ? {} : { wrapProjectionStore }),
+    },
   );
   return ThreadManagement.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -307,10 +314,17 @@ const layerOrchestration = (
   );
 };
 
+interface Seams extends Pick<
+  ProviderReplayHarness.ProviderReplayLayerOptions,
+  "wrapProjectionStore"
+> {
+  readonly wrapAdapter?: (adapter: ProviderAdapter["Service"]) => ProviderAdapter["Service"];
+}
+
 export const makeMachine = Effect.fn("makeMachine")(function* (
   label: string,
   root: string,
-  options: {
+  options: Seams & {
     readonly projects?: ReadonlyArray<Project>;
     readonly turns?: Ref.Ref<ReadonlyArray<CapturedTurn>>;
     readonly holdTurn?: Effect.Effect<void>;
@@ -346,7 +360,15 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
   const core = yield* Layer.mergeAll(
     ThreadImportService.layer.pipe(
       Layer.provideMerge(
-        layerOrchestration(label, home, projects, turns, options.holdTurn, options.settings),
+        layerOrchestration(
+          label,
+          home,
+          projects,
+          turns,
+          options.holdTurn,
+          options.settings,
+          options,
+        ),
       ),
     ),
     VcsProcess.layer,

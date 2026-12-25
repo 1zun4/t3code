@@ -7,6 +7,7 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderCapabilities,
   ProviderDriverKind,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -47,6 +48,34 @@ export const eventually = <A, E, R, B extends A>(
     Effect.timeout("30 seconds"),
     Effect.orDie,
   );
+
+export const agentThat =
+  ({
+    isShared,
+    onStop,
+  }: {
+    readonly isShared: boolean;
+    readonly onStop: () => void;
+  }): NonNullable<Options["wrapAdapter"]> =>
+  (adapter) => {
+    const adapted = (capabilities: OrchestrationV2ProviderCapabilities) => ({
+      ...capabilities,
+      sessions: { ...capabilities.sessions, supportsMultipleProviderThreadsPerSession: isShared },
+    });
+    return {
+      ...adapter,
+      getCapabilities: () => Effect.map(adapter.getCapabilities(), adapted),
+      openSession: (input) =>
+        Effect.map(adapter.openSession(input), (runtime) => ({
+          ...runtime,
+          providerSession: {
+            ...runtime.providerSession,
+            capabilities: adapted(runtime.providerSession.capabilities),
+          },
+          interruptTurn: (turn) => Effect.andThen(Effect.sync(onStop), runtime.interruptTurn(turn)),
+        })),
+    };
+  };
 
 export const aheadBy = (minutes: () => number) =>
   Effect.provideServiceEffect(

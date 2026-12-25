@@ -14,11 +14,13 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import { restartContinuationRun } from "../../orchestration-v2/RestartContinuation.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
@@ -178,8 +180,25 @@ interface Presence {
   readonly awakeSince: number;
 }
 
+const letGo = Effect.fn("Parting.letGo")(
+  function* (threadId: ThreadId) {
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { providerThreads } = yield* threads.getThreadRecords(threadId, ["providerThreads"]);
+    for (const id of new Set(providerThreads.flatMap((one) => one.providerSessionId ?? []))) {
+      const session = Option.getOrUndefined(yield* sessions.get(id));
+      const { supportsMultipleProviderThreadsPerSession: isShared } =
+        session?.providerSession.capabilities.sessions ?? {};
+      if (isShared !== false) continue;
+      yield* sessions.release({ providerSessionId: id, reason: "server_shutdown" });
+    }
+  },
+  Effect.ignoreCause({ log: true }),
+);
+
 const stop = Effect.fn("Parting.stop")(function* (threadId: ThreadId, copy: string) {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  yield* letGo(threadId);
   yield* threads.dispatch({
     type: "thread.stop",
     commandId: CommandId.make(`command:kept:${threadId}:${copy}:stop`),
