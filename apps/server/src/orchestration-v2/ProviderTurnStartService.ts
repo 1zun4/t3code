@@ -97,6 +97,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
+import { runsAcrossAccounts } from "./AccountPlacement.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -1924,7 +1925,7 @@ export const layer: Layer.Layer<
           projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
         ));
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
-        runs: projection.runs,
+        runs: runsAcrossAccounts(run, projection),
         providerTurns: projection.providerTurns,
         compactionMessageIds,
         run,
@@ -1965,7 +1966,13 @@ export const layer: Layer.Layer<
           : "",
         restartCancelledWork.length === 0
           ? ""
-          : restartCancelledBackgroundWorkNote(restartCancelledWork),
+          : restartCancelledBackgroundWorkNote(
+              restartCancelledWork,
+              projection.runs.findLast((source) => source.restartCancelledBackgroundWork)
+                ?.providerInstanceId === run.providerInstanceId
+                ? undefined
+                : "provider_exit",
+            ),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
         stoppedPullRequestWatches.length === 0
           ? ""

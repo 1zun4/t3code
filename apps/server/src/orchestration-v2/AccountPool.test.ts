@@ -5,14 +5,16 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -108,32 +111,65 @@ describe("chooseAccount", () => {
   });
 });
 
-const limitThreads = Effect.fnUntraced(function* (
-  count: number,
-  modelSelection: ModelSelection = { instanceId: first, model },
-) {
+const startPool = Effect.fnUntraced(function* (options?: {
+  readonly sharesSessions?: boolean;
+  readonly adapters?: ReadonlyArray<ProviderInstanceId>;
+}) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cwd = yield* checkpointWorkspace("account-pool");
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
-  const adapters = [first, second].map((instanceId) =>
-    McpToolkitSupport.makeScriptedProviderAdapter({
+  const state = { usedPercent: [40, 10], resetsInHours: [1, 90], worksInBackground: false };
+  const adapters = (options?.adapters ?? [first, second]).map((instanceId) => {
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
       instanceId,
       driver,
       model,
       cwd,
       capabilities: ClaudeProviderCapabilities,
       turns,
-    }),
-  );
-  const registry = ProviderRegistryMock.layer([
-    account(first, [{ usedPercent: 40, resetsInHours: 1 }], now),
-    account(second, [{ usedPercent: 10, resetsInHours: 90 }], now),
-  ]);
+    });
+    return {
+      ...adapter,
+      openSession: (input) =>
+        Effect.map(adapter.openSession(input), (session) => ({
+          ...session,
+          backgroundTasksEndWithProcess: true,
+          hasPendingBackgroundWork: Effect.sync(() => state.worksInBackground),
+          resumeTurn: (turn) => session.startTurn(ProviderAdapter.resumeTurnInput(turn)),
+          compactThread: session.startTurn,
+        })),
+    } satisfies ProviderAdapter.ProviderAdapter["Service"];
+  });
+  const registry = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
+      ...mock,
+      getProviders: Effect.sync(() =>
+        [first, second].map((instanceId, index) =>
+          account(
+            instanceId,
+            [
+              {
+                usedPercent: state.usedPercent[index]!,
+                resetsInHours: state.resetsInHours[index]!,
+              },
+            ],
+            now,
+          ),
+        ),
+      ),
+    })),
+  ).pipe(Layer.provide(ProviderRegistryMock.layer()));
   const sweeps = new Map<string, Effect.Effect<void>>();
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-account-pool-",
     name: "account-pool",
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(adapters),
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
+      adapters,
+      options?.sharesSessions
+        ? { continuationKeys: { [first]: "claude:home", [second]: "claude:home" } }
+        : {},
+    ),
     settings: {
       autoResumeLimitedThreads: true,
       providerInstances: {
@@ -170,14 +206,12 @@ const limitThreads = Effect.fnUntraced(function* (
               .pipe(Stream.filter(predicate), Stream.take(1), Stream.runDrain, Effect.forkScoped),
           ),
         );
-    const threadIds = yield* Effect.forEach(
-      Array.from({ length: count }, (_, index) => index),
-      Effect.fnUntraced(function* (index) {
-        const threadId = ThreadId.make(`thread:account-pool:${index}`);
-        yield* orchestrator.dispatch({
+    const create = (id: string, modelSelection: ModelSelection = { instanceId: first, model }) =>
+      Effect.as(
+        orchestrator.dispatch({
           type: "thread.create",
-          commandId: CommandId.make(`create:${index}`),
-          threadId,
+          commandId: CommandId.make(`create:${id}`),
+          threadId: ThreadId.make(id),
           projectId: ProjectId.make("project:account-pool"),
           title: "Pool",
           modelSelection,
@@ -187,66 +221,115 @@ const limitThreads = Effect.fnUntraced(function* (
           worktreePath: cwd,
           createdBy: "user",
           creationSource: "web",
+        }),
+        ThreadId.make(id),
+      );
+    const send = (
+      threadId: ThreadId,
+      text: string,
+      command?: Partial<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>>,
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:${text}`),
+        threadId,
+        messageId: MessageId.make(`message:${threadId}:${text}`),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+        ...command,
+      });
+    const startedBy = Effect.fnUntraced(function* <E>(effect: Effect.Effect<unknown, E>) {
+      const running = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* effect;
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      return turns.at(-1)!;
+    });
+    const end = Effect.fnUntraced(function* (
+      { events, turn }: McpToolkitSupport.ScriptedStartedTurn,
+      outcome?: { readonly limitedForHours?: number; readonly leaves?: string },
+    ) {
+      const { providerThreads, providerTurns } = yield* orchestrator.getThreadProjection(
+        turn.threadId,
+      );
+      const providerTurn = providerTurns.find((row) => row.runAttemptId === turn.attemptId)!;
+      const at = yield* DateTime.now;
+      const status = outcome?.limitedForHours === undefined ? "completed" : "failed";
+      const ended = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === turn.runId &&
+          event.payload.status === status,
+      );
+      if (outcome?.leaves !== undefined) {
+        state.worksInBackground = true;
+        const providerThread = providerThreads.find(
+          (row) => row.id === providerTurn.providerThreadId,
+        )!;
+        yield* Queue.offer(events, {
+          type: "provider_thread.updated",
+          driver,
+          providerThread: {
+            ...providerThread,
+            pendingBackgroundTasks: [
+              { taskId: "task", kind: "command", description: outcome.leaves },
+            ],
+          },
         });
-        const running = yield* watch(
-          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-        );
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`start:${index}`),
-          threadId,
-          messageId: MessageId.make(`message:start:${index}`),
-          text: "Refactor the parser",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* worker.drain();
-        yield* Fiber.join(running);
-        const limited = turns[index]!;
-        const providerTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-        const at = yield* DateTime.now;
-        const failed = yield* watch(
-          (event) => event.type === "run.updated" && event.payload.status === "failed",
-        );
-        yield* Effect.forEach(
-          [
-            {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: { ...providerTurn, status: "failed", completedAt: at },
-            },
-            {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: providerTurn.providerThreadId,
-              providerTurnId: providerTurn.id,
-              runOrdinal: limited.turn.runOrdinal,
-              failureItemOrdinal: 1,
+      }
+      yield* Queue.offer(events, {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: { ...providerTurn, status, completedAt: at },
+      });
+      const terminal = {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: providerTurn.providerThreadId,
+        providerTurnId: providerTurn.id,
+        runOrdinal: turn.runOrdinal,
+        threadDisposition: "reusable",
+      } as const;
+      yield* Queue.offer(
+        events,
+        outcome?.limitedForHours === undefined
+          ? { ...terminal, status: "completed", failure: null }
+          : {
+              ...terminal,
               status: "failed",
+              failureItemOrdinal: 1,
               failure: {
                 class: "usage_limit",
                 message: "Claude usage limit reached.",
                 code: null,
                 retryable: null,
-                resetAt: DateTime.formatIso(DateTime.add(at, { hours: 1 })),
+                resetAt: DateTime.formatIso(DateTime.add(at, { hours: outcome.limitedForHours })),
               },
-              threadDisposition: "reusable",
             },
-          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
-          (event) => Queue.offer(limited.events, event),
-          { discard: true },
-        );
-        yield* Fiber.join(failed);
-        yield* worker.drain();
-        return threadId;
-      }),
-    );
+      );
+      yield* Fiber.join(ended);
+      yield* worker.drain();
+    });
+    const accounts = (threadId: ThreadId) =>
+      Effect.map(orchestrator.getThreadProjection(threadId), ({ runs, thread }) => {
+        const instanceIds = runs.map((run) => run.modelSelection.instanceId);
+        assert.equal(thread.modelSelection.instanceId, instanceIds.at(-1));
+        return instanceIds;
+      });
     return {
+      accounts,
+      create,
+      end,
       eventSink,
       orchestrator,
-      threadIds,
+      send,
+      startedBy,
+      state,
       sweep: Effect.andThen(
         Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
         worker.drain(),
@@ -263,16 +346,27 @@ const limitThreads = Effect.fnUntraced(function* (
         const moves = yield* Effect.forEach(candidates, pool.moveLimited);
         return moves.filter((move) => move !== null);
       }).pipe(Effect.provideContext(context)),
-      accounts: Effect.map(
-        orchestrator.getThreadProjection(threadIds.at(-1)!),
-        ({ runs, thread }) => {
-          const instanceIds = runs.map((run) => run.modelSelection.instanceId);
-          assert.equal(thread.modelSelection.instanceId, instanceIds.at(-1));
-          return instanceIds;
-        },
-      ),
+      turns,
     };
   }).pipe(Effect.provideContext(context));
+});
+
+const limitThreads = Effect.fnUntraced(function* (
+  count: number,
+  modelSelection: ModelSelection = { instanceId: first, model },
+) {
+  const pool = yield* startPool();
+  const threadIds = yield* Effect.forEach(
+    Array.from({ length: count }, (_, index) => index),
+    Effect.fnUntraced(function* (index) {
+      const threadId = yield* pool.create(`thread:account-pool:${index}`, modelSelection);
+      yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Refactor the parser")), {
+        limitedForHours: 1,
+      });
+      return threadId;
+    }),
+  );
+  return { ...pool, threadIds, accounts: pool.accounts(threadIds.at(-1)!) };
 });
 
 it.effect("a run that hits its limit continues on the other account", () =>
@@ -399,5 +493,116 @@ it.effect.each([
     yield* Effect.repeat(limited.sweep, { times: 2 });
     assert.deepEqual(yield* limited.moves, []);
     assert.deepEqual(yield* limited.accounts, [first]);
+  }),
+);
+
+describe("a session that still works in the background", () => {
+  const endedWork =
+    /Note: the agent runtime process exited, .* cancelled[^\n]*\n- shell: Build the app \(id task\)\n/u;
+  const startWorking = Effect.fnUntraced(function* (sharesSessions: boolean) {
+    const pool = yield* startPool({ sharesSessions });
+    const threadId = yield* pool.create("thread:working");
+    yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Start the build")), {
+      leaves: "Build the app",
+    });
+    return { ...pool, threadId };
+  });
+
+  it.effect("keeps its account until the quota is used up", () =>
+    Effect.gen(function* () {
+      const { accounts, orchestrator, send, startedBy, state, threadId } =
+        yield* startWorking(true);
+      state.usedPercent = [98.4, 10];
+      const modelSelection = {
+        instanceId: first,
+        model,
+        options: [{ id: "effort", value: "max" }],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("effort"),
+        threadId,
+        modelSelection,
+      });
+      yield* startedBy(send(threadId, "Is it done?", { modelSelection }));
+      assert.deepEqual(yield* accounts(threadId), [first, first]);
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "is ended by a message once the quota is used up, and the agent hears it: shared sessions %s",
+    (sharesSessions) =>
+      Effect.gen(function* () {
+        const { accounts, orchestrator, send, startedBy, state, threadId } =
+          yield* startWorking(sharesSessions);
+        state.usedPercent = [100, 10];
+        const { turn } = yield* startedBy(
+          send(threadId, "Is it done?", { modelSelection: { instanceId: first, model } }),
+        );
+        assert.deepEqual(yield* accounts(threadId), [first, second]);
+        assert.match(turn.message.text, endedWork);
+        assert.include(turn.message.text, "Is it done?");
+        const { providerSessions, providerThreads } =
+          yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          providerSessions.map((session) => session.providerInstanceId),
+          [second],
+        );
+        assert.deepEqual(
+          providerThreads.flatMap((thread) => thread.pendingBackgroundTasks ?? []),
+          [],
+        );
+      }),
+  );
+
+  it.effect("is left alone by a scheduled run in a fresh session", () =>
+    Effect.gen(function* () {
+      const { orchestrator, send, startedBy, state, threadId } = yield* startWorking(true);
+      state.usedPercent = [100, 10];
+      const { turn } = yield* startedBy(
+        send(threadId, "Write the report", {
+          modelSelection: { instanceId: first, model },
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("report"),
+        }),
+      );
+      assert.equal(turn.modelSelection.instanceId, second);
+      const { providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        providerThreads.map((thread) => thread.pendingBackgroundTasks?.length ?? 0),
+        [1, 0],
+      );
+    }),
+  );
+
+  it.effect("moves with its thread when the run hits the limit", () =>
+    Effect.gen(function* () {
+      const { accounts, create, end, send, startedBy, sweep, turns } = yield* startPool({
+        sharesSessions: true,
+      });
+      const threadId = yield* create("thread:limited");
+      yield* end(yield* startedBy(send(threadId, "Start the build")), {
+        limitedForHours: 1,
+        leaves: "Build the app",
+      });
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts(threadId), [first, second]);
+      assert.match(turns.at(-1)!.turn.message.text, endedWork);
+    }),
+  );
+});
+
+it.effect("a message goes out on the thread's own account when the chosen one cannot take it", () =>
+  Effect.gen(function* () {
+    const { accounts, create, end, send, startedBy, state } = yield* startPool({
+      adapters: [first],
+    });
+    const threadId = yield* create("thread:own-account");
+    yield* end(yield* startedBy(send(threadId, "Refactor the parser")));
+    state.usedPercent = [98.4, 10];
+    yield* startedBy(
+      send(threadId, "Now the tests", { modelSelection: { instanceId: first, model } }),
+    );
+    assert.deepEqual(yield* accounts(threadId), [first, first]);
   }),
 );
