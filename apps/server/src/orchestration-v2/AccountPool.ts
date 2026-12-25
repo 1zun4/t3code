@@ -29,6 +29,7 @@ import {
 } from "./AccountPlacement.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as EventSink from "./EventSink.ts";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -39,6 +40,14 @@ import {
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
+
+const MOVE_ID = "account-move:";
+
+interface Placement {
+  readonly command: DispatchCommand;
+  readonly ownAccount?: DispatchCommand;
+  readonly left?: ProviderInstanceId;
+}
 
 type LimitedThread = Effect.Success<
   ReturnType<ProjectionStore.ProjectionStoreV2["Service"]["getLimitRecoveryCandidates"]>
@@ -156,6 +165,62 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const moveQueue = Effect.fn("AccountPool.moveQueue")(function* (
+    threadId: ThreadId,
+    left: ProviderInstanceId,
+  ) {
+    const { runs, thread } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const waiting = runs.filter((run) => run.modelSelection.instanceId === left);
+    if (thread.modelSelection.instanceId === left || waiting.length === 0) return;
+    const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+      messageIds: waiting.map((run) => run.userMessageId),
+    });
+    const accounts = yield* accountsFor(left, thread.projectId);
+    const now = yield* DateTime.now;
+    for (const run of waiting) {
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      if (message !== undefined && isBufferedProviderNotification(message)) {
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${MOVE_ID}${run.id}`),
+          threadId,
+          runId: run.id,
+        });
+        continue;
+      }
+      const instanceId = chooseAccount(
+        accounts,
+        run.modelSelection.model,
+        DateTime.toEpochMillis(now),
+        thread.modelSelection.instanceId,
+      );
+      if (instanceId === undefined || run.activeAttemptId === null) continue;
+      yield* eventSink.writeIfRunCurrent({
+        threadId,
+        runId: run.id,
+        activeAttemptId: run.activeAttemptId,
+        expectedStatus: "queued",
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              modelSelection: { ...run.modelSelection, instanceId },
+              providerInstanceId: instanceId,
+            },
+          },
+        ],
+      });
+    }
+  });
+
   const place = Effect.fn("AccountPool.place")(function* (request: DispatchCommand) {
     if (!("modelSelection" in request) || request.modelSelection === undefined)
       return { command: request };
@@ -164,11 +229,13 @@ const make = Effect.gen(function* () {
     if (
       command.type === "delegated_task.remote.request" ||
       (command.type === "thread.create" && command.importedNativeThread !== undefined) ||
-      (command.type === "message.dispatch" &&
-        (command.restartContinuationOfRunId !== undefined ||
-          (command.manualContinuationOfRunId !== undefined && command.creationSource === "server")))
+      (command.type === "message.dispatch" && command.restartContinuationOfRunId !== undefined)
     )
       return { command };
+    if (command.type === "message.dispatch" && command.commandId.startsWith(MOVE_ID)) {
+      const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+      return { command, left: thread.modelSelection.instanceId };
+    }
     const records =
       command.type === "thread.create"
         ? undefined
@@ -197,6 +264,10 @@ const make = Effect.gen(function* () {
         now,
       ) !== undefined;
     const picked = accountChosen === true && choose(wanted.instanceId) === wanted.instanceId;
+    const isSideRun =
+      command.type === "message.dispatch" &&
+      command.freshContext === true &&
+      command.scheduledTaskId !== undefined;
     let instanceId = picked
       ? wanted.instanceId
       : stays !== undefined && records?.runs.some(isActiveRun)
@@ -205,10 +276,6 @@ const make = Effect.gen(function* () {
     if (!picked && stays !== undefined && instanceId !== stays) {
       const threadId = records!.thread.id;
       const working = yield* sessionsWithWork(threadId, stays);
-      const isSideRun =
-        command.type === "message.dispatch" &&
-        command.freshContext === true &&
-        command.scheduledTaskId !== undefined;
       if (working.length > 0 && (command.type !== "message.dispatch" || isUsable(stays)))
         instanceId = stays;
       else if (!isSideRun)
@@ -232,6 +299,9 @@ const make = Effect.gen(function* () {
       ...(picked || own.instanceId === instanceId
         ? {}
         : { ownAccount: { ...command, modelSelection: own } }),
+      ...(stays === undefined || stays === instanceId || isSideRun || (picked && isUsable(stays))
+        ? {}
+        : { left: stays }),
     };
   });
 
@@ -246,9 +316,7 @@ const make = Effect.gen(function* () {
       return yield* place(request);
     const { modelSelection } = (yield* orchestrator.getThreadRecords(request.threadId, [])).thread;
     const placed = yield* place({ ...request, modelSelection });
-    return "ownAccount" in placed
-      ? { command: placed.command, ownAccount: request }
-      : { command: request };
+    return "ownAccount" in placed ? { ...placed, ownAccount: request } : { command: request };
   });
 
   const moveLimited = Effect.fn("AccountPool.moveLimited")(function* (limited: LimitedThread) {
@@ -332,18 +400,14 @@ const make = Effect.gen(function* () {
       const working = yield* sessionsWithWork(limited.id, limited.providerInstanceId);
       yield* Effect.forEach(working, (session) => endSession(limited.id, session));
     }
-    const id = `account-move:${latestRunId}:${Math.floor(now / 60_000)}`;
+    const id = `${MOVE_ID}${latestRunId}:${Math.floor(now / 60_000)}`;
     const compaction = messages.find(isCompactionCommandMessage);
     return {
       type: "message.dispatch",
       commandId: CommandId.make(id),
       messageId: MessageId.make(id),
       threadId: limited.id,
-      modelSelection: {
-        ...thread.modelSelection,
-        instanceId: target.instanceId,
-        accountChosen: true,
-      },
+      modelSelection: { ...thread.modelSelection, instanceId: target.instanceId },
       attachments: [],
       dispatchMode: { type: "start_immediately" },
       ...(compaction === undefined
@@ -371,15 +435,19 @@ const make = Effect.gen(function* () {
             Effect.as({ command: request }),
           ),
         ),
-        Effect.flatMap((placed) =>
-          orchestrator
-            .dispatch(placed.command)
-            .pipe(
-              Effect.provideService(
-                OwnAccountCommand,
-                "ownAccount" in placed ? placed.ownAccount : undefined,
-              ),
+        Effect.flatMap(({ command, left, ownAccount }: Placement) =>
+          orchestrator.dispatch(command).pipe(
+            Effect.provideService(OwnAccountCommand, ownAccount),
+            Effect.tap(() =>
+              command.type === "message.dispatch" && left !== undefined
+                ? moveQueue(command.threadId, left).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Could not move a thread's queue", cause),
+                    ),
+                  )
+                : Effect.void,
             ),
+          ),
         ),
       ),
   }).pipe(

@@ -393,16 +393,22 @@ const startPool = Effect.fnUntraced(function* (options?: {
         assert.equal(thread.modelSelection.instanceId, instanceIds.at(-1));
         return instanceIds;
       });
+    const startNext = Effect.fnUntraced(function* (turn: McpToolkitSupport.ScriptedStartedTurn) {
+      const dequeued = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.status === "starting",
+      );
+      return yield* startedBy(end(turn).pipe(Effect.andThen(Fiber.join(dequeued)), Effect.scoped));
+    });
     return {
       accounts,
       create,
-      drain,
       end,
       eventSink,
       launches,
       orchestrator,
       send,
       startedBy,
+      startNext,
       state,
       sweep: Effect.andThen(
         Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
@@ -422,7 +428,6 @@ const startPool = Effect.fnUntraced(function* (options?: {
         return moves.filter((move) => move !== null);
       }).pipe(Effect.provideContext(context)),
       turns,
-      watch,
     };
   }).pipe(Effect.provideContext(context));
 });
@@ -577,7 +582,7 @@ it.effect.each([
   { name: "a person asked for it", idleCompaction: undefined },
 ])("a compaction that hits the limit is done on the other account: $name", ({ idleCompaction }) =>
   Effect.gen(function* () {
-    const { create, drain, end, send, startedBy, sweep, turns, watch } = yield* startPool({
+    const { create, end, send, startedBy, startNext, sweep, turns } = yield* startPool({
       sharesSessions: true,
     });
     const modelSelection = { instanceId: first, model };
@@ -591,13 +596,7 @@ it.effect.each([
     );
     yield* send(threadId, "Now the tests", { modelSelection });
     yield* end(compaction, { limitedForHours: 1 });
-    const again = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
-    const dequeued = yield* watch(
-      (event) => event.type === "run.updated" && event.payload.status === "starting",
-    );
-    yield* end(again);
-    yield* Fiber.join(dequeued);
-    yield* drain;
+    yield* startNext(yield* startedBy(Effect.repeat(sweep, { times: 1 })));
     assert.deepEqual(
       turns.map(({ turn }) => `${turn.message.text} on ${turn.modelSelection.instanceId}`),
       [
@@ -607,6 +606,49 @@ it.effect.each([
         `Now the tests on ${second}`,
       ],
     );
+  }),
+);
+
+it.effect.each([
+  { name: "by itself", picksAccount: false },
+  { name: "by hand", picksAccount: true },
+])("what waits for its turn goes with a thread that changes accounts $name", ({ picksAccount }) =>
+  Effect.gen(function* () {
+    const { create, end, orchestrator, send, startedBy, startNext, state, sweep } =
+      yield* startPool({ sharesSessions: true });
+    const threadId = yield* create("thread:queue");
+    const refactor = yield* startedBy(send(threadId, "Refactor the parser"));
+    const queued = { dispatchMode: { type: "queue_after_active" } } as const;
+    yield* send(threadId, "Build finished", {
+      ...queued,
+      notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+      createdBy: "agent",
+      creationSource: "provider",
+    });
+    const options = [{ id: "effort", value: "max" }];
+    yield* send(threadId, "Now the tests", {
+      ...queued,
+      modelSelection: { instanceId: first, model, options },
+    });
+    state.usedPercent = [100, 10];
+    yield* end(refactor, { limitedForHours: 1 });
+    const modelSelection = { instanceId: second, model, accountChosen: true };
+    const moved = yield* picksAccount
+      ? startedBy(send(threadId, "Go on", { modelSelection }))
+      : startedBy(Effect.repeat(sweep, { times: 1 }));
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((run) => [run.status, run.providerInstanceId, run.modelSelection.instanceId]),
+      [
+        ["failed", first, first],
+        ["cancelled", first, first],
+        ["queued", second, second],
+        ["running", second, second],
+      ],
+    );
+    const { turn } = yield* startNext(moved);
+    assert.equal(turn.message.text, "Now the tests");
+    assert.deepEqual(turn.modelSelection, { instanceId: second, model, options });
   }),
 );
 
