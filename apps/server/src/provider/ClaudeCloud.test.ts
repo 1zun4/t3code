@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { withClaudeCloud, withCloudToggle } from "./ClaudeCloud.ts";
 
@@ -39,6 +41,10 @@ function fakeAdapter(name: string, calls: Array<string>, created: string) {
       Effect.sync(() => {
         calls.push(`${name} opens ${input.initialNativeThreadId ?? "fresh"}`);
         return {
+          events: Stream.make({
+            type: "subagent.updated",
+            subagent: { nativeTaskRef: { nativeId: "task", strength: "strong" } },
+          }),
           resumeThread: ({
             providerThread,
           }: {
@@ -95,6 +101,22 @@ describe("ClaudeCloud", () => {
     assert.deepEqual(ids(plain), ["cloud"]);
     assert.deepEqual(ids(effort), ["ultracode", "cloud"]);
   });
+
+  it.effect("offers no Stop for subagents that work in the cloud", () =>
+    Effect.gen(function* () {
+      const { open } = setup();
+      const strength = (selection: ModelSelection) =>
+        open(selection).pipe(
+          Effect.flatMap(({ events }) => Stream.runHead(events)),
+          Effect.map((event) => Option.getOrUndefined(event)),
+          Effect.map((event) =>
+            event?.type === "subagent.updated" ? event.subagent.nativeTaskRef?.strength : undefined,
+          ),
+        );
+      assert.equal(yield* strength(here), "strong");
+      assert.equal(yield* strength(cloud), "weak");
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("the switch picks where a session runs, and flipping it replaces the session", () =>
     Effect.gen(function* () {

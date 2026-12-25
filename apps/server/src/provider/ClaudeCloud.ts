@@ -5,12 +5,14 @@ import type {
 } from "@t3tools/contracts";
 import {
   ProviderAdapter,
+  type ProviderAdapterEvent,
   type ProviderAdapterOpenSessionInput,
   ProviderAdapterResumeThreadError,
   type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { runsInClaudeCloud } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
 type Adapter = ProviderAdapter["Service"];
 
@@ -52,6 +54,17 @@ function cannotResume(
   });
 }
 
+const withoutStop = (event: ProviderAdapterEvent): ProviderAdapterEvent =>
+  event.type === "subagent.updated" && event.subagent.nativeTaskRef !== null
+    ? {
+        ...event,
+        subagent: {
+          ...event.subagent,
+          nativeTaskRef: { ...event.subagent.nativeTaskRef, strength: "weak" },
+        },
+      }
+    : event;
+
 function inCloud(
   input: ProviderAdapterOpenSessionInput,
   runtime: ProviderAdapterSessionRuntime,
@@ -62,6 +75,7 @@ function inCloud(
     get providerSession() {
       return runtime.providerSession;
     },
+    events: Stream.map(runtime.events, withoutStop),
     servesSelection: runsInClaudeCloud,
     resumeThread: (resume) => {
       const nativeThreadId = resume.providerThread.nativeThreadRef?.nativeId;
