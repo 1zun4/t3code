@@ -403,10 +403,13 @@ const make = Effect.gen(function* () {
           Date.parse(item.failure.resetAt ?? "") > now &&
           run?.modelSelection.model === model &&
           run.providerInstanceId === account.instanceId
-          ? [item]
+          ? [{ item, isMove: run.userMessageId.startsWith(MOVE_ID) }]
           : [];
       });
-      return refusals.length > 2 || refusals.some((item) => !hasQuotaAgain(account, model, item));
+      return (
+        refusals.filter(({ isMove }) => isMove).length > 1 ||
+        refusals.some(({ item }) => !hasQuotaAgain(account, model, item))
+      );
     };
     const pick = Effect.map(
       accountsFor(limited.providerInstanceId, thread.projectId),

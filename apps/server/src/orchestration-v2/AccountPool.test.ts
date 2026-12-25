@@ -314,6 +314,13 @@ const startPool = Effect.fnUntraced(function* (options?: {
         creationSource: "web",
         ...command,
       });
+    const notice = (threadId: ThreadId, text: string) =>
+      send(threadId, text, {
+        notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
     const startedBy = Effect.fnUntraced(function* <E>(effect: Effect.Effect<unknown, E>) {
       const running = yield* watch(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -469,6 +476,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
       eventSink,
       launches,
       mcp,
+      notice,
       orchestrator,
       send,
       startedBy,
@@ -757,7 +765,7 @@ it.effect.each([
   "a thread asleep until its reset wakes up when a notice takes it to $name",
   ({ instanceId, signedIn, usedPercent }) =>
     Effect.gen(function* () {
-      const { accounts, create, end, orchestrator, send, startedBy, state, sweep } =
+      const { accounts, create, end, notice, orchestrator, send, startedBy, state, sweep } =
         yield* startPool({
           sharesSessions: true,
           snoozeLimitedThreads: true,
@@ -769,22 +777,15 @@ it.effect.each([
         orchestrator.getThreadProjection(threadId),
         ({ thread }) => thread.snoozedUntil != null,
       );
-      const notice = (text: string) =>
-        send(threadId, text, {
-          notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-        });
       yield* end(yield* startedBy(send(threadId, "Refactor the parser")), { limitedForHours: 80 });
       yield* sweep;
       assert.isTrue(yield* isAsleep);
-      const refused = yield* startedBy(notice("Checks are running"));
+      const refused = yield* startedBy(notice(threadId, "Checks are running"));
       assert.isTrue(yield* isAsleep);
       yield* end(refused, { limitedForHours: 80 });
       yield* sweep;
       state.usedPercent = usedPercent;
-      yield* startedBy(notice("Checks are green"));
+      yield* startedBy(notice(threadId, "Checks are green"));
       assert.deepEqual(yield* accounts(threadId), [first, first, instanceId]);
       assert.isFalse(yield* isAsleep);
     }),
@@ -809,6 +810,24 @@ describe("an account that refused a run and has quota again", () => {
       yield* readAgain(state, [20, 100]);
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts, [first, first]);
+    }),
+  );
+
+  it.effect("takes its thread back when it refused notices in between", () =>
+    Effect.gen(function* () {
+      const { accounts, end, notice, startedBy, state, sweep, threadIds } = yield* limitThreads(1);
+      state.usedPercent = [100, 100];
+      yield* sweep;
+      for (const minutes of [2, 4]) {
+        yield* TestClock.adjust("2 minutes");
+        yield* end(yield* startedBy(notice(threadIds[0]!, `Checks changed: ${minutes}`)), {
+          limitedForHours: 1 - minutes / 60,
+        });
+        yield* sweep;
+      }
+      yield* readAgain(state, [5, 100]);
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts, [first, first, first, first]);
     }),
   );
 
