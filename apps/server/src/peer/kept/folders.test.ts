@@ -166,6 +166,29 @@ it.live("threads in one checkout share one packed folder, and each opens with it
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a thread whose worktree broke opens with the files that were copied before", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { repo, laptop, box } = yield* makePair();
+    const own = `${repo}/../laptop-shop-feature`;
+    yield* git(repo, "worktree", "add", "--quiet", "-b", "feature", own);
+    yield* write(`${own}/draft.md`, "# findings\n");
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop", own);
+    const { folder } = yield* settled(laptop, box);
+    yield* fileSystem.remove(`${repo}/.git/worktrees`, { recursive: true });
+    yield* send(laptop, "second");
+    yield* idle(laptop, threadId);
+    expect((yield* settled(laptop, box)).folder).toEqual(folder);
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const opened = yield* waking.open(laptop.environmentId, threadId);
+    const { thread } = yield* box.orchestrator.getThreadProjection(opened.threadId);
+    expect(thread.branch).toBe("feature");
+    expect(yield* read(`${thread.worktreePath}/draft.md`)).toBe("# findings\n");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a folder without Git is read again only after something in it changed", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

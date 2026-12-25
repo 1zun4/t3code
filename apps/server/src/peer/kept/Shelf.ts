@@ -399,8 +399,12 @@ const make = Effect.gen(function* () {
       if (stored === undefined) {
         return yield* new ShelfError({ detail: "The main server no longer has this folder." });
       }
+      const isEarlier =
+        arrived.isWhole && folder === null && storedFolder === null && known?.folder != null;
+      const { driver, instanceId } = arrived.order;
       const next: Entry = {
         ...arrived,
+        order: isEarlier ? { ...known.order, driver, instanceId } : arrived.order,
         copy,
         folder: arrived.isWhole
           ? (folder ?? (stored && { ...stored, takenAt: storedFolder?.takenAt ?? stored.takenAt }))
