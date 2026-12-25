@@ -15,7 +15,11 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -167,4 +171,52 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
 
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+});
+
+function CloudFooter() {
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+  const traits: TraitsSelectionInput = {
+    ...traitsInput(options, (next) => setOptions(next ?? [])),
+    models: [
+      {
+        slug: "opus",
+        name: "Opus",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            { id: "ultracode", label: "Ultracode", type: "boolean" },
+            { id: "cloud", label: "Claude Cloud", type: "boolean" },
+          ],
+        }),
+      },
+    ],
+    model: "opus",
+  };
+  return (
+    <>
+      <ComposerEffortColumn traits={traits} />
+      <ComposerPickerFooter
+        traits={traits}
+        runtimeMode="full-access"
+        runtimeModeOptions={[]}
+        onRuntimeModeChange={() => {}}
+      />
+      <p role="status">{describeComposerEffort(traits, "bars", "sm").detail}</p>
+    </>
+  );
+}
+
+it("switches Claude Cloud next to Ultracode, each on its own", async () => {
+  await using screen = await render(<CloudFooter />, { router: false });
+  const cloud = screen.getByRole("button", { name: "Claude Cloud" });
+  await expect.element(cloud).toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByRole("switch")).not.toBeInTheDocument();
+  await userEvent.click(cloud);
+  await expect.element(cloud).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "Ultracode" }))
+    .toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Claude Cloud");
+  await userEvent.click(cloud);
+  await expect.element(screen.getByRole("status")).toHaveTextContent("");
 });

@@ -30,6 +30,10 @@
     "./server/AcpRegistryRuntimeCoordinator": {
       "types": "./src/server/AcpRegistryRuntimeCoordinator.ts",
       "import": "./src/server/AcpRegistryRuntimeCoordinator.ts"
+    },
+    "./server/subagentSessions": {
+      "types": "./src/server/subagentSessions.ts",
+      "import": "./src/server/subagentSessions.ts"
     }
   },
   "scripts": {

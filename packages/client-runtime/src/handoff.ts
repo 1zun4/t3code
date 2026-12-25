@@ -11,6 +11,7 @@ import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
+  runsInClaudeCloud,
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
@@ -22,7 +23,16 @@ export type HandoffTimelineRun = Pick<
   "id" | "ordinal" | "providerInstanceId" | "modelSelection"
 >;
 
-export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
+interface HandoffEndpoint {
+  readonly instanceId: ProviderInstanceId;
+  readonly model?: string | undefined;
+  readonly cloud?: boolean;
+}
+
+export interface HandoffEndpoints {
+  readonly from: ReadonlyArray<HandoffEndpoint>;
+  readonly to: HandoffEndpoint;
+}
 
 export function resolvePendingHandoff(
   projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
@@ -75,24 +85,31 @@ export function resolveHandoffEndpoints(
     "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
   >,
   runs: ReadonlyArray<HandoffTimelineRun>,
-) {
+): HandoffEndpoints {
   const handoffRun = item.runId === null ? undefined : runs.find((run) => run.id === item.runId);
   const toModel =
     item.toModel ??
     (handoffRun !== undefined && handoffRun.providerInstanceId === item.toProviderInstanceId
       ? handoffRun.modelSelection.model
       : undefined);
-  const fromEndpoints: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly model?: string | undefined;
-  }> =
+  const fromEndpoints =
     item.fromModelSelections !== undefined && item.fromModelSelections.length > 0
-      ? item.fromModelSelections
+      ? item.fromModelSelections.map((selection) => ({
+          ...selection,
+          cloud: runsInClaudeCloud(selection),
+        }))
       : item.fromProviderInstanceIds.map((instanceId) => ({
           instanceId,
           model: latestRunModelBefore(runs, instanceId, handoffRun?.ordinal),
         }));
-  return { from: fromEndpoints, to: { instanceId: item.toProviderInstanceId, model: toModel } };
+  return {
+    from: fromEndpoints,
+    to: {
+      instanceId: item.toProviderInstanceId,
+      model: toModel,
+      cloud: handoffRun !== undefined && runsInClaudeCloud(handoffRun.modelSelection),
+    },
+  };
 }
 
 function latestRunModelBefore(

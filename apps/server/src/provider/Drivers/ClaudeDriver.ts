@@ -23,13 +23,18 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import {
+  acpSelectionTransition,
+  turnScopedSelectionTransition,
+} from "@t3tools/provider-core/server/selectionTransition";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeProviderCapabilities,
   type ClaudeAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
+import { withClaudeCloud, withCloudToggle } from "../ClaudeCloud.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
@@ -172,8 +177,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
     // The vendor install script puts `claude` where the default binary path finds it.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
+    const cloudAgent = path.join(stateDir, "claude-cloud-agent");
+    const hasCloudAgent = yield* fileSystem
+      .exists(cloudAgent)
+      .pipe(Effect.orElseSucceed(() => false));
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
-      ...stampInstanceIdentity(provider),
+      ...stampInstanceIdentity(hasCloudAgent ? withCloudToggle(provider) : provider),
       setup: { canAuthenticate: true, canInstall },
     });
 
@@ -198,7 +207,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
-    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+    const localAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,
@@ -224,6 +233,29 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           },
         ),
     });
+    const orchestrationAdapter = hasCloudAgent
+      ? withClaudeCloud(
+          localAdapter,
+          yield* makeLazyProviderAdapter({
+            instanceId,
+            driver: DRIVER_KIND,
+            getCapabilities: () => Effect.succeed(AcpProviderCapabilities),
+            planSelectionTransition: (transition) =>
+              Effect.succeed(acpSelectionTransition(transition)),
+            loadModule: () => import("../../orchestration-v2/Adapters/ClaudeCloudAdapter.ts"),
+            create: ({ createClaudeCloudAdapter }) =>
+              makeClaudeEnvironment(effectiveConfig, processEnv).pipe(
+                Effect.flatMap((environment) =>
+                  createClaudeCloudAdapter({
+                    instanceId,
+                    command: cloudAgent,
+                    environment,
+                  }),
+                ),
+              ),
+          }),
+        )
+      : localAdapter;
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,
       processEnv,

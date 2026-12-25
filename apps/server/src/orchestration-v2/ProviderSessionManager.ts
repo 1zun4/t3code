@@ -3717,12 +3717,20 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
-              if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
+              const servesSelection =
+                existing?.runtime.servesSelection?.(input.modelSelection) !== false;
+              if (
+                existing !== undefined &&
+                (!servesSelection ||
+                  (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
+              ) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
-                  detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                  detail: servesSelection
+                    ? `Provider instance ${existing.runtime.instanceId} was reconfigured.`
+                    : "The new model options need another session.",
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
                 });
                 existing = (yield* Ref.get(sessions)).get(key);

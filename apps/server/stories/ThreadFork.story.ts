@@ -66,6 +66,31 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect("hands the history to a fork on the other side of the Claude Cloud switch", () => {
+    const parent = Thread.ref("cloud-fork-parent");
+    const child = Thread.ref("cloud-fork-child");
+    return story(
+      Story.runningTurn(parent, "base context"),
+      Story.emit(Provider.assistantMessage(parent, "PARENT_DISCOVERY_42")),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, child, { title: "Fork in the cloud" })),
+      Story.when(
+        Thread.send(child, "build on discovery", {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-6.1-sol",
+            options: [{ id: "cloud", value: true }],
+          },
+        }),
+      ),
+
+      Story.turnStarts(child, /PARENT_DISCOVERY_42[\s\S]*build on discovery/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(child, ["completed"]),
+    );
+  });
+
   it.effect("leaves PR watching on the parent when a thread is forked", () => {
     const parent = Thread.ref("fork-pr-parent");
     const child = Thread.ref("fork-pr-child");

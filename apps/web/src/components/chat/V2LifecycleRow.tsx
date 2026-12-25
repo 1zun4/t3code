@@ -56,6 +56,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   BotIcon,
   CheckIcon,
+  CloudIcon,
   XIcon,
   CircleStopIcon,
   ArrowRightLeftIcon,
@@ -852,6 +853,7 @@ export function HandoffRow(props: {
                 entries={entries}
                 instanceId={endpoint.instanceId}
                 model={endpoint.model}
+                cloud={endpoint.cloud}
               />
               {index < fromEndpoints.length - 1 ? (
                 <span aria-hidden="true" className="ml-0.5">
@@ -864,7 +866,12 @@ export function HandoffRow(props: {
             {fromEndpoints.length > 0 ? (
               <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
             ) : null}
-            <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+            <HandoffEndpoint
+              entries={entries}
+              instanceId={to.instanceId}
+              model={to.model}
+              cloud={to.cloud}
+            />
           </span>
         </span>
       }
@@ -876,6 +883,7 @@ function HandoffEndpoint(props: {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
+  readonly cloud?: boolean | undefined;
 }) {
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
   const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
@@ -890,6 +898,9 @@ function HandoffEndpoint(props: {
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);
+  const cloudLabel = props.cloud
+    ? providerModel?.capabilities?.optionDescriptors?.find(({ id }) => id === "cloud")?.label
+    : undefined;
   const labelColor = providerTextColor(
     entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
   );
@@ -916,11 +927,12 @@ function HandoffEndpoint(props: {
           >
             {label}
           </span>
+          {props.cloud ? <CloudIcon aria-hidden="true" className="size-3 shrink-0" /> : null}
         </span>
       }
       label={
         <>
-          {entry?.displayName ?? props.instanceId} · {label}
+          {[entry?.displayName ?? props.instanceId, label, cloudLabel].filter(Boolean).join(" · ")}
         </>
       }
     />

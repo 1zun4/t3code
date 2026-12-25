@@ -449,6 +449,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
+    readonly servesSelection?: (selection: ModelSelection) => boolean;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
@@ -580,6 +581,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.runtimeIdleTimeoutMs === undefined
             ? {}
             : { idleTimeoutMs: options.runtimeIdleTimeoutMs }),
+          ...(options.servesSelection === undefined
+            ? {}
+            : { servesSelection: options.servesSelection }),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -697,6 +701,7 @@ function layerTest(input: {
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
+  readonly servesSelection?: (selection: ModelSelection) => boolean;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
@@ -766,6 +771,7 @@ function layerTest(input: {
       ...(input.runtimeIdleTimeoutMs === undefined
         ? {}
         : { runtimeIdleTimeoutMs: input.runtimeIdleTimeoutMs }),
+      ...(input.servesSelection === undefined ? {} : { servesSelection: input.servesSelection }),
       ...(input.hangSessionScopeClose === undefined
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
@@ -1412,6 +1418,45 @@ it.effect.each([false, true])(
         ),
       );
     }),
+);
+
+it.effect("a selection the open session does not serve gets a session of its own", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread-provider-session-manager-selection");
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const input = {
+        threadId,
+        providerSessionId: idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        }),
+        modelSelection,
+        runtimePolicy,
+      };
+      const runtime = yield* manager.open(input);
+      assert.strictEqual(yield* manager.open(input), runtime);
+      assert.notStrictEqual(
+        yield* manager.open({
+          ...input,
+          modelSelection: { ...modelSelection, options: [{ id: "cloud", value: true }] },
+        }),
+        runtime,
+      );
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, servesSelection: (selection) => selection.options === undefined }),
+      ),
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>

@@ -222,6 +222,7 @@ export function getTraitsSectionVisibility(input: {
   const showFastMode = selected.fastModeDescriptor !== null;
   const showContextWindow = selected.contextWindowDescriptor !== null;
   const showAgent = selected.agentDescriptor !== null;
+  const showCloud = selected.booleanDescriptors.some((descriptor) => descriptor.id === "cloud");
 
   return {
     ...selected,
@@ -236,6 +237,7 @@ export function getTraitsSectionVisibility(input: {
       showFastMode ||
       showContextWindow ||
       showAgent ||
+      showCloud ||
       (selected.modelIsUnavailable && selected.descriptors.length > 0),
   };
 }

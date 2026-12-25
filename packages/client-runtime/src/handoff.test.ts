@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
@@ -93,6 +94,36 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
       [{ instanceId: to, model: "first" }],
     );
+  });
+});
+
+describe("handoff endpoints", () => {
+  it("tell which side ran in Claude Cloud", () => {
+    const local = { instanceId: to, model: "first" };
+    const cloud = { ...local, options: [{ id: "cloud", value: true }] };
+    const runs = [
+      run("local", 1, to, "first"),
+      { ...run("cloud", 2, to, "first"), modelSelection: cloud },
+    ];
+    const handoff = (runId: string, from: typeof local) =>
+      resolveHandoffEndpoints(
+        {
+          runId: RunId.make(runId),
+          fromModelSelections: [from],
+          fromProviderInstanceIds: [to],
+          toProviderInstanceId: to,
+          toModel: "first",
+        },
+        runs,
+      );
+    expect(handoff("cloud", local)).toMatchObject({
+      from: [{ cloud: false }],
+      to: { cloud: true },
+    });
+    expect(handoff("local", cloud)).toMatchObject({
+      from: [{ cloud: true }],
+      to: { cloud: false },
+    });
   });
 });
 
