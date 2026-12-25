@@ -14,6 +14,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import { withCodexAppServerClient } from "./CodexProvider.ts";
+import { makeDropLentCodexLogin } from "./loginFormats.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
@@ -49,6 +50,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const dropLentLogin = yield* makeDropLentCodexLogin(options.credentialKey);
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: options.instanceId,
@@ -198,6 +200,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
 
   const logout = Effect.scoped(
     Effect.gen(function* () {
+      if (yield* dropLentLogin) return;
       const client = yield* openClient("logout");
       yield* client
         .request("account/logout", undefined)

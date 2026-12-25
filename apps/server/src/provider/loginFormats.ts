@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
 export type Login = Readonly<Record<string, unknown>>;
 
 interface LoginFormat {
@@ -17,13 +21,15 @@ const count = (value: unknown) => (typeof value === "number" ? value : 0);
 const record = (value: unknown): Login =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Login) : {};
 
-const claims = (jwt: unknown): Login => {
+const parse = (json: string): Login => {
   try {
-    return record(JSON.parse(Buffer.from(text(jwt).split(".")[1] ?? "", "base64url").toString()));
+    return record(JSON.parse(json));
   } catch {
     return {};
   }
 };
+const claims = (jwt: unknown): Login =>
+  parse(Buffer.from(text(jwt).split(".")[1] ?? "", "base64url").toString());
 
 const claude: LoginFormat = {
   credentialKeyPrefix: "claude:home:",
@@ -82,3 +88,20 @@ export const nextStep = (
   if (owned === null) return "forget";
   return format.renewable(local) || format.token(local) !== format.token(owned) ? "borrow" : "keep";
 };
+
+export const makeDropLentCodexLogin = Effect.fn("makeDropLentCodexLogin")(function* (
+  credentialKey: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(credentialKey.slice(codex.credentialKeyPrefix.length), codex.file);
+  return fs.readFileString(file).pipe(
+    Effect.flatMap((contents) => {
+      const login = codex.read(parse(contents));
+      return login && !codex.renewable(login)
+        ? Effect.as(fs.remove(file), true)
+        : Effect.succeed(false);
+    }),
+    Effect.orElseSucceed(() => false),
+  );
+});
