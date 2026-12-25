@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +12,7 @@ import * as Ref from "effect/Ref";
 
 import {
   asked,
+  createThread,
   git,
   heldTurns,
   idle,
@@ -231,6 +232,34 @@ it.live("a No project folder moves with its repositories and links", () =>
       [".env", ".git", ".gitignore", "again", "latest", "lib", "main.py"].toSorted(),
     );
     expect(yield* promptTo(box)).toContain("Stayed on Laptop: outside.");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread without a folder of its own leaves what others have there", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { holdTurn, started } = yield* heldTurns;
+    const { root } = yield* makeWorld;
+    const scratch = path.join(root, "laptop", "t3", "scratch");
+    const others = path.join(scratch, "2026-12-01-tool");
+    yield* write(path.join(others, "main.py"), "print(1)\n");
+    yield* write(path.join(scratch, "caches.txt"), "12 GiB\n");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:none", scratch, { title: "No project" })],
+      holdTurn,
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    const other = ThreadId.make("thread:tool");
+    yield* createThread(laptop, "project:none", others, other);
+    yield* running(laptop, "project:none", started);
+
+    const { there } = yield* move(laptop, box);
+    const landed = there.thread.worktreePath ?? "";
+    expect(path.dirname(landed)).toBe(box.scratch);
+    expect(yield* fileSystem.readDirectory(landed)).toEqual([]);
+    expect(yield* promptTo(box)).toContain("Stayed on Laptop: caches.txt.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -631,12 +660,48 @@ it.live("a thread whose checkout is gone stays, and nothing is created there", (
     yield* fileSystem.remove(checkout, { recursive: true });
 
     const handoff = yield* laptop.handoff;
+    const reason = `${checkout} is not a git checkout with a commit.`;
+    const { options } = yield* handoff.options(threadId);
+    expect(options).toMatchObject([{ label: "Box", reason }]);
     const refused = yield* Effect.flip(
       handoff.start({ threadId, environmentId: box.environmentId }),
     );
-    expect(refused.message).toContain(`${checkout} is not a git checkout`);
+    expect(refused.message).toBe(reason);
     expect(yield* fileSystem.exists(box.projects)).toBe(false);
     expect(yield* threadsOn(box)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose worktree was cleaned up gets it back and moves", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const checkout = path.join(root, "laptop", "t3", "worktrees", "shop", "fix");
+    yield* git(repo, "worktree", "add", "--quiet", "-b", "fix/login", checkout);
+    yield* write(path.join(checkout, "login.ts"), "fixed\n");
+    yield* git(checkout, "add", "login.ts");
+    yield* git(checkout, "commit", "--quiet", "-m", "fix");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop", checkout);
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:branch"),
+      threadId,
+      branch: "fix/login",
+    });
+    yield* git(repo, "worktree", "remove", checkout);
+
+    const { options } = yield* Effect.flatMap(laptop.handoff, (one) => one.options(threadId));
+    expect(options).toMatchObject([{ label: "Box", reason: null }]);
+    const { there } = yield* move(laptop, box);
+    expect(there.thread.branch).toBe("fix/login");
+    expect(yield* read(path.join(there.thread.worktreePath ?? "", "login.ts"))).toBe("fixed\n");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

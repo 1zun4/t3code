@@ -75,6 +75,7 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { layerThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
@@ -466,6 +467,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       : Layer.succeed(CloneSilence, options.cloneSilence),
   );
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
+    Layer.provide(layerThreadWorktreeRestore),
     Layer.provide(HandoffGit.layer),
     Layer.provideMerge(layerForwarding),
     Layer.provide(layerAgents(options.agents)),
