@@ -17,9 +17,11 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { DelegateLaunches } from "./DelegateLaunches.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -127,4 +129,48 @@ export const makeAwaitsMove = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => false),
   );
+});
+
+export const releaseLimitedStarts = Effect.fnUntraced(function* (
+  launches: DelegateLaunches["Service"],
+) {
+  const settings = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+  );
+  const registry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  if (settings === undefined || registry === undefined) return launches;
+  const acquire: typeof launches.acquire = Effect.fn("AccountPlacement.acquire")(
+    function* (instanceId, parent, attemptId, slot, model, checkout) {
+      const isLimited = Effect.gen(function* () {
+        const current = yield* settings.getSettings;
+        const blocks = yield* launches.quotaBlocks;
+        const isBlocked = (id: ProviderInstanceId) =>
+          blocks.some(([blocked, only]) => blocked === id && (only === null || only === model));
+        if (model === undefined || !current.autoResumeLimitedThreads || !isBlocked(instanceId))
+          return false;
+        const others = accountsOf(current, yield* registry.getProviders, instanceId, null).filter(
+          (account) => !isBlocked(account.instanceId),
+        );
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        return chooseAccount(others, model, now) !== undefined;
+      }).pipe(Effect.orElseSucceed(() => false));
+      const limited = isLimited.pipe(
+        Effect.repeat({ until: (is) => is, schedule: Schedule.spaced("15 seconds") }),
+        Effect.asVoid,
+      );
+      const admission = yield* Effect.raceFirst(
+        launches.acquire(instanceId, parent, attemptId, slot, model, checkout),
+        Effect.as(limited, { valid: Effect.succeed(true), retry: Effect.void }),
+      );
+      return {
+        valid: Effect.flatMap(admission.valid, (valid) =>
+          valid ? Effect.succeed(true) : isLimited,
+        ),
+        retry: Effect.raceFirst(admission.retry, limited),
+      };
+    },
+  );
+  return { ...launches, acquire };
 });

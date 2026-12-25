@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { releaseLimitedStarts } from "./AccountPlacement.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -972,4 +973,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DelegateLaunches, make);
+export const layer = Layer.effect(DelegateLaunches, Effect.flatMap(make, releaseLimitedStarts));

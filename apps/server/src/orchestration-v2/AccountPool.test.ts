@@ -10,11 +10,13 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -32,6 +34,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import { AccountPool } from "./AccountPool.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -163,6 +166,16 @@ const startPool = Effect.fnUntraced(function* (options?: {
       ),
     })),
   ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+  const instances = adapters.map((orchestrationAdapter) => ({
+    instanceId: orchestrationAdapter.instanceId,
+    driverKind: driver,
+    continuationIdentity: { driverKind: driver, continuationKey: orchestrationAdapter.instanceId },
+    displayName: undefined,
+    enabled: true,
+    snapshot: {} as ProviderInstance["snapshot"],
+    orchestrationAdapter,
+    textGeneration: {} as ProviderInstance["textGeneration"],
+  }));
   const sweeps = new Map<string, Effect.Effect<void>>();
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-account-pool-",
@@ -173,6 +186,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
         ? { continuationKeys: { [first]: "claude:home", [second]: "claude:home" } }
         : {},
     ),
+    providerInstances: {
+      getInstance: (id) => Effect.succeed(instances.find(({ instanceId }) => instanceId === id)),
+      listInstances: Effect.succeed(instances),
+    },
     settings: {
       autoResumeLimitedThreads: true,
       providerInstances: {
@@ -200,6 +217,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const drain = worker
+      .runOnce({ launchSlot: { capacity: 8, release: Effect.void } })
+      .pipe(Effect.repeat({ while: (worked) => worked }));
     const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
       eventSink
         .latestSequence()
@@ -250,7 +271,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
       );
       yield* effect;
-      yield* worker.drain();
+      yield* drain;
       yield* Fiber.join(running);
       return turns.at(-1)!;
     });
@@ -356,7 +377,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
             },
       );
       yield* Fiber.join(ended);
-      yield* worker.drain();
+      yield* drain;
     });
     const accounts = (threadId: ThreadId) =>
       Effect.map(orchestrator.getThreadProjection(threadId), ({ runs, thread }) => {
@@ -369,13 +390,14 @@ const startPool = Effect.fnUntraced(function* (options?: {
       create,
       end,
       eventSink,
+      launches,
       orchestrator,
       send,
       startedBy,
       state,
       sweep: Effect.andThen(
         Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
-        worker.drain(),
+        drain,
       ).pipe(Effect.provideContext(context)),
       threads,
       moves: Effect.gen(function* () {
@@ -772,6 +794,31 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 
+  it.effect("hears the result of a follow-up sent right after the account refused a run", () =>
+    Effect.gen(function* () {
+      const { accounts, child, end, heard, parentThreadId, send, startedBy, sweep, turns } =
+        yield* delegate;
+      const [parent] = turns;
+      yield* end(child);
+      yield* end(parent!, { limitedForHours: 1 });
+      const followUp = yield* startedBy(
+        send(child.turn.threadId, "Check the tests too", {
+          senderThreadId: parentThreadId,
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      yield* end(followUp, { limitedForHours: 1 });
+      yield* Effect.repeat(sweep, { times: 1 });
+      yield* end(turns.findLast(({ turn }) => turn.threadId === child.turn.threadId)!);
+      assert.deepEqual(yield* accounts(child.turn.threadId), [first, first, second]);
+      assert.deepEqual(yield* heard, [
+        "Check the tests too: completed",
+        "Review the change: completed",
+      ]);
+    }),
+  );
+
   it.effect("waits for the run on the other account", () =>
     Effect.gen(function* () {
       const { child, end, startedBy, sweep, threads } = yield* delegate;
@@ -821,6 +868,56 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 });
+
+it.effect("a subagent that waits for its start leaves once its account refuses runs", () =>
+  Effect.gen(function* () {
+    const { launches, state } = yield* startPool();
+    const at = yield* DateTime.now;
+    const parentThreadId = ThreadId.make("thread:parent");
+    const acquire = (id: string) =>
+      launches.acquire(
+        first,
+        parentThreadId,
+        RunAttemptId.make(id),
+        { capacity: 8, release: Effect.void },
+        model,
+      );
+    const refusal = {
+      id: TurnItemId.make("refusal"),
+      providerThreadId: null,
+      startedAt: at,
+      updatedAt: at,
+      failure: { class: "transport_error", message: "Too many", code: "429", retryable: true },
+    } as const;
+    const holdsTurn = yield* acquire("holds-turn");
+    yield* launches.observe(first, {
+      ...refusal,
+      status: "running",
+      retry: { attempt: 1, maxAttempts: null, retryDelayMs: hour },
+    });
+    const waiting = yield* acquire("waits").pipe(
+      Effect.flatMap(({ valid }) => valid),
+      Effect.forkScoped,
+    );
+    state.usedPercent = [40, 100];
+    yield* launches.observe(first, {
+      ...refusal,
+      status: "failed",
+      failure: {
+        ...refusal.failure,
+        class: "usage_limit",
+        resetAt: DateTime.formatIso(DateTime.add(at, { hours: 5 })),
+      },
+    });
+    yield* TestClock.adjust("15 seconds");
+    assert.isFalse(yield* holdsTurn.valid);
+    assert.isUndefined(waiting.pollUnsafe());
+    state.usedPercent = [40, 10];
+    assert.isTrue(yield* holdsTurn.valid);
+    yield* TestClock.adjust("15 seconds");
+    assert.isTrue(yield* Fiber.join(waiting));
+  }),
+);
 
 it.effect.each<{
   readonly name: string;
