@@ -1071,6 +1071,7 @@ it.effect("a subagent that waits for its start leaves once its account refuses r
         RunAttemptId.make(id),
         { capacity: 8, release: Effect.void },
         model,
+        "/workspace/project",
       );
     const refusal = {
       id: TurnItemId.make("refusal"),
@@ -1106,6 +1107,14 @@ it.effect("a subagent that waits for its start leaves once its account refuses r
     assert.isTrue(yield* holdsTurn.valid);
     yield* TestClock.adjust("15 seconds");
     assert.isTrue(yield* Fiber.join(waiting));
+
+    yield* TestClock.adjust("5 hours");
+    const next = yield* acquire("next").pipe(
+      Effect.flatMap(({ valid }) => valid),
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("1 minute");
+    assert.isDefined(next.pollUnsafe());
   }),
 );
 

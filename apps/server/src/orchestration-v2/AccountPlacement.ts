@@ -18,8 +18,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -183,15 +185,29 @@ export const releaseLimitedStarts = Effect.fnUntraced(function* (
         Effect.repeat({ until: (is) => is, schedule: Schedule.spaced("15 seconds") }),
         Effect.asVoid,
       );
-      const admission = yield* Effect.raceFirst(
-        launches.acquire(instanceId, parent, attemptId, slot, model, checkout),
-        Effect.as(limited, { valid: Effect.succeed(true), retry: Effect.void }),
+      const place = yield* Scope.fork(yield* Effect.scope);
+      const released = { valid: Effect.succeed(true), retry: Effect.void };
+      let admission = yield* Effect.raceFirst(
+        launches
+          .acquire(instanceId, parent, attemptId, slot, model, checkout)
+          .pipe(Scope.provide(place)),
+        Effect.as(limited, released),
       );
+      const release = Effect.suspend(() => {
+        admission = released;
+        return Scope.close(place, Exit.void);
+      });
+      if (admission === released) yield* release;
       return {
-        valid: Effect.flatMap(admission.valid, (valid) =>
-          valid ? Effect.succeed(true) : isLimited,
+        valid: Effect.gen(function* () {
+          if (yield* admission.valid) return true;
+          if (!(yield* isLimited)) return false;
+          yield* release;
+          return true;
+        }),
+        retry: Effect.suspend(() =>
+          Effect.raceFirst(admission.retry, Effect.andThen(limited, release)),
         ),
-        retry: Effect.raceFirst(admission.retry, limited),
       };
     },
   );
