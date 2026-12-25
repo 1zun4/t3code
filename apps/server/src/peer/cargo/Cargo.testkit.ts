@@ -81,6 +81,7 @@ import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import * as PeerHttp from "../http.ts";
+import * as Contents from "../kept/contents.ts";
 import * as Copying from "../kept/Copying.ts";
 import * as KeptHttp from "../kept/http.ts";
 import * as Kept from "../kept/layer.ts";
@@ -325,6 +326,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly cargo?: boolean;
     readonly pauses?: Context.Service.Shape<typeof Waking.Pauses>;
     readonly rhythm?: Partial<Context.Service.Shape<typeof Copying.Rhythm>>;
+    readonly room?: number;
     readonly freeDiskBytes?: number;
     readonly answerWithin?: Duration.Input;
     readonly lostImportReplies?: Ref.Ref<number>;
@@ -430,6 +432,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       ? Layer.empty
       : Layer.succeed(CloneSilence, options.cloneSilence),
     options.pauses === undefined ? Layer.empty : Layer.succeed(Waking.Pauses, options.pauses),
+    options.room === undefined ? Layer.empty : Layer.succeed(Contents.Room, options.room),
     Layer.effect(
       Copying.Rhythm,
       Effect.map(Copying.Rhythm, (usual) => ({ ...usual, ...options.rhythm })),

@@ -862,7 +862,13 @@ export const load = Effect.fn("Departure.load")(function* (
     const room = order.kind === "scratch" ? Cargo.MAX_BYTES : LOOSE_FILES_BYTES;
     stayed.push(
       ...found.stayed,
-      ...(yield* Cargo.pack(archive, "folder", input.cwd, found.files, room)),
+      ...(yield* Cargo.pack(
+        archive,
+        "folder",
+        input.cwd,
+        found.files,
+        Math.min(room, allowance.maxBytes ?? room),
+      )),
     );
     const extras = (input.extras ?? []).map((extra) => ({
       ...extra,

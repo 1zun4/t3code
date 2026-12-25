@@ -154,6 +154,7 @@ const make = Effect.gen(function* () {
   let listedOn: EnvironmentId | null = null;
   let sendingTo: EnvironmentId | null = null;
   const stuck = new Map<ThreadId, string>();
+  const refused: Contents.Refused = new Map();
   let copiedAt: Copied["copiedAt"] = null;
   let remaining = 0;
   let unreached: string | null = null;
@@ -321,7 +322,7 @@ const make = Effect.gen(function* () {
       now,
       gone: [...gone, ...moved],
       left: stale.filter(
-        (shell) => !copies.has(shell.id) || stuck.has(shell.id) || dueAt(shell) <= now,
+        (shell) => !copies.get(shell.id)?.stamp || stuck.has(shell.id) || dueAt(shell) <= now,
       ).length,
       due: stale.filter((shell) => dueAt(shell) <= now).slice(0, 20),
       next: Math.min(...stale.map(dueAt)),
@@ -370,6 +371,7 @@ const make = Effect.gen(function* () {
       isWhole: isLatelyUsed(shell, before),
       known: copies.get(shell.id),
       stored: new Set([...copies.values()].flatMap(({ folder }) => folder ?? [])),
+      refused,
       staging,
     });
     copies.set(shell.id, yield* send(server, id, archive));
@@ -378,7 +380,7 @@ const make = Effect.gen(function* () {
     const after = yield* Clock.currentTimeMillis;
     rests.set(shell.id, { from: after, pause: 4 * (after - before) });
     if (problem === null) stuck.delete(shell.id);
-    else stuck.set(shell.id, `The folder of "${shell.title}" could not be copied: ${problem}`);
+    else stuck.set(shell.id, problem);
   }, Effect.scoped);
 
   const round = Effect.fn("Copying.round")(function* () {

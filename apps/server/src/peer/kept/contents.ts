@@ -1,6 +1,7 @@
 import type { OrchestrationV2AppThread } from "@t3tools/contracts";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -28,16 +29,36 @@ import { throwawayOf } from "./throwaway.ts";
 import type * as Wire from "./Wire.ts";
 import { Copy } from "./Wire.ts";
 
+export const Room = Context.Reference<number>("t3/peer/kept/contents/Room", {
+  defaultValue: () => Cargo.MAX_BYTES - 64 * 1024 ** 2,
+});
+
+export type Refused = Map<
+  string,
+  { readonly stamp: string; readonly error: Effect.Error<ReturnType<typeof Departure.load>> }
+>;
+
 interface Taking {
   readonly id: string;
   readonly stamp: string;
   readonly isWhole: boolean;
   readonly known: Wire.Kept | undefined;
   readonly stored: ReadonlySet<string>;
+  readonly refused: Refused;
   readonly staging: string;
 }
 
 const encodeCopy = Schema.encodeEffect(Schema.fromJsonString(Copy));
+
+const inGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+class TooLargeError extends Schema.TaggedError<TooLargeError>()("TooLargeError", {
+  bytes: Schema.Number,
+}) {
+  override get message(): string {
+    return `It takes ${inGiB(this.bytes)}, over the ${Cargo.MAX_BYTES / 1024 ** 3} GiB a copy carries.`;
+  }
+}
 
 const sumOf = Effect.fn("contents.sumOf")(function* (
   root: string,
@@ -88,7 +109,8 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
   ordered: Effect.Success<ReturnType<typeof Departure.orderFor>>,
   cwd: string,
   archive: string,
-  { id, staging, stored }: Taking,
+  { id, known, refused, staging, stored }: Taking,
+  room: number,
 ) {
   const checkouts = yield* HandoffGit.HandoffGit;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -122,28 +144,49 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
         )).files;
   const stamp = before ?? (yield* sumOf(cwd, [], files));
   if (stored.has(stamp)) return { folder: null, storedFolder: { stamp, takenAt } };
+  if (known?.stamp === "" && known.folder !== null) return { folder: null, storedFolder: null };
+  const last = refused.get(cwd);
+  if (last?.stamp === stamp) return yield* last.error;
+  let isTooLarge = false;
   const env =
     topLevel === null
       ? undefined
       : yield* throwawayOf(topLevel, path.join(staging, "throwaway.git"));
   const base = topLevel === null ? null : yield* baseOf(topLevel);
   const { main, packed, stayed } = yield* Departure.load(
-    checkouts,
+    {
+      ...checkouts,
+      pack: (one) =>
+        checkouts.pack(one).pipe(
+          Effect.tapErrorTag("HandoffTooLargeError", () =>
+            Effect.sync(() => {
+              isTooLarge = true;
+            }),
+          ),
+        ),
+    },
     input,
     described,
     null,
     {
       exclude: yield* withoutNested,
-      maxBytes: Cargo.MAX_BYTES,
+      maxBytes: room - files.length * 2048,
       timeoutMs: 30 * 60 * 1000,
       bundleArgs: ["-c", "core.bigFileThreshold=1m"],
       envOf: (at) => (at === topLevel || at === cwd ? env : undefined),
       ...(base === null ? {} : { known: [base] }),
     },
     staging,
+  ).pipe(
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        if (isTooLarge) refused.set(cwd, { stamp, error });
+      }),
+    ),
   );
   const isEmpty = !(yield* fileSystem.exists(archive));
   const bytes = isEmpty ? 0 : Number((yield* fileSystem.stat(archive)).size) - 1024;
+  if (bytes > room) return yield* new TooLargeError({ bytes });
   const folder = { id, stamp, bytes, takenAt, packed, checkout: main, stayed };
   return { folder, storedFolder: null };
 });
@@ -152,6 +195,7 @@ const sessionOf = Effect.fn("contents.sessionOf")(function* (
   thread: OrchestrationV2AppThread,
   archive: string,
   { known, staging }: Taking,
+  room: number,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -167,8 +211,8 @@ const sessionOf = Effect.fn("contents.sessionOf")(function* (
   const found = yield* Transcript.collect(provider?.continuation?.groupKey, nativeId);
   if (found === null) return null;
   const tails = path.join(staging, "tails");
-  const files: Record<string, { offset: number; size: number; sha256: string }> = {};
-  const grown: Array<string> = [];
+  const listed: Array<{ entry: string; file: string; offset: number; size: number }> = [];
+  let bytes = 0;
   for (const entry of found.paths) {
     const file = path.join(found.cwd, entry);
     const info = yield* fileSystem.stat(file);
@@ -181,8 +225,15 @@ const sessionOf = Effect.fn("contents.sessionOf")(function* (
       before.size <= size &&
       (yield* Cargo.digest(file, before.size)) === before.sha256;
     const offset = isGrown ? before.size : 0;
-    const sha256 = isGrown && offset === size ? before.sha256 : yield* Cargo.digest(file, size);
-    files[entry] = { offset, size, sha256 };
+    listed.push({ entry, file, offset, size });
+    bytes += size - offset;
+  }
+  if (bytes > room) return yield* new TooLargeError({ bytes });
+  const files: Record<string, { offset: number; size: number; sha256: string }> = {};
+  const grown: Array<string> = [];
+  for (const { entry, file, offset, size } of listed) {
+    const before = offset === size ? known?.session[entry] : undefined;
+    files[entry] = { offset, size, sha256: before?.sha256 ?? (yield* Cargo.digest(file, size)) };
     if (size === offset) continue;
     const tail = path.join(tails, entry);
     yield* fileSystem.makeDirectory(path.dirname(tail), { recursive: true });
@@ -238,6 +289,7 @@ export const take = Effect.fn("contents.take")(function* (
   const own = thread.worktreePath;
   const cwd =
     own !== null && (yield* fileSystem.exists(own)) ? own : (project?.workspaceRoot ?? own ?? "/");
+  const room = yield* Room;
 
   const { instanceId } = thread.modelSelection;
   const provider = yield* Departure.providerOf(instanceId);
@@ -262,7 +314,7 @@ export const take = Effect.fn("contents.take")(function* (
     !taking.isWhole || project === undefined
       ? absent
       : yield* Effect.fromResult(ordered).pipe(
-          Effect.flatMap((found) => folderOf(thread, found, cwd, archive, taking)),
+          Effect.flatMap((found) => folderOf(thread, found, cwd, archive, taking, room)),
           Effect.map((found) => ({ ...found, problem: null })),
           Effect.catchCause((cause) =>
             Effect.logInfo("The folder of a thread was not copied", { threadId, cause }).pipe(
@@ -281,8 +333,17 @@ export const take = Effect.fn("contents.take")(function* (
           ),
         );
   if (folder === null) yield* fileSystem.remove(archive, { force: true });
+  const missing: Array<{ readonly part: string; readonly error: TooLargeError }> = [];
+  let rest = room - (folder?.bytes ?? 0);
   const session = taking.isWhole
-    ? yield* sessionOf(thread, archive, taking).pipe(
+    ? yield* sessionOf(thread, archive, taking, rest).pipe(
+        Effect.catchTags({
+          TooLargeError: (error) =>
+            Effect.sync(() => {
+              missing.push({ part: "session", error });
+              return null;
+            }),
+        }),
         Effect.catchCause((cause) =>
           Effect.logInfo("The session of a thread was not copied", { threadId, cause }).pipe(
             Effect.as(null),
@@ -290,6 +351,17 @@ export const take = Effect.fn("contents.take")(function* (
         ),
       )
     : null;
+  const isUnfinished = missing.some(({ error }) => error.bytes <= room);
+  for (const { offset, size } of Object.values(session?.files ?? {})) rest -= size - offset;
+  const queued = (yield* queuedIn(threadId)).map(({ kind, message }) => {
+    const attachments = message.attachments.filter(({ name, sizeBytes }) => {
+      const isFitting = sizeBytes <= rest;
+      if (isFitting) rest -= sizeBytes;
+      else missing.push({ part: `file ${name}`, error: new TooLargeError({ bytes: sizeBytes }) });
+      return isFitting;
+    });
+    return { kind, message: { ...message, attachments } };
+  });
   const { label, platform } = yield* environment.getDescriptor;
   const isOwnWork = ({ origin }: { readonly origin: string }) => origin !== "app_owned";
   const listed = shell?.pendingBackgroundTasks ?? [];
@@ -297,7 +369,7 @@ export const take = Effect.fn("contents.take")(function* (
   const current = new Set((yield* withoutEarlier(threadId, listed)).map(nameOf));
   const earlier = new Set(listed.map(nameOf).filter((name) => !current.has(name)));
   const copy: Copy = {
-    stamp: taking.stamp,
+    stamp: isUnfinished ? "" : taking.stamp,
     isWhole: taking.isWhole,
     takenAt,
     order: { ...order, commits: order.key === null ? order.commits.slice(0, 100) : [] },
@@ -309,10 +381,13 @@ export const take = Effect.fn("contents.take")(function* (
     lastActivityAt: DateTime.formatIso(shell?.updatedAt ?? thread.updatedAt),
     messages,
     from: { label, platform: platform.os, cwd },
-    stayed: yield* Departure.leftBehind(threadId),
+    stayed: [
+      ...(yield* Departure.leftBehind(threadId)),
+      ...missing.map(({ error, part }) => `its ${part} (${inGiB(error.bytes)})`),
+    ],
     stopped: (yield* Pause.atWork(threadId, isOwnWork)).filter((name) => !earlier.has(name)),
     subagents: yield* Departure.subagentsOf(threadId, [], isOwnWork),
-    waiting: yield* Departure.packMessages(archive, yield* queuedIn(threadId)),
+    waiting: yield* Departure.packMessages(archive, queued),
     pullRequests: Departure.pullRequestsOf(thread),
     folder,
     storedFolder,
@@ -323,5 +398,11 @@ export const take = Effect.fn("contents.take")(function* (
     yield* encodeCopy(copy),
   );
   yield* Cargo.pack(archive, "bundle", taking.staging, ["manifest.json"]);
-  return { archive, messages, problem };
+  const problems = [
+    ...(problem === null ? [] : [{ part: "folder", reason: problem }]),
+    ...missing
+      .filter(({ error }) => error.bytes > room)
+      .map(({ error, part }) => ({ part, reason: error.message })),
+  ].map(({ part, reason }) => `The ${part} of "${thread.title}" could not be copied: ${reason}`);
+  return { archive, messages, problem: problems.length === 0 ? null : problems.join(" ") };
 });
