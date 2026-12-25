@@ -213,6 +213,8 @@ export const layer = Layer.effectDiscard(
             })
             .pipe(
               Effect.catchTags({
+                OrchestratorThreadMovedError: (error) =>
+                  error.state === "departed" ? Effect.void : Effect.fail(error),
                 ThreadManagementProviderInstanceDisabledError: (error) =>
                   Effect.logInfo(
                     "orchestration-v2.provider-continuation.delegated-completion-disabled",
