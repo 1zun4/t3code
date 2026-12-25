@@ -540,6 +540,45 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("offers Claude Cloud once the state directory has an agent for it", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+
+      const fixtures = yield* makeTildeProviderFixtures();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const claudeId = ProviderInstanceId.make("claude_cloud");
+      const modelsWithSwitch = Effect.gen(function* () {
+        const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [claudeId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: makeClaudeConfig({
+                enabled: true,
+                binaryPath: fixtures.claudeBinaryPath,
+                homePath: fixtures.claudeHomePath,
+              }),
+            },
+          },
+        });
+        const claude = yield* registry.getInstance(claudeId);
+        const { models } = yield* claude!.snapshot.refresh;
+        return models.map(({ capabilities }) =>
+          capabilities?.optionDescriptors?.some(({ id }) => id === "cloud"),
+        );
+      }).pipe(Effect.scoped);
+
+      expect(yield* modelsWithSwitch).not.toContain(true);
+      yield* fileSystem.writeFileString(path.join(stateDir, "claude-cloud-agent"), "");
+      const offered = yield* modelsWithSwitch;
+      expect(offered).toContain(true);
+      expect(offered).not.toContain(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("keeps usage and uncapped efforts when the CLI rejects get_settings", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;

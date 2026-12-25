@@ -176,9 +176,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
     // The vendor install script puts `claude` where the default binary path finds it.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
-    const cloudAgent = (yield* HostProcess.Environment).T3CODE_CLAUDE_CLOUD_AGENT?.trim();
+    const cloudAgent = path.join(stateDir, "claude-cloud-agent");
+    const hasCloudAgent = yield* fileSystem
+      .exists(cloudAgent)
+      .pipe(Effect.orElseSucceed(() => false));
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
-      ...stampInstanceIdentity(cloudAgent ? withCloudToggle(provider) : provider),
+      ...stampInstanceIdentity(hasCloudAgent ? withCloudToggle(provider) : provider),
       setup: { canAuthenticate: true, canInstall },
     });
 
@@ -229,7 +232,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           },
         ),
     });
-    const orchestrationAdapter = cloudAgent
+    const orchestrationAdapter = hasCloudAgent
       ? withClaudeCloud(
           localAdapter,
           yield* makeLazyProviderAdapter({
@@ -244,7 +247,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 Effect.flatMap((environment) =>
                   createClaudeCloudAdapter({
                     instanceId,
-                    command: expandHomePath(cloudAgent, homeDirectory),
+                    command: cloudAgent,
                     environment,
                   }),
                 ),

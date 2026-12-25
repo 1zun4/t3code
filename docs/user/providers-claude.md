@@ -74,7 +74,7 @@ Add unlisted OpenRouter models via **Add custom model** in the instance settings
 
 ## Claude Cloud
 
-Set `T3CODE_CLAUDE_CLOUD_AGENT` for the server to the path of an ACP agent that runs a thread in [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web). Every Claude model then has a **Claude Cloud** switch next to Ultracode:
+Put an ACP agent that runs a thread in [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web) at `~/.t3/userdata/claude-cloud-agent`, as an executable file or a link to one, and restart the server. Every Claude model then has a **Claude Cloud** switch next to Ultracode:
 
 - **On**: Your next message goes to a cloud session of the same account, with the conversation so far.
 - **Off**: Your next message goes to Claude on this machine. It continues its own conversation and reads what happened in the cloud.
