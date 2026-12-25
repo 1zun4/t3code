@@ -228,7 +228,11 @@ it.live("a neighbour's work returns to its own folder and goes on to a third mac
     yield* commit(apiThere, "api from the box");
     yield* write(path.join(apiThere, "more.ts"), "box\n");
 
+    yield* Effect.flatMap(box.handoff, (one) => one.start_());
     const back = yield* move(box, laptop, away.id);
+    yield* git(apiThere, "branch", "--show-current").pipe(
+      Effect.repeat({ while: (branch) => branch !== "" }),
+    );
     const note = yield* noteOn(laptop);
     expect(treeOf(note, "api")).toBe(api);
     expect(note).not.toContain("Stayed on Box");
@@ -238,6 +242,7 @@ it.live("a neighbour's work returns to its own folder and goes on to a third mac
 
     const again = yield* move(laptop, box, back.id);
     expect(treeOf(yield* noteOn(box), "api")).toBe(apiThere);
+    expect(yield* git(apiThere, "branch", "--show-current")).toBe("fix/api");
     yield* write(path.join(apiThere, "more.ts"), "box, finished\n");
     yield* move(box, desk, again.id);
     const apiOnDesk = treeOf(yield* noteOn(desk), "api");

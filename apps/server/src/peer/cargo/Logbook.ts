@@ -28,10 +28,17 @@ const Neighbour = Schema.Struct({
 
 export type Neighbour = typeof Neighbour.Type;
 
+const Sent = Schema.Struct({ tip: Schema.String, tree: Schema.String });
+
 const Folder = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   counterparts: Cargo.Counterparts,
+  sent: Schema.optionalKey(
+    Schema.Struct({ ...Sent.fields, files: Cargo.Counterpart.fields.files }),
+  ),
 });
+
+export type Folder = typeof Folder.Type;
 
 const Voyage = Schema.Struct({
   held: Schema.Array(RunId),
@@ -46,6 +53,7 @@ const Voyage = Schema.Struct({
     }),
   ),
   unconfirmed: Schema.optionalKey(Schema.Record(Schema.String, EnvironmentId)),
+  sent: Schema.optionalKey(Schema.Record(Schema.String, Sent)),
 });
 
 export type Voyage = typeof Voyage.Type;
@@ -69,10 +77,7 @@ export class Logbook extends Context.Service<
     readonly folders: Effect.Effect<typeof Pages.Type.folders>;
     readonly threads: Effect.Effect<typeof Pages.Type.threads>;
     readonly thread: (threadId: ThreadId) => Effect.Effect<Voyage>;
-    readonly noteFolder: (
-      folder: string,
-      entry: typeof Folder.Type,
-    ) => Effect.Effect<void, WriteError>;
+    readonly noteFolder: (folder: string, entry: Folder) => Effect.Effect<void, WriteError>;
     readonly noteThread: (
       threadId: ThreadId,
       edit: (entry: Voyage) => Voyage | null,

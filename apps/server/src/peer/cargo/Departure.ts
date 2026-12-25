@@ -55,6 +55,7 @@ import * as Cargo from "./Cargo.ts";
 import { entries, git, gitLine, gitOutput, lines } from "./git.ts";
 import * as Leftovers from "./leftovers.ts";
 import * as Logbook from "./Logbook.ts";
+import { leave } from "./neighbours.ts";
 import { nestedRepositories, withoutNested } from "./nestedRepositories.ts";
 import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
@@ -88,6 +89,7 @@ const isHandoffGitError = Schema.is(
 const encodeOrder = Schema.encodeEffect(Schema.fromJsonString(Cargo.Order));
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Cargo.Manifest));
 const decodeAnswer = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Answer));
+const decodeArrived = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Arrived));
 const decodeReceived = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ received: Schema.Number })),
 );
@@ -177,6 +179,16 @@ const probe = Effect.fn("Departure.probe")(function* (
   if (response.status === 204) return { reason: null };
   return response.status === 409 ? { reason: refusalOf(response) } : null;
 });
+
+const arrivedOf = Effect.fn("Departure.arrivedOf")(
+  function* (environmentId: EnvironmentId, move: string, source: Order["source"]) {
+    const response = yield* persistently(
+      call(environmentId, (url) => HttpClientRequest.get(`${url}/${move}`, { urlParams: source })),
+    );
+    return (yield* decodeArrived(response.text)).arrived;
+  },
+  Effect.orElseSucceed((): typeof Cargo.Arrived.Type.arrived => ({})),
+);
 
 const isOccupied = (error: ThreadHandoffError) => OCCUPIED.test(error.message);
 
@@ -421,7 +433,11 @@ export const layer = Layer.effect(
               Effect.map(logbook.threads, (voyages) => Object.keys(voyages) as Array<ThreadId>),
             ),
           ),
-          Stream.runForEach(Pause.giveBack),
+          Stream.mapEffect(
+            (threadId) => Effect.andThen(leave(threadId, arrivedOf), Pause.giveBack(threadId)),
+            { concurrency: 8, unordered: true },
+          ),
+          Stream.runDrain,
           Effect.provideContext(services),
           Effect.ignoreCause({ log: true }),
         ),
@@ -1199,6 +1215,13 @@ const carry = Effect.fn("Departure.carry")(function* (
   yield* fileSystem.writeFileString(path.join(staging, "manifest.json"), manifest);
   yield* Cargo.pack(archive, "bundle", staging, ["manifest.json"]);
   yield* send(handoff.environmentId, input.handoffId, archive);
+  const sent = yield* Effect.forEach(siblings, ({ path: folder, snapshot, tip }) =>
+    Effect.map(
+      gitLine(folder, ["rev-parse", `${snapshot}^{tree}`]),
+      (tree) => [folder, { tip, tree }] as const,
+    ),
+  );
+  yield* logbook.noteThread(thread.id, (entry) => ({ ...entry, sent: Object.fromEntries(sent) }));
   return { ...packed, ...placeholder };
 }, Effect.scoped);
 

@@ -37,6 +37,7 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import { Neighbours } from "./peer/cargo/neighbours.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -56,6 +57,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type StorageCleanupReportEntry,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
@@ -2637,6 +2639,45 @@ describe("orphan worktree reports", () => {
           ).toBe("true");
         }),
       ),
+  );
+
+  it.live("leaves folders of moved threads to their own rule", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const used: Array<string> = [];
+        const removed: StorageCleanupReportEntry = {
+          kind: "worktree",
+          outcome: "removed",
+          reason: "Its thread continues on another machine",
+          path: "/worktrees/moved-0f3a6c1e",
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: null,
+          files: null,
+        };
+        const fixture = yield* cleanupFixture().pipe(
+          Effect.provideService(Neighbours, {
+            used: Effect.succeed(used),
+            sweep: () => Effect.succeed([removed]),
+          }),
+        );
+        fixture.setThreads([]);
+        const orphan = `${fixture.config.worktreesDir}/repository/moved-1b2c3d4e`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
+        yield* fixture.fs.utimes(orphan, 1, 1);
+        expect((yield* fixture.service.runNow).entries).toMatchObject([
+          removed,
+          { path: orphan, outcome: "kept", reason: "No thread uses this worktree" },
+        ]);
+        used.push(orphan);
+        expect((yield* fixture.service.runNow).entries).toEqual([removed]);
+        fixture.setSettings({
+          storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeAfterDays: 8 },
+        });
+        expect((yield* fixture.service.runNow).entries).toEqual([]);
+      }),
+    ),
   );
 
   it.live("uses the worktree-path index and tolerates malformed payloads", () =>

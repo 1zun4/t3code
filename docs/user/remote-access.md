@@ -124,6 +124,8 @@ If the other machine goes away while the thread lands there, the move waits for 
 
 A Git thread continues in a new worktree. If its worktree here was cleaned up, it is checked out again before the move. If its branch is checked out there or has other commits, that branch is left alone and the worktree starts on the thread's commit without a branch. A thread that moves back continues in the folder it left, on its branch. If that folder changed in the meantime, it is left alone and the thread gets a new worktree. End a rebase or merge before you move.
 
+Its work from other repositories and worktrees lands in worktrees of its own there. When the thread moves on, they let go of their branches. **Delete worktrees with deleted threads** in **Settings → Worktrees → Cleanup** also removes them, once everything in them arrived on the next machine or is on a remote.
+
 A **No project** thread gets a new folder with its Git history, but without `node_modules` and Python environments. One without a folder of its own here starts there with an empty one. A project folder that is not a Git repository goes into the folder of the same name, with its repositories and up to 50 MB of other files. A file that was changed there stays, and the one from here goes into a `.moved-from-<machine>` folder. The home folder itself does not move, and `.ssh`, `.gnupg`, `.aws` and `.kube` folders always stay.
 
 **Subagents.** The conversation brings their tasks and last reports. Unpushed work from a subagent's own checkout arrives as a branch named `t3code/moved/…`, with uncommitted changes in its last commit. If that branch is checked out there at another commit, the move is refused. Switch that worktree to another branch, then try again.

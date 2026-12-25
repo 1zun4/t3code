@@ -13,6 +13,7 @@ import * as Departure from "./Departure.ts";
 import * as Destination from "./Destination.ts";
 import * as CargoHttp from "./http.ts";
 import * as Logbook from "./Logbook.ts";
+import * as Neighbours from "./neighbours.ts";
 import * as Staging from "./Staging.ts";
 
 const layerStaging = Staging.layer.pipe(Layer.provideMerge(Destination.layer));
@@ -55,4 +56,11 @@ export const wrap = <E, R>(
     Layer.provide(layerStaging),
   );
 
-export const layerHttp = CargoHttp.layer.pipe(HttpRouter.provideRequest(layerStaging));
+export const layerNeighbours = Neighbours.layer.pipe(
+  Layer.provide(HandoffGit.layer),
+  Layer.provide(Logbook.layer),
+);
+
+export const layerHttp = CargoHttp.layer.pipe(
+  HttpRouter.provideRequest(Layer.merge(layerStaging, Logbook.layer)),
+);

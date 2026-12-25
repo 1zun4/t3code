@@ -127,6 +127,10 @@ export const Checkout = Schema.Struct({
   counterparts: Counterparts,
 });
 
+export const Arrived = Schema.Struct({
+  arrived: Schema.Record(Schema.String, Counterpart.fields.files),
+});
+
 const Agent = Schema.Struct({ driver: ProviderDriverKind, model: Schema.String });
 
 export const Manifest = Schema.Struct({

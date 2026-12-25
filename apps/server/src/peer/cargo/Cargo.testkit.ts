@@ -90,6 +90,7 @@ import {
 } from "../PeerLinks.testkit.ts";
 import { CloneSilence } from "./Destination.ts";
 import * as Cargo from "./layer.ts";
+import { Neighbours } from "./neighbours.ts";
 import * as Staging from "./Staging.ts";
 import { ConfirmEvery } from "./unconfirmed.ts";
 
@@ -543,7 +544,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     );
     const { address } = Context.get(served, HttpServer.HttpServer);
     if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
-    const here = yield* layerHandoff.pipe(
+    const here = yield* Layer.merge(layerHandoff, Cargo.layerNeighbours).pipe(
       Layer.provide(layerSupport),
       Layer.provide(layerEnvironment),
       Layer.provide(layerCore),
@@ -557,6 +558,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       port: address.port,
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
       forwarding: Context.get(here, PeerForwarding.PeerForwarding),
+      neighbours: Context.get(here, Neighbours),
       stop: Scope.close(running, Exit.void),
     };
   });
@@ -586,6 +588,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       .pipe(Effect.map((projects) => projects.map(({ workspaceRoot }) => workspaceRoot))),
     handoff: Effect.sync(() => current.handoff),
     forwarding: Effect.sync(() => current.forwarding),
+    neighbours: current.neighbours,
     stop: Effect.suspend(() => current.stop),
     restart: Effect.gen(function* () {
       yield* current.stop;

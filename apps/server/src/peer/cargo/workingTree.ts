@@ -92,11 +92,17 @@ export const bringForward = Effect.fn("workingTree.bringForward")(function* <E, 
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const now = yield* stateOf(pack, folder, `${arrived.handoffId}-look`);
-  const staysOn = arrived.branch === base.belongsTo;
+  const isLetGo =
+    now.branch === null &&
+    base.branch !== null &&
+    arrived.branch !== null &&
+    (yield* branchOf(arrived.worktree)) === arrived.branch;
+  const staysOn = !isLetGo && arrived.branch === base.belongsTo;
   if (now.tip === arrived.tip && now.tree === arrived.tree) {
     if (now.branch === arrived.branch || staysOn || !arrived.attached) return true;
   }
-  if (now.branch !== base.branch || now.tip !== base.tip || now.tree !== base.tree) return false;
+  if (now.branch !== base.branch && !isLetGo) return false;
+  if (now.tip !== base.tip || now.tree !== base.tree) return false;
   if ((yield* isInUse) || (yield* unfinishedIn(folder)) !== null) return false;
   if (!(yield* canChange(folder, base.tree, arrived.tree))) return false;
 

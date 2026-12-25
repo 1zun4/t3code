@@ -319,7 +319,7 @@ export const giveBack = Effect.fn("pause.giveBack")(
     yield* logbook.noteThread(threadId, (now) => {
       if (now.before?.id !== entry.before?.id) return now;
       if (state === "departed") return null;
-      const { before: _, ...rest } = now;
+      const { before: _before, sent: _sent, ...rest } = now;
       return { ...rest, held: [], interrupted: [], stopped: [] };
     });
   },
