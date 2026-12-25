@@ -1434,6 +1434,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        let agentWentOn = false;
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -1498,7 +1499,7 @@ export const layer: Layer.Layer<
                   settledTerminal.status === "completed" &&
                   input.message.creationSource === "provider" &&
                   input.run.usageLimitContinuationOfRunId !== undefined &&
-                  (yield* Ref.get(latestTurnItemOrdinal)) === input.providerTurnOrdinal * 100,
+                  !agentWentOn,
                 refreshAfterTurn,
               });
             },
@@ -2300,6 +2301,10 @@ export const layer: Layer.Layer<
             yield* Ref.update(latestTurnItemOrdinal, (current) =>
               Math.max(current, event.turnItem.ordinal),
             );
+            agentWentOn ||=
+              event.turnItem.type === "assistant_message" ||
+              event.turnItem.type === "reasoning" ||
+              isOrchestrationV2WorkActive(event.turnItem.status);
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);

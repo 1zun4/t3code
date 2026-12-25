@@ -436,7 +436,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
           : {
               ...terminal,
               status: "failed",
-              failureItemOrdinal: 1,
+              failureItemOrdinal: 1 + (outcome.reports?.length ?? 0),
               failure: {
                 class: "usage_limit",
                 message: "Claude usage limit reached.",
@@ -506,6 +506,14 @@ const subagent = (prompt: string): Reported => ({
   childThreadId: null,
   prompt,
   result: null,
+});
+
+const says = (text: string): Reported => ({
+  type: "assistant_message",
+  status: "completed",
+  messageId: MessageId.make(`reply:${text}`),
+  text,
+  streaming: false,
 });
 
 const limitThreads = Effect.fnUntraced(function* (
@@ -1093,9 +1101,23 @@ describe("a background command that ends after the limit", () => {
     return { ...pool, threadId };
   });
 
-  it.effect("leaves the thread to the next open account", () =>
+  it.effect.each<{ readonly name: string; readonly reports: ReadonlyArray<Reported> }>([
+    { name: "a wake without anything", reports: [] },
+    {
+      name: "a wake with the command's end",
+      reports: [
+        {
+          type: "command_execution",
+          status: "completed",
+          input: "cargo test",
+          output: "Duration: 3m19s",
+          exitCode: 0,
+        },
+      ],
+    },
+  ])("leaves the thread to the next open account after $name", ({ reports }) =>
     Effect.gen(function* () {
-      const { accounts, state, sweep, threadId } = yield* wakeLimited();
+      const { accounts, state, sweep, threadId } = yield* wakeLimited(...reports);
       state.usedPercent = [100, 10];
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts(threadId), [first, first, second]);
@@ -1115,13 +1137,9 @@ describe("a background command that ends after the limit", () => {
 
   it.effect("ends the wait when the agent went on by itself", () =>
     Effect.gen(function* () {
-      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited({
-        type: "assistant_message",
-        messageId: MessageId.make("message:reply"),
-        text: "The build is green.",
-        streaming: false,
-        status: "completed",
-      });
+      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited(
+        says("The build is green."),
+      );
       state.usedPercent = [100, 10];
       yield* sweep;
       assert.deepEqual(yield* moves, []);
