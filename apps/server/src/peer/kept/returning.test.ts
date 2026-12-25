@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { AuthSessionId } from "@t3tools/contracts";
+import { AuthSessionId, EventId, MessageId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +14,7 @@ import {
   until,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  aheadBy,
   copiedMachine,
   copiedTo,
   eventually,
@@ -23,6 +24,7 @@ import {
   makeRunning,
   noticesIn,
   recordOf,
+  relayTo,
 } from "./kept.testkit.ts";
 
 it.live("a thread stays held while the main server cannot tell whether it went on there", () =>
@@ -172,5 +174,107 @@ it.live("a thread that kept working while its main server heard nothing stays op
     expect(here.thread.handoff).toBeUndefined();
     expect(here.runs).toMatchObject([{ status: "running" }]);
     yield* until(box, there, (found) => noticesIn(found).length === 1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const answered = Effect.fnUntraced(function* (laptop: Machine, text: string) {
+  const { messages, runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:${text}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...messages.at(-1)!,
+          id: MessageId.make(`message:${text}`),
+          runId: runs.at(-1)!.id,
+          createdBy: "agent",
+          role: "assistant",
+          text,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+});
+
+const wentOnThere = Effect.fnUntraced(function* (box: Machine, laptop: Machine) {
+  const waking = yield* box.waking;
+  const { threadId: there } = yield* eventually(
+    waking.open(laptop.environmentId, threadId).pipe(Effect.orElseSucceed(() => null)),
+    (found): found is NonNullable<typeof found> => found !== null,
+  );
+  yield* send(box, "go on", false, there);
+  yield* idle(box, there);
+  return there;
+});
+
+it.live("a machine that crashed waits in a thread that a person continued elsewhere", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    const { laptop, box } = yield* makeRunning(
+      { laptop: { rhythm: { whileRunning: "1 hour" } } },
+      (main) =>
+        relayTo(
+          main,
+          () => (isCut ? Effect.never : Effect.void),
+          () => Effect.succeed(true),
+        ),
+    );
+    yield* answered(laptop, "Half of it is done.");
+    isCut = true;
+    yield* laptop.stop;
+    const there = yield* wentOnThere(box, laptop);
+    isCut = false;
+    yield* laptop.restart;
+    yield* copiedTo(box, laptop, ({ landed }) => landed === null);
+    const here = yield* until(
+      laptop,
+      threadId,
+      ({ runs }) => runs[0]?.status === "interrupted",
+    ).pipe(Effect.timeout("20 seconds"));
+    expect(here.thread.handoff).toBeUndefined();
+    expect(here.messages.map(({ text }) => text)).toContainEqual(
+      expect.stringMatching(/^This thread went on on Box: .* Send a message to continue here\.$/),
+    );
+    yield* until(box, there, (found) => noticesIn(found).length === 1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  { what: "a machine that slept stops", said: "Half of it is done." },
+  { what: "and so does one with no news", said: null },
+])("$what", ({ said }) =>
+  Effect.gen(function* () {
+    let isCut = false;
+    let slept = 0;
+    const { laptop, box } = yield* makeRunning({
+      laptop: {
+        rhythm: { whileRunning: "1 hour" },
+        onRequest: ({ url }) =>
+          isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void,
+      },
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "1 second" } },
+    }).pipe(aheadBy(() => slept));
+    if (said !== null) yield* answered(laptop, said);
+    isCut = true;
+    yield* wentOnThere(box, laptop);
+    slept = 10;
+    isCut = false;
+    const here = yield* until(
+      laptop,
+      threadId,
+      ({ runs }) => runs[0]?.status === "interrupted",
+    ).pipe(Effect.timeout("20 seconds"));
+    yield* copiedTo(box, laptop, ({ landed }) => landed === null).pipe(
+      Effect.when(Effect.succeed(said !== null)),
+    );
+    const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(here.runs).toHaveLength(1);
+    expect(thread.handoff?.state).toBe(said === null ? "departed" : undefined);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

@@ -10,6 +10,7 @@ import {
   OrchestratorMcpImportedMessage,
   type ThreadId,
 } from "@t3tools/contracts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -172,10 +173,25 @@ const tellGiver = (
     `This task went on on ${departed.label}: ${placeOf(departed, title)}. Its result does not come here. Read it there with t3_thread_read.`,
   );
 
+interface Presence {
+  readonly startedAt: number;
+  readonly awakeSince: number;
+}
+
+const stop = Effect.fn("Parting.stop")(function* (threadId: ThreadId, copy: string) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  yield* threads.dispatch({
+    type: "thread.stop",
+    commandId: CommandId.make(`command:kept:${threadId}:${copy}:stop`),
+    threadId,
+    stopDelegatedTasks: false,
+  });
+});
+
 const settleOne = Effect.fn("Parting.settleOne")(function* (
   main: EnvironmentId,
   label: string,
-  startedAt: number,
+  { awakeSince, startedAt }: Presence,
   {
     copy,
     knownUntil,
@@ -192,10 +208,12 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
   const { handoff } = thread;
   const isMoved = handoff?.state === "departed" && handoff.threadId === movedTo;
   const since = DateTime.makeUnsafe(knownUntil).epochMilliseconds;
+  const isRunning = runs.some(
+    ({ completedAt, status }) => completedAt === null && status !== "queued",
+  );
   const wentOn =
     messages.some(({ updatedAt }) => updatedAt.epochMilliseconds > since) ||
-    (startedAt < since &&
-      runs.some(({ completedAt, status }) => completedAt === null && status !== "queued"));
+    (awakeSince < since && isRunning);
   const isHeld = handoff?.state === "departing" && handoff.held === true;
   if (state === "deleted") {
     if (isMoved || isHeld) {
@@ -204,33 +222,37 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
         `kept:${copy}`,
         `This thread went on on ${label} and was deleted there. Here it is as it was before. Send a message to continue.`,
       );
-      yield* threads.dispatch({
-        type: "thread.stop",
-        commandId: CommandId.make(`command:kept:${threadId}:${copy}:stop`),
-        threadId,
-        stopDelegatedTasks: false,
-      });
+      yield* stop(threadId, copy);
       yield* setHandoff(threadId, `${copy}:back`, handoff.state, null);
     }
     return { threadId, copy, outcome: "deleted" as const };
   }
+  const there = { environmentId: main, threadId: movedTo };
   if (!isMoved && wentOn && !isHeld) {
+    const isAsked = messages.some(
+      ({ createdAt, createdBy, role, scheduledTaskId }) =>
+        role === "user" &&
+        createdBy === "user" &&
+        scheduledTaskId === undefined &&
+        createdAt.epochMilliseconds > since,
+    );
+    const waits = awakeSince >= since && !isAsked;
     yield* leaveNotice(
       threadId,
       `kept:${copy}`,
-      wentOnInBoth(label, { environmentId: main, threadId: movedTo }, thread.title),
+      waits
+        ? `This thread went on on ${label}: ${formatThreadLink(there, thread.title)}. The last answers here are not known there. Send a message to continue here.`
+        : wentOnInBoth(label, there, thread.title),
     );
+    if (waits) yield* stop(threadId, copy);
     return { threadId, copy, outcome: "both" as const };
   }
   if (!isMoved) {
-    const departed = {
-      state: "departed" as const,
-      handoffId: copy,
-      environmentId: main,
-      label,
-      threadId: movedTo,
-    };
-    if (thread.delegatedFrom != null) yield* tellGiver(thread, departed);
+    const departed = { ...there, state: "departed" as const, handoffId: copy, label };
+    const isLive = startedAt < since && isRunning;
+    const isTask = thread.lineage.relationshipToParent === "subagent";
+    if (thread.delegatedFrom != null || (isLive && isTask)) yield* tellGiver(thread, departed);
+    if (isLive) yield* stop(threadId, copy);
     yield* setHandoff(threadId, `${copy}:moved`, handoff?.state ?? null, departed);
   }
   return { threadId, copy, outcome: "moved" as const };
@@ -253,7 +275,7 @@ const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId
 export const settle = Effect.fn("Parting.settle")(function* (
   main: EnvironmentId,
   label: string,
-  startedAt: number,
+  presence: Presence,
   welcome: Wire.Welcome,
 ) {
   const settled: Array<Wire.Hello["settled"][number]> = [];
@@ -261,7 +283,7 @@ export const settle = Effect.fn("Parting.settle")(function* (
     if (one.state === "working") continue;
     yield* Effect.gen(function* () {
       if ("copy" in one) {
-        settled.push(yield* settleOne(main, label, startedAt, one));
+        settled.push(yield* settleOne(main, label, presence, one));
         return;
       }
       const threads = yield* ThreadManagement.ThreadManagementService;

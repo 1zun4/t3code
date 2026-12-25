@@ -133,6 +133,7 @@ const make = Effect.gen(function* () {
   >();
   const boot = yield* random.uuidV4();
   const startedAt = yield* Clock.currentTimeMillis;
+  let awakeSince = startedAt;
   const poked = yield* Queue.sliding<void>(1);
   const changed = yield* Queue.sliding<void>(1);
 
@@ -182,7 +183,8 @@ const make = Effect.gen(function* () {
         settled,
       });
       const welcome = yield* server.post("hello", hello).pipe(Effect.flatMap(decodeWelcome));
-      settled = yield* Parting.settle(server.id, server.label, startedAt, welcome);
+      const presence = { startedAt, awakeSince };
+      settled = yield* Parting.settle(server.id, server.label, presence, welcome);
       if (settled.length === 0) return welcome;
     }
   });
@@ -456,7 +458,14 @@ const make = Effect.gen(function* () {
 
   yield* forkParked(
     beat.pipe(
-      Effect.flatMap((pause) => Queue.take(changed).pipe(Effect.timeoutOption(pause))),
+      Effect.flatMap(
+        Effect.fnUntraced(function* (pause) {
+          const before = yield* Clock.currentTimeMillis;
+          yield* Queue.take(changed).pipe(Effect.timeoutOption(pause));
+          const now = yield* Clock.currentTimeMillis;
+          if (now - before > Duration.toMillis(pause) + 60_000) awakeSince = now;
+        }),
+      ),
       Effect.forever,
       Effect.provideContext(services),
     ),

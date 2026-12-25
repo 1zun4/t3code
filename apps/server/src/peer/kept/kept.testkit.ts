@@ -48,17 +48,19 @@ export const eventually = <A, E, R, B extends A>(
     Effect.orDie,
   );
 
-export const minutesAhead = (minutes: number) =>
+export const aheadBy = (minutes: () => number) =>
   Effect.provideServiceEffect(
     Clock.Clock,
     Effect.map(Clock.Clock, (clock) => {
-      const ahead = minutes * 60_000;
+      const ahead = () => minutes() * 60_000;
       return Object.assign(Object.create(clock) as Clock.Clock, {
-        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead,
-        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead),
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead(),
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead()),
       });
     }),
   );
+
+export const minutesAhead = (minutes: number) => aheadBy(() => minutes);
 
 export const keptOn = (box: Machine, laptop: Machine, id = threadId) =>
   Effect.flatMap(box.shelf, (shelf) =>
