@@ -405,6 +405,43 @@ describe("ProviderContinuationService", () => {
       }).pipe(Effect.provide(harnessLayer("continuation-generic-failure")), Effect.scoped),
   );
 
+  it.effect("releases a wake whose run started and then failed", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const created = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
+      const released = yield* Deferred.make<void>();
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        onRunEndedWithoutStarting: () => Deferred.succeed(released, undefined),
+      });
+      yield* Fiber.join(created);
+
+      const [run] = (yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId))
+        .runs;
+      assert.isDefined(run);
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("evt:continuation-failed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Deferred.await(released);
+    }).pipe(Effect.provide(harnessLayer("continuation-failed-start")), Effect.scoped),
+  );
+
   it.effect("does not revive an old request when a later generation is current", () =>
     Effect.gen(function* () {
       const firstProjectionEntered = yield* Deferred.make<void>();
