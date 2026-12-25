@@ -1093,6 +1093,7 @@ describe("a session that still works in the background", () => {
   it.effect.each([
     { name: "keeps its account", usedPercent: [20, 10], instanceId: first },
     { name: "is ended", usedPercent: [100, 10], instanceId: second },
+    { name: "is not ended for nothing", usedPercent: [100, 100], instanceId: first },
   ])(
     "$name by the message after a scheduled run on the other account",
     ({ instanceId, usedPercent }) =>

@@ -303,7 +303,8 @@ const make = Effect.gen(function* () {
       const account = accounts.find((entry) => entry.instanceId === working.providerInstanceId);
       if (
         command.type !== "message.dispatch" ||
-        exhaustedUsageWindow(account, now, wanted.model) === undefined
+        exhaustedUsageWindow(account, now, wanted.model) === undefined ||
+        !isUsable(instanceId)
       )
         instanceId = working.providerInstanceId;
       else if (!isSideRun) ends = yield* endedWork(command.threadId, [working]);
