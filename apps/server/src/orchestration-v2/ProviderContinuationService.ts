@@ -77,8 +77,8 @@ export const layer = Layer.effectDiscard(
         return [Math.min(100 * 2 ** Math.min(attempt, 6), 5_000), updated] as const;
       });
 
-    // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-    const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
+    // Cancelling or stopping a queued continuation, or a provider that fails to open, ends it before its turn attaches; only the request can release the adapter's wake latch.
+    const releaseUnlessCompleted = Effect.fn("ProviderContinuationService.releaseUnlessCompleted")(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
         messageId: MessageId,
@@ -109,7 +109,7 @@ export const layer = Layer.effectDiscard(
             Effect.flatMap((ended) =>
               Option.isSome(ended) &&
               ended.value.event.type === "run.updated" &&
-              ended.value.event.payload.startedAt === null
+              ended.value.event.payload.status !== "completed"
                 ? onRunEndedWithoutStarting()
                 : Effect.void,
             ),
@@ -282,7 +282,7 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(Effect.tap((dispatched) => releaseUnlessCompleted(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
