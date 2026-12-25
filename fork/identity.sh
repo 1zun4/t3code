@@ -60,3 +60,5 @@ cp fork/icon-maskable.png assets/prod/t3-black-web-icon-maskable-512x512.png
 for file in t3-black-web-favicon.ico t3-black-windows.ico; do
   "$magick" "$icon" -define icon:auto-resize=256,128,64,48,32,24,16 "assets/prod/$file"
 done
+cp fork/badge.png apps/web/public/notification-badge.png
+install -Dm644 fork/android/assetlinks.json apps/web/public/.well-known/assetlinks.json
