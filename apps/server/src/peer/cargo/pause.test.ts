@@ -257,6 +257,40 @@ it.live("a move that fails lets the stopped turn go on and watches again", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("nothing is given back while the next move stops the thread", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { path, root, laptop, box } = yield* shopWith({ holdTurn }, FULL);
+    const desk = yield* makeMachine("Desk", root);
+    yield* laptop.linkTo(desk);
+    yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
+    yield* running(laptop, "project:shop", started);
+    const isPaused = (paused: boolean) =>
+      read(path.join(laptop.state, "moves.json")).pipe(
+        Effect.repeat({ while: (text) => text?.includes('"before"') !== paused }),
+      );
+    yield* refusal(laptop, box);
+    yield* started;
+    yield* isPaused(false);
+    yield* say(laptop, "NEXT: then fix the logout");
+    yield* isPaused(true).pipe(
+      Effect.andThen(
+        laptop.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:branch"),
+          threadId,
+          branch: "fix/login",
+        }),
+      ),
+      Effect.forkChild,
+    );
+
+    yield* move(laptop, desk);
+    expect(yield* noteOn(desk)).toContain("NEXT: then fix the logout");
+    expect(yield* Ref.get(laptop.turns)).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a message the agent never took is sent again after a failed move", () =>
   Effect.gen(function* () {
     const { holdTurn, started } = yield* heldTurns;

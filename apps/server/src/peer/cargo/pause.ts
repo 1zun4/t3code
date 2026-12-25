@@ -282,7 +282,7 @@ const goOn = Effect.fn("pause.goOn")(function* (
 });
 
 export const giveBack = Effect.fn("pause.giveBack")(
-  function* (threadId: ThreadId) {
+  function* (threadId: ThreadId, isStarting: boolean) {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const logbook = yield* Logbook.Logbook;
     const { thread } = yield* threads.getThreadRecords(threadId, []);
@@ -293,7 +293,7 @@ export const giveBack = Effect.fn("pause.giveBack")(
       entry.before !== undefined ||
       [...entry.held, ...entry.interrupted, ...entry.stopped].length > 0;
     const isRecorded = isPaused || Object.keys(entry.neighbours).length > 0;
-    if (!(state === "departed" ? isRecorded : isPaused)) return;
+    if (!(state === "departed" ? isRecorded : isPaused && !isStarting)) return;
     const again =
       state === "departed"
         ? []

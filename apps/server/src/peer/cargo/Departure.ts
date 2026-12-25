@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -278,6 +279,16 @@ export const layer = Layer.effect(
       | ThreadManagement.ThreadManagementService
       | VcsProcess.VcsProcess
     >();
+    const locks = yield* KeyedLock.make<ThreadId>();
+    const starting = new Set<{ readonly threadId: ThreadId }>();
+    const giveBack = (threadId: ThreadId) =>
+      locks.withLock(
+        threadId,
+        Effect.suspend(() => {
+          const isStarting = [...starting].some((one) => one.threadId === threadId);
+          return Pause.giveBack(threadId, isStarting);
+        }),
+      );
     const threadOf = (threadId: ThreadId) =>
       threads.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread));
     const refuse = (message: string) =>
@@ -403,7 +414,13 @@ export const layer = Layer.effect(
               }),
           ),
         );
-        return yield* stock.start({ ...input, projectId: Cargo.there(input.projectId) }).pipe(
+        const own = { threadId };
+        const begin = locks.withLock(
+          threadId,
+          Effect.sync(() => starting.add(own)),
+        );
+        return yield* begin.pipe(
+          Effect.andThen(stock.start({ ...input, projectId: Cargo.there(input.projectId) })),
           Effect.provideService(Moving, true),
           Effect.tapError((error) => (isOccupied(error) ? stop : Effect.void)),
           Effect.retry({
@@ -411,7 +428,8 @@ export const layer = Layer.effect(
             times: 60,
             schedule: Schedule.spaced("1 second"),
           }),
-          Effect.tapError(() => Pause.giveBack(threadId).pipe(Effect.provideContext(services))),
+          Effect.ensuring(Effect.sync(() => starting.delete(own))),
+          Effect.tapError(() => giveBack(threadId).pipe(Effect.provideContext(services))),
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         );
@@ -434,7 +452,7 @@ export const layer = Layer.effect(
             ),
           ),
           Stream.mapEffect(
-            (threadId) => Effect.andThen(leave(threadId, arrivedOf), Pause.giveBack(threadId)),
+            (threadId) => Effect.andThen(leave(threadId, arrivedOf), giveBack(threadId)),
             { concurrency: 8, unordered: true },
           ),
           Stream.runDrain,
@@ -442,7 +460,9 @@ export const layer = Layer.effect(
           Effect.ignoreCause({ log: true }),
         ),
       ).pipe(
-        Effect.andThen(forkParked(Unconfirmed.follow.pipe(Effect.provideContext(services)))),
+        Effect.andThen(
+          forkParked(Unconfirmed.follow(giveBack).pipe(Effect.provideContext(services))),
+        ),
         Effect.andThen(stock.start_()),
       );
 

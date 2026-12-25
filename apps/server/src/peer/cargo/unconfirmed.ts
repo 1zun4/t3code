@@ -17,7 +17,6 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as Logbook from "./Logbook.ts";
-import * as Pause from "./pause.ts";
 import { threadIdOf } from "./Staging.ts";
 
 export const ConfirmEvery = Context.Reference<Duration.Input>(
@@ -25,7 +24,9 @@ export const ConfirmEvery = Context.Reference<Duration.Input>(
   { defaultValue: () => "30 seconds" },
 );
 
-export const follow = Effect.gen(function* () {
+export const follow = Effect.fnUntraced(function* <R>(
+  giveBack: (threadId: ThreadId) => Effect.Effect<void, never, R>,
+) {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -106,7 +107,7 @@ export const follow = Effect.gen(function* () {
     if (handoff?.handoffId === move) {
       if (handoff.state === "departing") return;
     } else if (deletedAt === null) {
-      yield* Pause.giveBack(threadId);
+      yield* giveBack(threadId);
       if (yield* isCopyLeft(thread, move, environmentId)) return;
     }
     misses.delete(move);
