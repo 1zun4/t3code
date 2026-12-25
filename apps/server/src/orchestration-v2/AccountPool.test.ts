@@ -555,11 +555,24 @@ const limitThreads = Effect.fnUntraced(function* (
   return { ...pool, threadIds, accounts: pool.accounts(threadIds.at(-1)!) };
 });
 
-it.effect("a run that hits its limit continues on the other account", () =>
+it.effect("a run that hits its limit continues on the other account with the same options", () =>
   Effect.gen(function* () {
-    const { accounts, sweep } = yield* limitThreads(1);
+    const options = [
+      { id: "effort", value: "max" },
+      { id: "ultracode", value: true },
+    ];
+    const { accounts, orchestrator, sweep, threadIds } = yield* limitThreads(1, {
+      instanceId: first,
+      model,
+      options,
+    });
     yield* Effect.repeat(sweep, { times: 1 });
     assert.deepEqual(yield* accounts, [first, second]);
+    const { runs, thread } = yield* orchestrator.getThreadProjection(threadIds[0]!);
+    assert.deepEqual(
+      [thread, runs[1]!].map(({ modelSelection }) => modelSelection),
+      Array.from({ length: 2 }, () => ({ instanceId: second, model, options })),
+    );
   }),
 );
 
