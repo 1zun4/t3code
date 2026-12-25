@@ -221,5 +221,21 @@ it.live("a folder without Git is read again only after something in it changed",
     expect(changed?.id).not.toBe(first?.id);
     yield* fileSystem.rename(plan, path.join(notes, "old-plan.md"));
     expect((yield* next("fourth"))?.id).not.toBe(changed?.id);
+
+    const film = path.join(notes, "film.log");
+    const photos = path.join(notes, "photos.bin");
+    for (const [file, megabytes] of [
+      [film, 30],
+      [photos, 30],
+    ] as const) {
+      yield* write(file, "");
+      yield* fileSystem.truncate(file, megabytes * 1024 ** 2);
+    }
+    const large = yield* next("fifth");
+    expect(large?.stayed).toEqual(["photos.bin"]);
+    yield* fileSystem.truncate(photos, 31 * 1024 ** 2);
+    expect((yield* next("sixth"))?.id).toBe(large?.id);
+    yield* fileSystem.truncate(film, 5 * 1024 ** 2);
+    expect((yield* next("seventh"))?.stayed).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

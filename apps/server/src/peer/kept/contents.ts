@@ -64,17 +64,26 @@ const sumOf = Effect.fn("contents.sumOf")(function* (
   root: string,
   state: ReadonlyArray<string>,
   files: ReadonlyArray<string>,
+  room = Number.POSITIVE_INFINITY,
 ) {
   const crypto = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const parts = [root, ...state];
-  for (const entry of [...new Set(files)].toSorted()) {
+  const seen: Array<string> = [];
+  let left = room;
+  for (const entry of new Set(files)) {
     const info = yield* Effect.option(fileSystem.lstat(path.join(root, entry)));
     const { mtime, size } = Option.getOrUndefined(info) ?? {};
+    const bytes = Number(size ?? 0);
+    if (bytes > left) {
+      seen.push(`${entry}\0left out`);
+      continue;
+    }
+    left -= bytes;
     const at = mtime === undefined ? undefined : Option.getOrUndefined(mtime)?.getTime();
-    parts.push(`${entry}\0${size}\0${at}`);
+    seen.push(`${entry}\0${size}\0${at}`);
   }
+  const parts = [root, ...state, ...seen.toSorted()];
   const sum = yield* crypto.digest(Digest.sha256, new TextEncoder().encode(parts.join("\n")));
   return Hex.encode(sum);
 });
@@ -142,7 +151,9 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
           checkouts.canPack,
           described.seen,
         )).files;
-  const stamp = before ?? (yield* sumOf(cwd, [], files));
+  const maxBytes = room - files.length * 2048;
+  const limit = kind === "scratch" ? maxBytes : Math.min(maxBytes, Departure.LOOSE_FILES_BYTES);
+  const stamp = before ?? (yield* sumOf(cwd, [], files, limit));
   if (stored.has(stamp)) return { folder: null, storedFolder: { stamp, takenAt } };
   if (known?.stamp === "" && known.folder !== null) return { folder: null, storedFolder: null };
   const last = refused.get(cwd);
@@ -170,7 +181,7 @@ const folderOf = Effect.fn("contents.folderOf")(function* (
     null,
     {
       exclude: yield* withoutNested,
-      maxBytes: room - files.length * 2048,
+      maxBytes,
       timeoutMs: 30 * 60 * 1000,
       bundleArgs: ["-c", "core.bigFileThreshold=1m"],
       envOf: (at) => (at === topLevel || at === cwd ? env : undefined),

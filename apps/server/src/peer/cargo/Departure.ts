@@ -64,7 +64,7 @@ const tooLarge = (bytes: number) =>
   `The thread's files take ${(bytes / 1024 ** 3).toFixed(1)} GiB, over the ${Cargo.MAX_BYTES / 1024 ** 3} GiB a move carries. Push the branch or delete what is not needed, then move again.`;
 
 const NO_COMMIT = "0".repeat(40);
-const LOOSE_FILES_BYTES = 50 * 1024 * 1024;
+export const LOOSE_FILES_BYTES = 50 * 1024 * 1024;
 const ENV_FILE_BYTES = 1024 * 1024;
 const KEYS = [".ssh", ".gnupg", ".aws", ".kube"];
 const OCCUPIED = /running a turn|subagents are still working/;
