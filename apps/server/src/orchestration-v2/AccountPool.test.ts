@@ -319,7 +319,16 @@ const startPool = Effect.fnUntraced(function* (options?: {
       yield* Queue.offer(events, {
         type: "provider_turn.updated",
         driver,
-        providerTurn: { ...providerTurn, status, completedAt: at },
+        providerTurn: {
+          ...providerTurn,
+          status,
+          completedAt: at,
+          tokenUsage: {
+            usedTokens: 200_000,
+            promptCacheExpiresAt: DateTime.formatIso(DateTime.add(at, { hours: 1 })),
+            updatedAt: DateTime.formatIso(at),
+          },
+        },
       });
       const terminal = {
         type: "turn.terminal",
@@ -741,6 +750,28 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 
+  it.effect("hears the result of a follow-up that finds the account used up", () =>
+    Effect.gen(function* () {
+      const { accounts, child, end, heard, parentThreadId, send, startedBy, state } =
+        yield* delegate;
+      yield* end(child);
+      state.usedPercent = [100, 10];
+      const followUp = yield* startedBy(
+        send(child.turn.threadId, "Check the tests too", {
+          senderThreadId: parentThreadId,
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      yield* end(followUp);
+      assert.deepEqual(yield* accounts(child.turn.threadId), [first, second]);
+      assert.deepEqual(yield* heard, [
+        "Check the tests too: completed",
+        "Review the change: completed",
+      ]);
+    }),
+  );
+
   it.effect("waits for the run on the other account", () =>
     Effect.gen(function* () {
       const { child, end, startedBy, sweep, threads } = yield* delegate;
@@ -790,6 +821,54 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 });
+
+it.effect.each<{
+  readonly name: string;
+  readonly command: Parameters<Effect.Success<ReturnType<typeof startPool>>["send"]>[2];
+  readonly instanceId: ProviderInstanceId;
+}>([
+  {
+    name: "a scheduled message goes to the open account",
+    command: { scheduledTaskId: ScheduledTaskId.make("report"), createdBy: "agent" },
+    instanceId: second,
+  },
+  {
+    name: "what its own session reports stays with it",
+    command: {
+      notification: {
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Build finished",
+      },
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "provider",
+    },
+    instanceId: first,
+  },
+  {
+    name: "a compaction for its prompt cache stays with it",
+    command: { idleCompaction: "beforeCacheExpires", createdBy: "agent", creationSource: "server" },
+    instanceId: first,
+  },
+])("once a thread's account is used up, $name", ({ command, instanceId }) =>
+  Effect.gen(function* () {
+    const { create, end, orchestrator, send, startedBy, state } = yield* startPool();
+    const threadId = yield* create("thread:spent", {
+      instanceId: first,
+      model,
+      options: [{ id: "effort", value: "max" }],
+    });
+    yield* end(yield* startedBy(send(threadId, "Refactor the parser")));
+    state.usedPercent = [100, 10];
+    const text = command?.idleCompaction === undefined ? "Write the report" : "/compact";
+    const { turn } = yield* startedBy(send(threadId, text, command));
+    const expected = { instanceId, model, options: [{ id: "effort", value: "max" }] };
+    assert.deepEqual(turn.modelSelection, expected);
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(thread.modelSelection, expected);
+  }),
+);
 
 it.effect("a message goes out on the thread's own account when the chosen one cannot take it", () =>
   Effect.gen(function* () {

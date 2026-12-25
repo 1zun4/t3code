@@ -228,6 +228,22 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const placeRequest = Effect.fn("AccountPool.placeRequest")(function* (request: DispatchCommand) {
+    if (
+      request.type !== "message.dispatch" ||
+      request.modelSelection !== undefined ||
+      request.creationSource === "provider" ||
+      request.usageLimitContinuationOfRunId !== undefined ||
+      request.idleCompaction === "beforeCacheExpires"
+    )
+      return yield* place(request);
+    const { modelSelection } = (yield* orchestrator.getThreadRecords(request.threadId, [])).thread;
+    const placed = yield* place({ ...request, modelSelection });
+    return "ownAccount" in placed
+      ? { command: placed.command, ownAccount: request }
+      : { command: request };
+  });
+
   const moveLimited = Effect.fn("AccountPool.moveLimited")(function* (limited: LimitedThread) {
     const { limitRecovery: recovery, latestRunId, snoozedUntil } = limited;
     if (
@@ -328,7 +344,7 @@ const make = Effect.gen(function* () {
   return Context.make(Orchestrator.OrchestratorV2, {
     ...orchestrator,
     dispatch: (request) =>
-      place(request).pipe(
+      placeRequest(request).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Account choice failed; using the requested instance", cause).pipe(
             Effect.as({ command: request }),
