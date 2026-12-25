@@ -4,7 +4,7 @@ import {
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { pickModelSelection, replaceModelOptions } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -202,8 +202,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                     search: { environmentId: representative.environmentId, instanceId },
                   });
               }}
-              onInstanceModelChange={(instanceId, model) =>
-                setModel(pickModelSelection(mixedModel ? null : selection, instanceId, model))
+              onInstanceModelChange={(instanceId, model, options) =>
+                setModel(
+                  pickModelSelection(mixedModel ? null : selection, instanceId, model, options),
+                )
               }
             />
             {!mixedModel && !presentation.providerNote && !effortDisabledReason && activeEntry ? (
@@ -216,7 +218,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
-                  setModel(createModelSelection(selection.instanceId, selection.model, options))
+                  setModel(replaceModelOptions(selection, options))
                 }
               />
             ) : null}
@@ -312,7 +314,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   ? { triggerLabel: gt({ context: "no fallback model" })`None` }
                   : {})}
               getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
+              onInstanceModelChange={(instanceId, model, options) => {
                 const reason = modelDisabledReason(instanceId, model);
                 if (reason) {
                   toastManager.add({
@@ -327,6 +329,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                     mixedFallback ? null : settings.fallbackModelSelection,
                     instanceId,
                     model,
+                    options,
                   ),
                 });
               }}
@@ -341,11 +344,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
                   updateSettings({
-                    fallbackModelSelection: createModelSelection(
-                      fallbackSelection.instanceId,
-                      fallbackSelection.model,
-                      options,
-                    ),
+                    fallbackModelSelection: replaceModelOptions(fallbackSelection, options),
                   })
                 }
               />

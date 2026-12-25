@@ -722,7 +722,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
     // The mode the thread already runs in can be sent again.
     expect((yield* configure("approval-required", "ask")).isError).toBe(false);
     expect((yield* configure("full-access", "yolo")).isError).toBe(false);
-    expect(picks).toHaveLength(2);
+    expect(picks).toMatchObject([{ accountChosen: true }, { accountChosen: true }]);
   }).pipe(
     Effect.provide(
       layerThreadServer({

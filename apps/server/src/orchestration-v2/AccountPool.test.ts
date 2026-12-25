@@ -473,6 +473,19 @@ it.effect("a chosen account runs until its quota is spent", () =>
   }),
 );
 
+it.effect("a chosen account is used to its last percent", () =>
+  Effect.gen(function* () {
+    const { accounts, create, end, send, startedBy, state } = yield* startPool();
+    const modelSelection = { instanceId: second, model, accountChosen: true };
+    state.usedPercent = [10, 99];
+    const threadId = yield* create("thread:last-percent", modelSelection);
+    yield* end(yield* startedBy(send(threadId, "Refactor the parser", { modelSelection })));
+    state.usedPercent = [10, 100];
+    yield* startedBy(send(threadId, "Now the tests", { modelSelection }));
+    assert.deepEqual(yield* accounts(threadId), [second, first]);
+  }),
+);
+
 type LimitedThreads = Effect.Success<ReturnType<typeof limitThreads>>;
 
 it.effect.each([

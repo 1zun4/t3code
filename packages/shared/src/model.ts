@@ -603,10 +603,23 @@ export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  account?: { readonly automaticAccount: boolean },
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  const picked =
+    current?.instanceId === instanceId && current.model === model
+      ? current
+      : createModelSelection(instanceId, model);
+  if (account === undefined || account.automaticAccount !== (picked.accountChosen === true))
+    return picked;
+  const { accountChosen: _, ...automatic } = picked;
+  return account.automaticAccount ? automatic : { ...automatic, accountChosen: true };
+}
+
+export function replaceModelOptions(
+  { options: _, ...selection }: ModelSelection,
+  options: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): ModelSelection {
+  return { ...createModelSelection(selection.instanceId, selection.model, options), ...selection };
 }
 
 export function resolvePromptInjectedEffort(

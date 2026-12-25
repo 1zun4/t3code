@@ -2529,6 +2529,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
               instanceId: museInstanceId,
               model,
+              accountChosen: true,
             });
           }
           assert.deepEqual(
@@ -4367,7 +4368,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             });
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
-              testCase.expected,
+              {
+                ...testCase.expected,
+                ...("providerInstanceId" in testCase.target ? { accountChosen: true } : {}),
+              },
               testCase.name,
             );
           }).pipe(

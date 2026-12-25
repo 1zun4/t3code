@@ -547,6 +547,37 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   ),
 );
 
+it.effect("a thread's launch keeps to an account only when it names one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: {
+          ...liveThreadShell(ThreadId.make("thread:bot"), {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeRunId: RunId.make("run:bot"),
+          }),
+          projectId: ProjectId.make("project:client-target"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+        },
+      });
+      yield* call("t3_thread_launch", { projectId, title: "Named", modelSelection });
+      yield* call("t3_thread_launch", { projectId, title: "Inherited" });
+      expect(launched.map((launch) => launch.modelSelection)).toEqual([
+        { ...modelSelection, accountChosen: true },
+        modelSelection,
+      ]);
+    }),
+  ),
+);
+
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.scoped(
     Effect.gen(function* () {

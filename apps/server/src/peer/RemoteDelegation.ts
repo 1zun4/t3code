@@ -369,7 +369,12 @@ const make = Effect.gen(function* () {
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
-          modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+          modelSelection: {
+            instanceId,
+            model,
+            ...(options === undefined ? {} : { options }),
+            ...(target.providerInstanceId === undefined ? {} : { accountChosen: true }),
+          },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.

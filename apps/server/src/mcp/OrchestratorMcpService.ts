@@ -2135,7 +2135,12 @@ const make = Effect.gen(function* () {
       options = [...selections.values()];
     }
     return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      modelSelection: {
+        instanceId,
+        model,
+        ...(options === undefined ? {} : { options }),
+        ...(requestedInstanceId === undefined ? {} : { accountChosen: true }),
+      },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });

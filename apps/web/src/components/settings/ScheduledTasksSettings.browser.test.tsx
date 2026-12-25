@@ -299,7 +299,9 @@ describe("ScheduledTasksSettings", () => {
       await vi.waitFor(() =>
         expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
           environmentId,
-          input: expect.objectContaining({ modelSelection: selection }),
+          input: expect.objectContaining({
+            modelSelection: { ...selection, accountChosen: true },
+          }),
         }),
       );
     },
@@ -335,7 +337,28 @@ describe("ScheduledTasksSettings", () => {
       expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
         environmentId,
         input: expect.objectContaining({
-          modelSelection: { instanceId: selection.instanceId, model: "plain" },
+          modelSelection: {
+            instanceId: selection.instanceId,
+            model: "plain",
+            accountChosen: true,
+          },
+        }),
+      }),
+    );
+  });
+
+  it("keeps a picked account when the effort changes", async () => {
+    const selection = { ...setupEffortTask(), accountChosen: true };
+    state.tasks = [{ ...task, threadId: null, modelSelection: selection }];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "High", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /^Low/ }).click();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          modelSelection: expect.objectContaining({ accountChosen: true }),
         }),
       }),
     );

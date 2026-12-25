@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
         wanted.model,
         now,
       ) !== undefined;
-    const picked = accountChosen === true && choose(wanted.instanceId) === wanted.instanceId;
+    const picked = accountChosen === true && isUsable(wanted.instanceId);
     const isSideRun =
       command.type === "message.dispatch" &&
       command.freshContext === true &&

@@ -10,6 +10,7 @@ import {
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
+  replaceModelOptions,
   withImplicitFastModeDefault,
 } from "./model.ts";
 
@@ -117,6 +118,27 @@ describe("descriptor helpers", () => {
     expect(pickModelSelection(null, codex, "gpt-5.4")).toEqual({
       instanceId: "codex",
       model: "gpt-5.4",
+    });
+  });
+
+  it("remembers whether an account was picked or left automatic", () => {
+    const work = ProviderInstanceId.make("claude_work");
+    const automatic = createModelSelection(work, "opus", [{ id: "effort", value: "high" }]);
+    const picked = { ...automatic, accountChosen: true };
+    const byHand = { automaticAccount: false };
+
+    expect(pickModelSelection(automatic, work, "opus", byHand)).toEqual(picked);
+    expect(pickModelSelection(picked, work, "opus", byHand)).toBe(picked);
+    expect(pickModelSelection(picked, work, "opus", { automaticAccount: true })).toEqual(automatic);
+    expect(pickModelSelection(picked, work, "sonnet", byHand)).toEqual({
+      instanceId: "claude_work",
+      model: "sonnet",
+      accountChosen: true,
+    });
+    expect(replaceModelOptions(picked, [])).toEqual({
+      instanceId: "claude_work",
+      model: "opus",
+      accountChosen: true,
     });
   });
 });

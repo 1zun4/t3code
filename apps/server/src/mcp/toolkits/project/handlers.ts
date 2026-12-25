@@ -598,7 +598,9 @@ const launchesThread = McpToolAccess.startsThreads(
       const projectDefaults = caller === undefined ? projectSettings : undefined;
       const modelSelection =
         launchedModel ??
-        validatedModelSelection ??
+        (caller && validatedModelSelection
+          ? { ...validatedModelSelection, accountChosen: true }
+          : validatedModelSelection) ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
