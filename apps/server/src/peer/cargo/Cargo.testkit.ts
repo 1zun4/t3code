@@ -11,6 +11,7 @@ import {
   EventId,
   type ManagedPolicySummary,
   MessageId,
+  type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadProjection,
   type Project,
@@ -252,6 +253,50 @@ const layerProviders = (
     ),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
+type Agents = (own: ServerProvider) => ReadonlyArray<ServerProvider>;
+
+export const agent = (
+  own: ServerProvider,
+  driver: string,
+  models: ServerProvider["models"] = [],
+): ServerProvider => ({
+  ...own,
+  instanceId: ProviderInstanceId.make(`own-${driver}`),
+  driver: ProviderDriverKind.make(driver),
+  continuation: { groupKey: `${driver}:instance` },
+  models,
+});
+
+export const model = (
+  slug: string,
+  optionDescriptors: NonNullable<
+    ServerProvider["models"][number]["capabilities"]
+  >["optionDescriptors"] = [],
+): ServerProvider["models"][number] => ({
+  slug,
+  name: slug,
+  isCustom: false,
+  capabilities: { optionDescriptors },
+});
+
+const layerAgents = (agents: Agents = (own) => [own]) =>
+  Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (registry) => {
+      const all = Effect.map((own: ReadonlyArray<ServerProvider>) => own.flatMap(agents));
+      const known = all(registry.getProviders);
+      return ProviderRegistry.ProviderRegistry.of({
+        ...registry,
+        getProviders: known,
+        refresh: (driver) =>
+          Effect.flatMap(known, (present) =>
+            present.some((one) => one.driver === driver) ? all(registry.refresh(driver)) : known,
+          ),
+        refreshInstance: () => all(registry.refresh()),
+      });
+    }),
+  );
+
 const layerOrchestration = (
   name: string,
   workspace: string,
@@ -310,6 +355,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly crashes?: Ref.Ref<boolean>;
     readonly account?: string;
     readonly driver?: string;
+    readonly agents?: Agents;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly policy?: Ref.Ref<ManagedPolicySummary | undefined>;
     readonly cloneSilence?: Duration.Input;
@@ -422,9 +468,11 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
     Layer.provide(HandoffGit.layer),
     Layer.provideMerge(layerForwarding),
+    Layer.provide(layerAgents(options.agents)),
   );
   const provideMachine = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     layer.pipe(
+      Layer.provide(layerAgents(options.agents)),
       Layer.provide(layerHandoff),
       Layer.provide(layerSupport),
       Layer.provide(layerEnvironment),
@@ -620,6 +668,30 @@ export const createThread = (
     branch: null,
     worktreePath,
   });
+
+export const pick = Effect.fnUntraced(function* (
+  machine: Machine,
+  selection: ModelSelection,
+  id = threadId,
+) {
+  const { thread } = yield* machine.orchestrator.getThreadProjection(id);
+  yield* machine.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:pick:${id}:${selection.instanceId}:${selection.model}`),
+        type: "thread.metadata-updated",
+        threadId: id,
+        providerInstanceId: selection.instanceId,
+        occurredAt: thread.updatedAt,
+        payload: {
+          ...thread,
+          providerInstanceId: selection.instanceId,
+          modelSelection: selection,
+        },
+      },
+    ],
+  });
+});
 
 export const move = Effect.fnUntraced(function* (from: Machine, to: Machine, id = threadId) {
   const handoff = yield* from.handoff;

@@ -1,3 +1,5 @@
+import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+
 import type * as Cargo from "./Cargo.ts";
 import { some } from "./leftovers.ts";
 import type * as Logbook from "./Logbook.ts";
@@ -6,7 +8,12 @@ type Manifest = typeof Cargo.Manifest.Type;
 
 interface Landed {
   readonly manifest: Manifest;
-  readonly here: { readonly label: string; readonly platform: string };
+  readonly here: {
+    readonly label: string;
+    readonly platform: string;
+    readonly driver: ProviderDriverKind | undefined;
+    readonly model: string;
+  };
   readonly cwd: string;
   readonly branch: string | null;
   readonly copies: ReadonlyArray<string>;
@@ -19,6 +26,15 @@ interface Landed {
 }
 
 const LONGEST_TEXT = 30_000;
+
+const agentName = (driver: ProviderDriverKind) => PROVIDER_DISPLAY_NAMES[driver] ?? driver;
+
+const agentChange = ({ agent }: Manifest["from"], { driver, label, model }: Landed["here"]) =>
+  agent === undefined || driver === undefined || agent.driver === driver
+    ? []
+    : [
+        `${label} has no ${agentName(agent.driver)}, so this thread goes on with ${agentName(driver)} (${model}).`,
+      ];
 
 export const noteFor = ({
   manifest,
@@ -81,6 +97,7 @@ export const noteFor = ({
     cwd === from.cwd
       ? `Its folder is still ${cwd}.`
       : `Its folder was ${from.cwd} and is now ${cwd}. Earlier messages name the old paths.`,
+    ...agentChange(from, here),
     ...(isElsewhere
       ? [
           `The checkout sits on commit ${checkout.tip.slice(0, 12)} without a branch, because ${checkout.branch} is checked out elsewhere here or has other commits. Your commits belong on ${checkout.branch}.`,

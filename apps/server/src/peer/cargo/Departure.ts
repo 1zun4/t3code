@@ -1028,7 +1028,12 @@ const carry = Effect.fn("Departure.carry")(function* (
     siblings,
     session,
     title: thread.title,
-    from: { label, platform: platform.os, cwd: input.cwd },
+    from: {
+      label,
+      platform: platform.os,
+      cwd: input.cwd,
+      agent: { driver: described.order.driver, model: thread.modelSelection.model },
+    },
     stayed: [...stayed, ...(yield* leftBehind(thread.id))],
     stopped: (yield* logbook.thread(thread.id)).stopped,
     subagents: yield* subagentsOf(thread.id, packed.extras),

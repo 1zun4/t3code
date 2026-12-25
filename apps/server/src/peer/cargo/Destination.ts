@@ -92,12 +92,24 @@ const make = Effect.gen(function* () {
   const run = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args).pipe(Effect.provideService(VcsProcess.VcsProcess, processes));
 
+  const defaultSelection = settings.getSettings.pipe(
+    Effect.map(({ defaultModelSelection }) => defaultModelSelection),
+    Effect.orElseSucceed(() => null),
+  );
+
   const provider: Destination["Service"]["provider"] = Effect.fn("Destination.provider")(
     function* (driver, instanceId, options) {
-      const usable = (providers: ReadonlyArray<ServerProvider>) => {
+      const preferred = yield* defaultSelection;
+      const candidates = (providers: ReadonlyArray<ServerProvider>) => {
         const enabled = providers.filter((candidate) => candidate.enabled);
         const own = enabled.filter((candidate) => candidate.driver === driver);
-        const ready = (own.length === 0 && enabled.length === 1 ? enabled : own).filter(
+        if (own.length > 0) return own;
+        return enabled.length === 1
+          ? enabled
+          : enabled.filter((candidate) => candidate.instanceId === preferred?.instanceId);
+      };
+      const usable = (providers: ReadonlyArray<ServerProvider>) => {
+        const ready = candidates(providers).filter(
           (candidate) =>
             candidate.installed &&
             isProviderAvailable(candidate) &&
@@ -106,9 +118,13 @@ const make = Effect.gen(function* () {
         );
         return ready.find((candidate) => candidate.instanceId === instanceId) ?? ready[0];
       };
-      const cached = options?.fresh === true ? undefined : usable(yield* registry.getProviders);
+      const known = yield* registry.getProviders;
+      const cached = options?.fresh === true ? undefined : usable(known);
       if (cached !== undefined) return cached.instanceId;
-      const checked = yield* registry.refresh(driver);
+      const [candidate] = candidates(known);
+      const checked = yield* candidate === undefined || candidate.driver === driver
+        ? registry.refresh(driver)
+        : registry.refreshInstance(candidate.instanceId);
       const found = usable(checked);
       if (found !== undefined) return found.instanceId;
       const installed = checked.some(

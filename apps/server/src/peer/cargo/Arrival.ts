@@ -205,6 +205,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const logbook = yield* Logbook.Logbook;
   const projects = yield* ProjectService.ProjectService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const path = yield* Path.Path;
   const { manifest } = cargo;
   const { workspaceRoot } = yield* projects
@@ -236,9 +237,11 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   yield* quietly("pull requests", linkPullRequests(cargo, shell), undefined);
   const { neighbours } = yield* logbook.thread(shell.id);
   const { label, platform } = yield* environment.getDescriptor;
+  const { instanceId, model } = shell.modelSelection;
+  const provider = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
   return noteFor({
     manifest,
-    here: { label, platform: platform.os },
+    here: { label, platform: platform.os, driver: provider?.driver, model },
     cwd,
     branch: shell.branch,
     copies,

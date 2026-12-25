@@ -125,6 +125,8 @@ export const Checkout = Schema.Struct({
   counterparts: Counterparts,
 });
 
+const Agent = Schema.Struct({ driver: ProviderDriverKind, model: Schema.String });
+
 export const Manifest = Schema.Struct({
   packed: Packed,
   checkout: Checkout,
@@ -144,7 +146,12 @@ export const Manifest = Schema.Struct({
     }),
   ),
   title: Schema.String,
-  from: Schema.Struct({ label: Schema.String, platform: Schema.String, cwd: Schema.String }),
+  from: Schema.Struct({
+    label: Schema.String,
+    platform: Schema.String,
+    cwd: Schema.String,
+    agent: Schema.optionalKey(Agent),
+  }),
   stayed: Schema.Array(Schema.String),
   stopped: Schema.Array(Schema.String),
   subagents: Schema.Array(Schema.String),
