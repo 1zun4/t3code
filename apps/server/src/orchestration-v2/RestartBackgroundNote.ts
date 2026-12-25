@@ -624,7 +624,11 @@ export function latestRestartContinuation(
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = runs.find(
+      (candidate) =>
+        candidate.restartContinuationOfRunId === current.id ||
+        (current.status === "failed" && candidate.manualContinuationOfRunId === current.id),
+    );
     if (next === undefined) break;
     current = next;
   }

@@ -1263,7 +1263,13 @@ const make = Effect.gen(function* () {
         input,
         ["runs"],
         runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
-      ).pipe(Effect.map(({ runs }) => runs));
+      ).pipe(
+        Effect.filterOrElse(
+          ({ runs }) => runIds === undefined || runs.every((run) => run.status !== "failed"),
+          () => getProjectThreadRecords(input, ["runs"]),
+        ),
+        Effect.map(({ runs }) => runs),
+      );
     // Send now cancels a queued run and moves its message into the running turn, which then
     // answers for it.
     let steeredIntoRunId: RunId | undefined;
@@ -1524,7 +1530,8 @@ const make = Effect.gen(function* () {
             stored.event.type !== "run.updated" ||
             stored.event.payload.id === targetRunId ||
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
+            stored.event.payload.restartContinuationOfRunId !== undefined ||
+            stored.event.payload.manualContinuationOfRunId !== undefined,
         ),
       ),
       initial.pending

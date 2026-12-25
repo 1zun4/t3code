@@ -1,9 +1,27 @@
-import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ProjectId,
+  type ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
+  type ServerProvider,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
+import { chooseAccount } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 
 export type DispatchCommand = Parameters<Orchestrator.OrchestratorV2Shape["dispatch"]>[0];
 
@@ -51,3 +69,62 @@ export function runsAcrossAccounts(
     candidate === previous ? { ...previous, providerThreadId: run.providerThreadId } : candidate,
   );
 }
+
+export function accountsOf(
+  settings: Settings,
+  providers: ReadonlyArray<ServerProvider>,
+  instanceId: ProviderInstanceId,
+  projectId: ProjectId | null,
+): ReadonlyArray<ServerProvider> {
+  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  if (driver === undefined || driver === "acpRegistry") return [];
+  const order = Object.keys(settings.providerInstances);
+  return providers
+    .filter(
+      (provider) =>
+        provider.driver === driver &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
+    )
+    .toSorted((a, b) => order.indexOf(a.instanceId) - order.indexOf(b.instanceId));
+}
+
+export const MOVE_GRACE = Duration.seconds(30);
+
+export const makeAwaitsMove = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const registry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  return Effect.fn("AccountPlacement.awaitsMove")(
+    function* (run: OrchestrationV2Run) {
+      const now = yield* DateTime.now;
+      if (
+        registry === undefined ||
+        run.status !== "failed" ||
+        run.completedAt === null ||
+        DateTime.isLessThanOrEqualTo(DateTime.addDuration(run.completedAt, MOVE_GRACE), now)
+      )
+        return false;
+      const current = yield* settings.getSettings;
+      if (!current.autoResumeLimitedThreads) return false;
+      const { thread, turnItems } = yield* projections.getThreadRecords(
+        run.threadId,
+        ["turnItems"],
+        { turnItemRunIds: [run.id], turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
+      );
+      const failure = latestRootProviderFailure(run, turnItems);
+      const nowMs = DateTime.toEpochMillis(now);
+      if (failure?.class !== "usage_limit" || !(Date.parse(failure.resetAt ?? "") > nowMs))
+        return false;
+      const others = accountsOf(
+        current,
+        yield* registry.getProviders,
+        run.providerInstanceId,
+        thread.projectId,
+      ).filter((account) => account.instanceId !== run.providerInstanceId);
+      return chooseAccount(others, run.modelSelection.model, nowMs) !== undefined;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+});

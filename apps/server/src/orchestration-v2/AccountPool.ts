@@ -6,9 +6,6 @@ import {
   type OrchestrationV2ProviderSession,
   type ProjectId,
   type ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
-  type ServerProvider,
-  type ServerSettings as Settings,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -22,7 +19,7 @@ import * as Option from "effect/Option";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { type DispatchCommand, OwnAccountCommand } from "./AccountPlacement.ts";
+import { accountsOf, type DispatchCommand, OwnAccountCommand } from "./AccountPlacement.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -44,24 +41,6 @@ export class AccountPool extends Context.Service<
   AccountPool,
   { readonly moveLimited: (thread: LimitedThread) => Effect.Effect<OrchestrationV2Command | null> }
 >()("t3/orchestration-v2/AccountPool") {}
-
-function accountsOf(
-  settings: Settings,
-  providers: ReadonlyArray<ServerProvider>,
-  instanceId: ProviderInstanceId,
-  projectId: ProjectId | null,
-): ReadonlyArray<ServerProvider> {
-  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
-  if (driver === undefined || driver === "acpRegistry") return [];
-  const order = Object.keys(settings.providerInstances);
-  return providers
-    .filter(
-      (provider) =>
-        provider.driver === driver &&
-        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
-    )
-    .toSorted((a, b) => order.indexOf(a.instanceId) - order.indexOf(b.instanceId));
-}
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -326,7 +305,8 @@ const make = Effect.gen(function* () {
       yield* registry.refreshUsageLimits(target.instanceId);
       target = yield* pick;
     }
-    if (target === undefined) return null;
+    if (target === undefined || (yield* orchestrator.hasUnsettledCheckpointCapture(limited.id)))
+      return null;
     const working = yield* sessionsWithWork(limited.id, limited.providerInstanceId);
     yield* Effect.forEach(working, (session) => endSession(limited.id, session));
     const id = `account-move:${latestRunId}:${Math.floor(now / 60_000)}`;
@@ -337,7 +317,7 @@ const make = Effect.gen(function* () {
       threadId: limited.id,
       manualContinuationOfRunId: latestRunId,
       modelSelection: { ...thread.modelSelection, instanceId: target.instanceId },
-      text: "",
+      text: "Continue where you left off.",
       attachments: [],
       dispatchMode: { type: "start_immediately" },
       createdBy: "agent",

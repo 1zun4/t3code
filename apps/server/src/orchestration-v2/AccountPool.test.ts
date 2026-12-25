@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -35,6 +36,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
@@ -196,6 +198,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const eventSink = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
     const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
       eventSink
         .latestSequence()
@@ -334,6 +337,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
         Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
         worker.drain(),
       ).pipe(Effect.provideContext(context)),
+      threads,
       moves: Effect.gen(function* () {
         const pool = yield* AccountPool;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -588,6 +592,114 @@ describe("a session that still works in the background", () => {
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts(threadId), [first, second]);
       assert.match(turns.at(-1)!.turn.message.text, endedWork);
+    }),
+  );
+});
+
+describe("the parent of a limited subagent", () => {
+  const delegate = Effect.gen(function* () {
+    const pool = yield* startPool({ sharesSessions: true });
+    const { orchestrator } = pool;
+    const parentThreadId = yield* pool.create("thread:parent");
+    const { turn } = yield* pool.startedBy(pool.send(parentThreadId, "Delegate the review"));
+    const child = yield* pool.startedBy(
+      orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId,
+        parentRunId: turn.runId,
+        parentNodeId: turn.rootNodeId,
+        task: "Review the change",
+        modelSelection: { instanceId: first, model },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+    );
+    const heard = Effect.map(orchestrator.getThreadProjection(parentThreadId), ({ subagents }) =>
+      subagents.map((task) => `${task.prompt}: ${task.status}`).toSorted(),
+    );
+    return { ...pool, child, heard, parentThreadId };
+  });
+
+  it.effect("hears only the result when the other account takes over", () =>
+    Effect.gen(function* () {
+      const { child, end, heard, startedBy, sweep } = yield* delegate;
+      yield* end(child, { limitedForHours: 1 });
+      assert.deepEqual(yield* heard, ["Review the change: running"]);
+      yield* end(yield* startedBy(Effect.repeat(sweep, { times: 1 })));
+      assert.deepEqual(yield* heard, ["Review the change: completed"]);
+    }),
+  );
+
+  it.effect("hears the result of a follow-up the same way", () =>
+    Effect.gen(function* () {
+      const { child, end, heard, parentThreadId, send, startedBy, sweep } = yield* delegate;
+      yield* end(child);
+      const followUp = yield* startedBy(
+        send(child.turn.threadId, "Check the tests too", {
+          senderThreadId: parentThreadId,
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      yield* end(followUp, { limitedForHours: 1 });
+      yield* end(yield* startedBy(Effect.repeat(sweep, { times: 1 })));
+      assert.deepEqual(yield* heard, [
+        "Check the tests too: completed",
+        "Review the change: completed",
+      ]);
+    }),
+  );
+
+  it.effect("waits for the run on the other account", () =>
+    Effect.gen(function* () {
+      const { child, end, startedBy, sweep, threads } = yield* delegate;
+      const { runId, threadId } = child.turn;
+      const waited = yield* threads
+        .waitForThread({
+          projectId: ProjectId.make("project:account-pool"),
+          threadId,
+          runId,
+          timeoutMs: hour,
+        })
+        .pipe(Effect.forkScoped);
+      yield* end(child, { limitedForHours: 1 });
+      const moved = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      yield* end(moved);
+      const { run, timedOut } = yield* Fiber.join(waited);
+      assert.deepEqual([run?.id, run?.status, timedOut], [moved.turn.runId, "completed", false]);
+    }),
+  );
+
+  it.effect("hears of the limit when no account is open, and of the result once one is", () =>
+    Effect.gen(function* () {
+      const { child, end, heard, startedBy, state, sweep } = yield* delegate;
+      state.usedPercent = [100, 100];
+      yield* end(child, { limitedForHours: 1 });
+      assert.deepEqual(yield* heard, ["Review the change: failed"]);
+      state.usedPercent = [100, 10];
+      yield* end(yield* startedBy(Effect.repeat(sweep, { times: 1 })));
+      assert.deepEqual(yield* heard, [
+        "Continue where you left off.: completed",
+        "Review the change: failed",
+      ]);
+    }),
+  );
+
+  it.effect("hears of the limit after all when the thread does not move", () =>
+    Effect.gen(function* () {
+      const { child, end, eventSink, heard, state } = yield* delegate;
+      yield* end(child, { limitedForHours: 1 });
+      state.usedPercent = [100, 100];
+      const told = yield* eventSink
+        .stream({ afterSequence: yield* eventSink.latestSequence(), eventType: "subagent.updated" })
+        .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped);
+      yield* TestClock.adjust("30 seconds");
+      yield* Fiber.join(told);
+      assert.deepEqual(yield* heard, ["Review the change: failed"]);
     }),
   );
 });

@@ -147,7 +147,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { planOrKeepAccount } from "./AccountPlacement.ts";
+import { makeAwaitsMove, MOVE_GRACE, planOrKeepAccount } from "./AccountPlacement.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
@@ -1018,6 +1018,7 @@ function mayStartSubagentFollowup(
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
+    command.manualContinuationOfRunId !== undefined ||
     command.usageLimitContinuationOfRunId !== undefined
   );
 }
@@ -11590,6 +11591,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .toSorted((a, b) => b.ordinal - a.ordinal);
       latestFollowupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
         ?.delegatedTaskId;
+    } else if (command.manualContinuationOfRunId !== undefined) {
+      latestFollowupId = (yield* projectionStore
+        .getRun(child.id, command.manualContinuationOfRunId)
+        .pipe(mapDispatchError(command)))?.delegatedTaskId;
     }
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
@@ -17066,8 +17071,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
 
+  const awaitsMove = yield* makeAwaitsMove;
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
-    getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+    getRestartContinuation(run).pipe(
+      Effect.map(Option.exists(isPendingRestartContinuation)),
+      Effect.flatMap((pending) => (pending ? Effect.succeed(true) : awaitsMove(run))),
+    );
 
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const continuation = yield* getRestartContinuation(run);
@@ -19624,6 +19633,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const repeatRunUpdate = Effect.fn("Orchestrator.repeatRunUpdate")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const run = latestExecutedRun(
+      (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+        includeLatestExecutedRun: true,
+      })).runs,
+    );
+    if (run?.id !== runId) return;
+    yield* writeSystemEvents([
+      {
+        type: "run.updated",
+        threadId,
+        runId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: run,
+      },
+    ]);
+  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -19722,6 +19753,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
+      if (yield* awaitsMove(run))
+        yield* repeatRunUpdate(threadId, run.id).pipe(
+          Effect.delay(MOVE_GRACE),
+          FiberSet.run(parentTaskSyncRetries),
+        );
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
