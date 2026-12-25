@@ -70,9 +70,9 @@ export const nextStep = (
   format: LoginFormat,
   owned: Login | null,
   local: Login | null,
-  borrowed: boolean,
+  signedInBefore: boolean,
 ): "send" | "borrow" | "forget" | "keep" => {
-  if (local === null) return owned === null || borrowed ? "keep" : "borrow";
+  if (local === null) return owned === null || signedInBefore ? "keep" : "borrow";
   if (
     format.renewable(local) &&
     (owned === null || format.signedInAt(local) > format.signedInAt(owned))

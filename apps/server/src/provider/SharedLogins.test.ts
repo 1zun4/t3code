@@ -48,18 +48,48 @@ const claudeLogin = (token: string, signIn: number, refreshToken?: string): Logi
 const machine = Effect.fn(function* (name: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-shared-logins-${name}-` });
-  const file = path.join(home, ".credentials.json");
-  const read = fileSystem.readFileString(file).pipe(
-    Effect.flatMap(decode),
-    Effect.orElseSucceed((): Login => ({})),
-  );
-  const instance = {
-    instanceId: claudeAgent,
-    driverKind: ProviderDriverKind.make("claudeAgent"),
-    enabled: true,
-    auth: { credentialBinding: { owner: "provider", key: `claude:home:${home}` } },
-  } as unknown as ProviderInstance;
+  const account = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+    const home = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: `t3-shared-logins-${name}-`,
+    });
+    const file = path.join(home, ".credentials.json");
+    const read = fileSystem.readFileString(file).pipe(
+      Effect.flatMap(decode),
+      Effect.orElseSucceed((): Login => ({})),
+    );
+    const instance = {
+      instanceId,
+      driverKind: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      auth: { credentialBinding: { owner: "provider", key: `claude:home:${home}` } },
+    } as unknown as ProviderInstance;
+    return {
+      instance,
+      signIn: (login: Login) =>
+        encode({ mcpOAuth: { [name]: 1 }, claudeAiOauth: login }).pipe(
+          Effect.flatMap((contents) => fileSystem.writeFileString(file, contents)),
+        ),
+      signOut: fileSystem.remove(file),
+      until: (expected: Login) =>
+        Stream.merge(Stream.succeed(undefined), fileSystem.watch(home)).pipe(
+          Stream.mapEffect(() => read),
+          Stream.map((contents) => contents.claudeAiOauth ?? {}),
+          Stream.takeUntil((login) => {
+            try {
+              expect(login).toEqual(expected);
+              return true;
+            } catch {
+              return false;
+            }
+          }),
+          Stream.runDrain,
+        ),
+      contents: read,
+      mode: fileSystem.stat(file).pipe(Effect.map((info) => info.mode & 0o777)),
+    };
+  });
+  const first = yield* account(claudeAgent);
+  const second = yield* account(ProviderInstanceId.make("claudeAgent_2"));
   const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: `t3-logins-${name}-` });
   const config = yield* layerConfig.pipe(Layer.build);
   const { stateDir } = Context.get(config, ServerConfig.ServerConfig);
@@ -73,36 +103,13 @@ const machine = Effect.fn(function* (name: string) {
       Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
         ProviderInstanceRegistry.ProviderInstanceRegistry.of({
           ...empty,
-          listInstances: Effect.succeed([instance]),
+          listInstances: Effect.succeed([first.instance, second.instance]),
           streamChanges: Stream.never,
         }),
       ),
     ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
   ).pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
-  return {
-    services,
-    signIn: (login: Login) =>
-      encode({ mcpOAuth: { [name]: 1 }, claudeAiOauth: login }).pipe(
-        Effect.flatMap((contents) => fileSystem.writeFileString(file, contents)),
-      ),
-    signOut: fileSystem.remove(file),
-    until: (expected: Login) =>
-      Stream.merge(Stream.succeed(undefined), fileSystem.watch(home)).pipe(
-        Stream.mapEffect(() => read),
-        Stream.map((contents) => contents.claudeAiOauth ?? {}),
-        Stream.takeUntil((login) => {
-          try {
-            expect(login).toEqual(expected);
-            return true;
-          } catch {
-            return false;
-          }
-        }),
-        Stream.runDrain,
-      ),
-    contents: read,
-    mode: fileSystem.stat(file).pipe(Effect.map((info) => info.mode & 0o777)),
-  };
+  return { ...first, second, services };
 });
 
 const serveOwner = Effect.gen(function* () {
@@ -167,7 +174,49 @@ describe("shared logins", () => {
 
       yield* box.signOut;
       yield* pc.until({});
+      yield* box.signIn(claudeLogin("third", 300, "refresh-4"));
+      yield* pc.until(claudeLogin("third", 300));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "a sign-out holds on its machine, also over a restart, until someone signs in there",
+    () =>
+      Effect.gen(function* () {
+        const box = yield* serveOwner;
+        const pc = yield* startLaptop;
+        const pass = Effect.forEach(
+          ["one", "two"],
+          Effect.fnUntraced(function* (token) {
+            yield* box.second.signIn(claudeLogin(token, 100, "refresh"));
+            yield* pc.second.until(claudeLogin(token, 100));
+          }),
+        );
+        yield* box.signIn(claudeLogin("first", 100, "refresh-1"));
+        yield* pc.signIn(claudeLogin("first", 100));
+        yield* linkTo(pc.links, box.peer, "full-access");
+
+        yield* Effect.gen(function* () {
+          yield* pc.start;
+          yield* pass;
+          yield* pc.signOut;
+          yield* box.signIn(claudeLogin("renewed", 100, "refresh-2"));
+          yield* pass;
+          expect(yield* pc.contents).toEqual({});
+        }).pipe(Effect.scoped);
+
+        yield* pc.start;
+        yield* pass;
+        yield* box.signOut;
+        yield* pass;
+        yield* box.signIn(claudeLogin("again", 200, "refresh-3"));
+        yield* pass;
+        expect(yield* pc.contents).toEqual({});
+
+        yield* pc.signIn(claudeLogin("own", 300, "refresh-4"));
+        yield* box.until(claudeLogin("own", 300, "refresh-4"));
+        yield* pc.until(claudeLogin("own", 300));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("only a full-access link gets a login", () =>
@@ -200,41 +249,47 @@ describe("nextStep", () => {
       name: "hands over a newer sign-in",
       owned: lent,
       local: own(200),
-      borrowed: true,
+      signedInBefore: true,
       step: "send",
     },
     {
       name: "hands over when the owner has none",
       owned: null,
       local: own(1),
-      borrowed: false,
+      signedInBefore: false,
       step: "send",
     },
     {
       name: "replaces an older sign-in",
       owned: lent,
       local: own(50),
-      borrowed: false,
+      signedInBefore: false,
       step: "borrow",
     },
     {
       name: "takes a renewed token",
       owned: claudeLogin("new", 100),
       local: lent,
-      borrowed: true,
+      signedInBefore: true,
       step: "borrow",
     },
-    { name: "keeps the current token", owned: lent, local: lent, borrowed: true, step: "keep" },
-    { name: "stays signed out here", owned: lent, local: null, borrowed: true, step: "keep" },
+    {
+      name: "keeps the current token",
+      owned: lent,
+      local: lent,
+      signedInBefore: true,
+      step: "keep",
+    },
+    { name: "stays signed out here", owned: lent, local: null, signedInBefore: true, step: "keep" },
     {
       name: "follows the owner's sign-out",
       owned: null,
       local: lent,
-      borrowed: true,
+      signedInBefore: true,
       step: "forget",
     },
-  ])("$name", ({ owned, local, borrowed, step }) => {
-    expect(nextStep(claude, owned, local, borrowed)).toBe(step);
+  ])("$name", ({ owned, local, signedInBefore, step }) => {
+    expect(nextStep(claude, owned, local, signedInBefore)).toBe(step);
   });
 
   it("never lends a Codex refresh token or other saved accounts", () => {
