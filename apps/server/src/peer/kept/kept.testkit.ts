@@ -167,12 +167,16 @@ export const makeRunning = Effect.fnUntraced(function* (
   return pair;
 });
 
-export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: string) {
-  const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+export const delegate = Effect.fnUntraced(function* (
+  laptop: Machine,
+  title: string,
+  parent = threadId,
+) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(parent);
   yield* laptop.orchestrator.dispatch({
     type: "delegated_task.request",
-    commandId: CommandId.make("command:delegate"),
-    parentThreadId: threadId,
+    commandId: CommandId.make(`command:delegate:${title}`),
+    parentThreadId: parent,
     parentRunId: runs[0]!.id,
     parentNodeId: runs[0]!.rootNodeId!,
     title,
@@ -183,7 +187,7 @@ export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: str
     createdBy: "agent",
     creationSource: "mcp",
   });
-  const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const { subagents } = yield* laptop.orchestrator.getThreadProjection(parent);
   return subagents[0]!.childThreadId!;
 });
 

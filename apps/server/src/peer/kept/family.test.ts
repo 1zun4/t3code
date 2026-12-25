@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, EventId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,10 +14,19 @@ import {
   noteOn,
   send,
   threadId,
+  threadsOn,
   until,
 } from "../cargo/Cargo.testkit.ts";
 import { agentLog, layerHomes, makeGone, rowsIn, seen, serve, threadsIn } from "./homes.testkit.ts";
-import { delegateTo, isHeld, landedOn, makeRunning, turnEnded } from "./kept.testkit.ts";
+import {
+  copiedTo,
+  delegate,
+  delegateTo,
+  isHeld,
+  landedOn,
+  makeRunning,
+  turnEnded,
+} from "./kept.testkit.ts";
 
 it.live("a thread that waits for a task on its main server goes on there and gets the result", () =>
   Effect.gen(function* () {
@@ -123,6 +132,32 @@ it.live("a task given by another machine says where it went on before it counts 
     );
     expect(said.at(-1)?.text).toMatch(/^This task went on on Box: \[Flaky login test\]/);
     expect(said.at(-1)?.text).toContain(`(thread ${there} in environment ${box.environmentId})`);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("three generations that go on there stay one family", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({ box: { holdTurn: Effect.never } });
+    const child = yield* delegate(laptop, "Read the logs");
+    yield* until(laptop, child, ({ runs }) => runs[0]?.status === "running");
+    const grandchild = yield* delegate(laptop, "Find the first error", child);
+    yield* until(laptop, grandchild, ({ runs }) => runs[0]?.status === "running");
+    yield* copiedTo(box, laptop, ({ folder }) => folder !== null, child);
+    yield* copiedTo(box, laptop, ({ folder }) => folder !== null, grandchild);
+    yield* laptop.stop;
+
+    const there = yield* landedOn(box, laptop);
+    yield* until(
+      box,
+      yield* landedOn(box, laptop, grandchild),
+      ({ thread }) => thread.lineage.rootThreadId === there,
+    ).pipe(Effect.timeout("20 seconds"));
+    yield* box.orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("command:delete"),
+      threadId: there,
+    });
+    expect(yield* threadsOn(box)).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

@@ -104,6 +104,16 @@ const newTask = Effect.fn("family.newTask")(function* (
   };
 });
 
+const nestedIn = Effect.fn("family.nestedIn")(function* (threadId: ThreadId) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const relatives = yield* projections.listLiveNestedThreads(threadId);
+  const found = [threadId];
+  for (const id of found) {
+    found.push(...relatives.flatMap((one) => (one.parentThreadId === id ? [one.threadId] : [])));
+  }
+  return found.slice(1);
+});
+
 type Asked = { readonly title: string } | { readonly taskId: NodeId };
 
 const adoption = Effect.fn("family.adoption")(function* (
@@ -113,6 +123,7 @@ const adoption = Effect.fn("family.adoption")(function* (
 ) {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const { withLock } = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const { thread } = yield* threads.getThreadRecords(childThreadId, []);
   const { delegatedFrom: _from, ...child } = thread;
   if (child.lineage.parentThreadId !== null) return;
@@ -122,6 +133,7 @@ const adoption = Effect.fn("family.adoption")(function* (
     ["runs", "subagents", "turnItems"],
     { subagentIds: [nodeId], turnItemNodeIds: [nodeId], turnItemTypes: ["subagent"] },
   );
+  const { rootThreadId } = parent.thread.lineage;
   const now = yield* DateTime.now;
   const scope = { threadId: parentThreadId, nodeId, occurredAt: now };
   const idOf = (what: string) => EventId.make(`kept:adopted:${childThreadId}:${what}`);
@@ -134,11 +146,7 @@ const adoption = Effect.fn("family.adoption")(function* (
       occurredAt: now,
       payload: {
         ...child,
-        lineage: {
-          parentThreadId,
-          relationshipToParent: "subagent",
-          rootThreadId: parent.thread.lineage.rootThreadId,
-        },
+        lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId },
         forkedFrom: { type: "node", nodeId },
         updatedAt: now,
       },
@@ -169,7 +177,22 @@ const adoption = Effect.fn("family.adoption")(function* (
       events.push({ ...scope, id: idOf("item"), type: "turn-item.updated", payload });
     }
   }
-  yield* sink.write({ events });
+  const nested = yield* nestedIn(childThreadId);
+  const writing = Effect.gen(function* () {
+    for (const threadId of nested) {
+      const { thread: own } = yield* threads.getThreadRecords(threadId, []);
+      events.push({
+        id: idOf(`root:${threadId}`),
+        type: "thread.metadata-updated",
+        threadId,
+        providerInstanceId: own.providerInstanceId,
+        occurredAt: now,
+        payload: { ...own, lineage: { ...own.lineage, rootThreadId } },
+      });
+    }
+    yield* sink.write({ events });
+  });
+  yield* nested.reduceRight((locked, threadId) => withLock(threadId, locked), writing);
 });
 
 export const adopt = Effect.fn("family.adopt")(function* (
