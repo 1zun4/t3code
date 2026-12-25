@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { chooseAccount } from "@t3tools/shared/usageLimits";
+import { chooseAccount, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -293,9 +293,17 @@ const make = Effect.gen(function* () {
             records!.thread.id,
             accounts.map((account) => account.instanceId).filter((id) => id !== instanceId),
           );
+    const picksModel =
+      working !== undefined &&
+      current?.model !== wanted.model &&
+      !isUsable(working.providerInstanceId);
     let ends: Effect.Success<typeof EndedBackgroundWork> = new Map();
-    if (working !== undefined) {
-      if (command.type !== "message.dispatch" || isUsable(working.providerInstanceId))
+    if (working !== undefined && !picksModel) {
+      const account = accounts.find((entry) => entry.instanceId === working.providerInstanceId);
+      if (
+        command.type !== "message.dispatch" ||
+        exhaustedUsageWindow(account, now, wanted.model) === undefined
+      )
         instanceId = working.providerInstanceId;
       else if (!isSideRun) ends = yield* endedWork(command.threadId, [working]);
     }
@@ -317,7 +325,7 @@ const make = Effect.gen(function* () {
       command: { ...command, modelSelection },
       ends,
       isOpen,
-      ...(picked || own.instanceId === instanceId
+      ...(picked || picksModel || own.instanceId === instanceId
         ? {}
         : { ownAccount: { ...command, modelSelection: own } }),
       ...(stays === undefined || stays === instanceId || isSideRun || (picked && isUsable(stays))

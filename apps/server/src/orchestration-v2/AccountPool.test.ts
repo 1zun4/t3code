@@ -51,6 +51,7 @@ const driver = ProviderDriverKind.make("claudeAgent");
 const first = ProviderInstanceId.make("claudeAgent");
 const second = ProviderInstanceId.make("claudeAgent_2");
 const model = "claude-test";
+const largeModel = "claude-large";
 const hour = 60 * 60_000;
 
 const account = (
@@ -152,8 +153,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
   const state = {
     usedPercent: [40, 10],
+    largeModelPercent: undefined as ReadonlyArray<number> | undefined,
     resetsInHours: [1, 90],
     readAt: now,
+    signedOut: undefined as ProviderInstanceId | undefined,
     worksInBackground: false,
   };
   const adapters = (options?.adapters ?? [first, second]).map((instanceId) => {
@@ -182,20 +185,27 @@ const startPool = Effect.fnUntraced(function* (options?: {
     Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
       ...mock,
       getProviders: Effect.sync(() =>
-        (options?.signedIn ?? [first, second]).map((instanceId, index) =>
-          account(
-            instanceId,
-            [
-              {
-                usedPercent: state.usedPercent[index]!,
-                resetsInHours: state.resetsInHours[index]!,
-              },
-            ],
-            now,
-            [model],
-            state.readAt,
-          ),
-        ),
+        (options?.signedIn ?? [first, second]).map((instanceId, index): ServerProvider => {
+          const resetsInHours = state.resetsInHours[index]!;
+          const largeModelPercent = state.largeModelPercent?.[index];
+          return {
+            ...account(
+              instanceId,
+              [
+                { usedPercent: state.usedPercent[index]!, resetsInHours },
+                ...(largeModelPercent === undefined
+                  ? []
+                  : [{ id: "seven_day_large", usedPercent: largeModelPercent, resetsInHours }]),
+              ],
+              now,
+              [model, largeModel],
+              state.readAt,
+            ),
+            auth: {
+              status: state.signedOut === instanceId ? "unauthenticated" : "authenticated",
+            },
+          };
+        }),
       ),
     })),
   ).pipe(Layer.provide(ProviderRegistryMock.layer()));
@@ -907,6 +917,8 @@ describe("a session that still works in the background", () => {
       }),
   );
 
+  const refusal = /still running background agents or commands/u;
+  const pick = { instanceId: first, model: largeModel };
   it.effect.each<{
     readonly name: string;
     readonly state: Partial<LimitedThreads["state"]>;
@@ -929,6 +941,32 @@ describe("a session that still works in the background", () => {
       state: { usedPercent: [100, 10] },
       act: ({ send, threadId }) => send(threadId, "Start the build"),
       accounts: [first],
+    },
+    {
+      name: "a message with a model that only the other account has left",
+      state: { largeModelPercent: [100, 0] },
+      act: ({ send, threadId }) => send(threadId, "Is it done?", { modelSelection: pick }),
+      refused: refusal,
+      accounts: [first],
+    },
+    {
+      name: "the pick of a model that only the other account has left",
+      state: { largeModelPercent: [100, 0] },
+      act: ({ orchestrator, threadId }) =>
+        orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make("pick"),
+          threadId,
+          modelSelection: pick,
+        }),
+      refused: refusal,
+      accounts: [first],
+    },
+    {
+      name: "a message while its account reads as signed out",
+      state: { signedOut: first },
+      act: ({ send, threadId }) => send(threadId, "Is it done?"),
+      accounts: [first, first],
     },
   ])("keeps working after $name", ({ accounts, act, refused, state }) =>
     Effect.gen(function* () {
