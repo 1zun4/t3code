@@ -121,6 +121,8 @@ it.live(
       yield* write(path.join(repo, "admin", ".env"), "TOKEN=1\n");
       yield* write(path.join(repo, "admin", "local.db"), "rows\n");
       yield* write(path.join(repo, "admin", "node_modules", "left", "index.js"), "\n");
+      yield* write(path.join(repo, ".venv", ".gitignore"), "*\n");
+      yield* write(path.join(repo, ".venv", "bin", "python"), "\n");
       yield* write(path.join(repo, "deploy", ".env"), "KEY=1\n");
       yield* asked(laptop, "project:shop");
 

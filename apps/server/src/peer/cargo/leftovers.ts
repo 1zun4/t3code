@@ -73,8 +73,7 @@ export const ignoredIn = Effect.fn("leftovers.ignoredIn")(function* (
 
 export const withoutRebuilt = (ignored: ReadonlyArray<string>, sent: ReadonlyArray<string>) =>
   ignored.filter(
-    (entry) =>
-      !sent.includes(entry) && !REBUILT.includes(entry.replace(/\/$/, "").split("/").at(-1) ?? ""),
+    (entry) => !sent.includes(entry) && !entry.split("/").some((part) => REBUILT.includes(part)),
   );
 
 export const unsentIn = Effect.fn("leftovers.unsentIn")(
