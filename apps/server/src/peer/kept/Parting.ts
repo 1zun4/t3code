@@ -10,6 +10,7 @@ import {
   OrchestratorMcpImportedMessage,
   type ThreadId,
 } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,6 +25,7 @@ import * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntime
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import { restartContinuationRun } from "../../orchestration-v2/RestartContinuation.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import { backgroundTasksOf } from "../cargo/pause.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import { withoutEnded } from "./commands.ts";
 import { queuedIn } from "./contents.ts";
@@ -258,9 +260,10 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
   const { handoff } = thread;
   const isMoved = handoff?.state === "departed" && handoff.threadId === movedTo;
   const since = DateTime.makeUnsafe(knownUntil).epochMilliseconds;
-  const isRunning = runs.some(
-    ({ completedAt, status }) => completedAt === null && status !== "queued",
-  );
+  const tasks = yield* withoutEnded(threadId, yield* backgroundTasksOf(threadId));
+  const isRunning =
+    backgroundWorkHoldsCompletion(tasks) ||
+    runs.some(({ completedAt, status }) => completedAt === null && status !== "queued");
   const wentOn =
     messages.some(({ updatedAt }) => updatedAt.epochMilliseconds > since) ||
     (awakeSince < since && isRunning);

@@ -28,11 +28,13 @@ import {
   eventually,
   isHeld,
   landedOn,
+  listed,
   makeCopied,
   makeRunning,
   noticesIn,
   recordOf,
   relayTo,
+  turnEnded,
 } from "./kept.testkit.ts";
 
 it.live("a thread stays held while the main server cannot tell whether it went on there", () =>
@@ -337,5 +339,34 @@ it.live.each([
     expect(runs).toHaveLength(1);
     expect(thread.handoff?.state).toBe(said === null ? "departed" : undefined);
     expect(isTold).toBe(isShared);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a machine that slept ends the subagents of a thread that went on elsewhere", () =>
+  Effect.gen(function* () {
+    let isCut = false;
+    let slept = 0;
+    const { laptop, box } = yield* makeRunning({
+      laptop: {
+        wrapAdapter: agentThat({ isShared: false, onStop: () => {} }),
+        onRequest: ({ url }) =>
+          isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void,
+      },
+      box: { pauses: { beforeWaking: "1 minute", untilAway: "1 second" } },
+    }).pipe(aheadBy(() => slept));
+    yield* turnEnded(laptop);
+    yield* listed(laptop, [
+      { taskId: "review", description: "Review the change", kind: "background_task" },
+    ]);
+    isCut = true;
+    yield* wentOnThere(box, laptop);
+    slept = 10;
+    isCut = false;
+    const { providerThreads } = yield* until(
+      laptop,
+      threadId,
+      ({ thread }) => thread.handoff?.state === "departed",
+    );
+    expect(providerThreads[0]?.pendingBackgroundTasks).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

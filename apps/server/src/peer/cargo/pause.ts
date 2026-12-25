@@ -23,7 +23,9 @@ const union = <A>(left: ReadonlyArray<A>, right: ReadonlyArray<A>) => [
   ...new Set([...left, ...right]),
 ];
 
-const backgroundTasksOf = Effect.fn("pause.backgroundTasksOf")(function* (threadId: ThreadId) {
+export const backgroundTasksOf = Effect.fn("pause.backgroundTasksOf")(function* (
+  threadId: ThreadId,
+) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(threadId);
   return (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task));
