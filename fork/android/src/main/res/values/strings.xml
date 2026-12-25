@@ -10,6 +10,7 @@
     <string name="no_answer">%s does not answer. Check the address and whether the server is running.</string>
     <string name="no_server">There is no T3 Code server at %s.</string>
     <string name="scan">Scan QR code</string>
+    <string name="scanner_loading">The scanner is still loading. Try again in a few seconds.</string>
     <string name="share_target" translatable="false">{
         \"action\": \"https://example.com/share\",
         \"method\": \"POST\",

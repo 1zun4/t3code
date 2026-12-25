@@ -11,6 +11,7 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -44,7 +45,10 @@ class ServerActivity : Activity() {
         scan.setOnClickListener {
             scanner.startScan()
                 .addOnSuccessListener { connect(it.rawValue.orEmpty()) }
-                .addOnFailureListener { message.text = it.localizedMessage }
+                .addOnFailureListener {
+                    val loading = (it as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_UNAVAILABLE
+                    message.text = if (loading) getString(R.string.scanner_loading) else it.localizedMessage
+                }
         }
     }
 
