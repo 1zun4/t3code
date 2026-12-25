@@ -45,6 +45,7 @@ import {
   placeFiles,
   placeSiblings,
   quietly,
+  showAttached,
 } from "./unload.ts";
 import { branchOf, checkoutOf } from "./workingTree.ts";
 
@@ -235,6 +236,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   }
   const session = yield* quietly("session", adoptSession(cargo, shell.id, cwd), null);
   const attachments = yield* quietly("attachments", placeAttachments(cargo, shell.id), {});
+  const attached = yield* quietly("attached", showAttached(cargo, shell.id, attachments), []);
   yield* quietly("pull requests", linkPullRequests(cargo, shell), undefined);
   const { neighbours } = yield* logbook.thread(shell.id);
   const { label, platform } = yield* environment.getDescriptor;
@@ -252,6 +254,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
     lost,
     session,
     attachments,
+    attached,
   });
 });
 

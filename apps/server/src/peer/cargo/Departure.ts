@@ -1063,6 +1063,33 @@ const waitingFor = Effect.fn("Departure.waitingFor")(function* (
   );
 });
 
+const attachedTo = Effect.fn("Departure.attachedTo")(function* (
+  threadId: ThreadId,
+  archive: string,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+    messageRoles: ["user"],
+    recentMessageLimit: 2_000,
+  });
+  const attached = messages.flatMap(({ attachments, context, createdAt }) =>
+    attachments.length === 0
+      ? []
+      : [{ createdAt, attachments, ...(context === undefined ? {} : { context }) }],
+  );
+  const newestFirst = attached
+    .toReversed()
+    .flatMap(({ attachments }) => attachments.flatMap((one) => attachmentRelativePath(one) ?? []));
+  const packed = yield* Effect.option(fileSystem.stat(archive));
+  const taken = Option.isSome(packed) ? Number(packed.value.size) : 0;
+  const room = Math.min(100 * 1024 ** 2, (Cargo.MAX_BYTES - taken) / 2);
+  const left = yield* Cargo.pack(archive, "attachments", attachmentsDir, newestFirst, room);
+  const files = left.length === 1 ? "1 file" : `${left.length} files`;
+  return { attached, stayed: left.length === 0 ? [] : [`${files} attached to older messages`] };
+});
+
 const carry = Effect.fn("Departure.carry")(function* (
   stock: HandoffGit.HandoffGit["Service"],
   input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
@@ -1126,8 +1153,10 @@ const carry = Effect.fn("Departure.carry")(function* (
     }
   }
 
+  const { attached, stayed: older } = yield* attachedTo(thread.id, archive);
   const { label, platform } = yield* environment.getDescriptor;
   const manifest = yield* encodeManifest({
+    attached,
     packed,
     checkout: main,
     siblings,
@@ -1139,7 +1168,7 @@ const carry = Effect.fn("Departure.carry")(function* (
       cwd: input.cwd,
       agent: { driver: described.order.driver, model: thread.modelSelection.model },
     },
-    stayed: [...stayed, ...(yield* leftBehind(thread.id))],
+    stayed: [...stayed, ...older, ...(yield* leftBehind(thread.id))],
     stopped: (yield* logbook.thread(thread.id)).stopped,
     subagents: yield* subagentsOf(thread.id, packed.extras),
     waiting: yield* waitingFor(thread.id, archive, sessionFiles),

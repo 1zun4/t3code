@@ -909,6 +909,47 @@ it.live("a machine that goes away while a thread lands leaves the thread usable 
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("pictures of earlier messages come along, the newest first", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+    for (const name of ["1", "2"]) {
+      const id = `thread-login-11111111-1111-4111-8111-${name.padStart(12, "0")}`;
+      const picture = path.join(laptop.state, "attachments", `${id}.png`);
+      yield* write(picture, name);
+      yield* fileSystem.truncate(picture, 60 * 1024 * 1024);
+      yield* send(laptop, `LOOK ${name}`, false, threadId, [name]);
+      yield* idle(laptop, threadId);
+    }
+
+    const { there } = yield* move(laptop, box);
+    const [older, newer] = there.messages.filter(({ text }) => text.startsWith("LOOK"));
+    expect(older).toMatchObject({
+      text: "LOOK 1\n\n(Attached on the other machine: 1.png)",
+      attachments: [],
+    });
+    expect(newer).toMatchObject({ text: "LOOK 2", attachments: [{ name: "2.png" }] });
+    const shown = there.turnItems.find(
+      (item) => item.type === "user_message" && item.messageId === newer?.id,
+    );
+    expect(shown).toMatchObject({ text: "LOOK 2", attachments: newer!.attachments });
+    const picture = path.join(box.state, "attachments", `${newer!.attachments[0]!.id}.png`);
+    expect((yield* fileSystem.readFile(picture))[0]).toBe("2".charCodeAt(0));
+    const note = yield* promptTo(box);
+    expect(note).toContain(`${picture} (2.png of "LOOK 2")`);
+    expect(note).toContain("Stayed on Laptop: 1 file attached to older messages.");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a move goes on when the app that started it disconnects", () =>
   Effect.gen(function* () {
     const { root, projects, expectWork } = yield* makeUnpushed;

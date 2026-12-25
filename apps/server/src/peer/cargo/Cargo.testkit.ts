@@ -643,7 +643,13 @@ export const callerOn = ({ environmentId }: Machine): McpInvocationScope => ({
   issuedAt: 0,
 });
 
-export const send = (machine: Machine, text: string, queued = false, id = threadId) =>
+export const send = (
+  machine: Machine,
+  text: string,
+  queued = false,
+  id = threadId,
+  attachments: ReadonlyArray<string> = [],
+) =>
   machine.orchestrator.dispatch({
     type: "message.dispatch",
     createdBy: "user",
@@ -652,7 +658,13 @@ export const send = (machine: Machine, text: string, queued = false, id = thread
     threadId: id,
     messageId: MessageId.make(`message:${id}:${text}`),
     text,
-    attachments: [],
+    attachments: attachments.map((name) => ({
+      type: "image" as const,
+      id: `thread-login-11111111-1111-4111-8111-${name.padStart(12, "0")}`,
+      name: `${name}.png`,
+      mimeType: "image/png",
+      sizeBytes: 6,
+    })),
     dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
   });
 

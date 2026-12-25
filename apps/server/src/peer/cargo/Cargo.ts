@@ -6,7 +6,9 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import {
+  ChatAttachment,
   EnvironmentId,
+  OrchestrationMessageContext,
   OrchestrationV2ProviderThreadNativeMetadata,
   ProjectId,
   ProviderDriverKind,
@@ -174,6 +176,15 @@ export const Manifest = Schema.Struct({
         }),
       ),
     }),
+  ),
+  attached: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        createdAt: Schema.DateTimeUtcFromString,
+        attachments: Schema.Array(ChatAttachment),
+        context: Schema.optionalKey(OrchestrationMessageContext),
+      }),
+    ),
   ),
 });
 

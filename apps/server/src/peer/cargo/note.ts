@@ -23,6 +23,11 @@ interface Landed {
   readonly lost: ReadonlyArray<string>;
   readonly session: { readonly kept: ReadonlyArray<string> } | null;
   readonly attachments: Readonly<Record<string, string>>;
+  readonly attached: ReadonlyArray<{
+    readonly name: string;
+    readonly path: string;
+    readonly text: string;
+  }>;
 }
 
 const LONGEST_TEXT = 30_000;
@@ -41,6 +46,14 @@ const agentChange = ({ agent }: Manifest["from"], { driver, label, model }: Land
     : [`${label} does not offer ${agent.model}, so this thread goes on with ${model}.`];
 };
 
+const quoted = (text: string) => {
+  const line = text
+    .replace(/\]\([^)\s]*\)/g, "]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line === "" ? "" : ` of "${line.length > 60 ? `${line.slice(0, 60)}…` : line}"`;
+};
+
 export const noteFor = ({
   manifest,
   here,
@@ -53,6 +66,7 @@ export const noteFor = ({
   lost,
   session,
   attachments,
+  attached,
 }: Landed) => {
   const { checkout, from, siblings, stopped, subagents, waiting } = manifest;
   const nameOf = ({ path, title }: Manifest["siblings"][number]) =>
@@ -132,6 +146,11 @@ export const noteFor = ({
     ...(session === null || session.kept.length === 0
       ? []
       : [`The session file that was here had other messages. It is now ${some(session.kept)}.`]),
+    ...(attached.length === 0
+      ? []
+      : [
+          `Files of earlier messages: ${some(attached.map(({ name, path, text }) => `${path} (${name}${quoted(text)})`))}.`,
+        ]),
     ...(session === null || subagents.length === 0
       ? []
       : [

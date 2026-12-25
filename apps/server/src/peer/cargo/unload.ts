@@ -1,10 +1,12 @@
 import {
   CommandId,
   EventId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   ProviderThreadId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,7 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { createAttachmentId } from "../../attachmentStore.ts";
+import { attachmentRelativePath, createAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -265,12 +267,18 @@ export const placeAttachments = Effect.fn("unload.placeAttachments")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const placed: Record<string, string> = {};
-  const waiting = cargo.manifest.waiting.flatMap(({ files }) => files);
-  if (waiting.length === 0) return placed;
+  const { attached = [], waiting } = cargo.manifest;
+  const sent = [
+    ...waiting.flatMap(({ files }) => files.map(({ stored }) => stored)),
+    ...attached.flatMap(({ attachments }) =>
+      attachments.flatMap((one) => attachmentRelativePath(one) ?? []),
+    ),
+  ];
+  if (sent.length === 0) return placed;
   const arrived = path.join(cargo.folder, "attachments");
   yield* fileSystem.makeDirectory(arrived, { recursive: true, mode: 0o700 });
   yield* Cargo.unpack(cargo.archive, "attachments", arrived, { secret: true });
-  for (const { stored } of waiting) {
+  for (const stored of new Set(sent)) {
     const extension = path.extname(stored);
     const id = createAttachmentId(threadId, extension);
     if (id === null) continue;
@@ -282,6 +290,71 @@ export const placeAttachments = Effect.fn("unload.placeAttachments")(function* (
     if (isThere) placed[stored] = target;
   }
   return placed;
+});
+
+export const showAttached = Effect.fn("unload.showAttached")(function* (
+  { manifest: { attached = [] } }: Staging.Staged,
+  threadId: ThreadId,
+  placed: Readonly<Record<string, string>>,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const sink = yield* EventSink.EventSinkV2;
+  const path = yield* Path.Path;
+  if (attached.length === 0) return [];
+  const { messages, turnItems } = yield* threads.getThreadRecords(
+    threadId,
+    ["messages", "turnItems"],
+    { messageRoles: ["user"], turnItemTypes: ["user_message"] },
+  );
+  const now = yield* DateTime.now;
+  const shown: Array<{ readonly name: string; readonly path: string; readonly text: string }> = [];
+  const events: Array<OrchestrationV2DomainEvent> = [];
+  for (const { attachments, context, createdAt } of attached.toReversed()) {
+    const message = messages.find(
+      (one) => one.runId === null && DateTime.Equivalence(one.createdAt, createdAt),
+    );
+    const item = turnItems.find(
+      (one) => one.type === "user_message" && one.messageId === message?.id,
+    );
+    if (message === undefined || item?.type !== "user_message") continue;
+    const here = attachments.flatMap((before) => {
+      const target = placed[attachmentRelativePath(before) ?? ""];
+      if (target === undefined) return [];
+      return [{ before, target, after: { ...before, id: path.parse(target).name } }];
+    });
+    if (here.length === 0) continue;
+    const parts = message.text.split("\n\n");
+    for (const { before } of here) {
+      const at = parts.lastIndexOf(`(Attached on the other machine: ${before.name})`);
+      if (at !== -1) parts.splice(at, 1);
+    }
+    const before = here.map((one) => one.before);
+    const after = here.map((one) => one.after);
+    const text = parts.join("\n\n");
+    const update = {
+      text,
+      attachments: after,
+      context: remapComposerContextAttachments(context, before, after),
+    };
+    const common = { threadId, occurredAt: now };
+    events.push(
+      {
+        ...common,
+        id: EventId.make(`peer-cargo:attached:${message.id}`),
+        type: "message.updated",
+        payload: { ...message, ...update },
+      },
+      {
+        ...common,
+        id: EventId.make(`peer-cargo:attached:${item.id}`),
+        type: "turn-item.updated",
+        payload: { ...item, ...update },
+      },
+    );
+    shown.push(...here.map((one) => ({ name: one.before.name, path: one.target, text })));
+  }
+  if (events.length > 0) yield* sink.write({ events });
+  return shown;
 });
 
 export const linkPullRequests = Effect.fn("unload.linkPullRequests")(function* (

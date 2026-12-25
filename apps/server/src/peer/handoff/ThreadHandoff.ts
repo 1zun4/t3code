@@ -518,13 +518,21 @@ const make = Effect.gen(function* () {
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  message.delegatedCompletion !== undefined
                 )
                   continue;
+                const text = [
+                  message.text.slice(0, 200_000),
+                  ...message.attachments.map(
+                    ({ name }) => `(Attached on the other machine: ${name})`,
+                  ),
+                ]
+                  .filter((part) => part.trim() !== "")
+                  .join("\n\n");
+                if (text === "") continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
+                  text,
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;

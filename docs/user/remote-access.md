@@ -116,7 +116,7 @@ Both machines need this version of T3 Code or a newer one, a link with **Full ac
 
 - **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. If the move fails, the reply goes on here, and the agent is told what else was stopped. On mobile, stop the reply first.
 - **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.
-- **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in.
+- **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in. Pictures and files of earlier messages move too, the newest first, up to 100 MB.
 - **The session** of Claude and Codex moves too. Other agents continue with the most recent messages. Linked pull requests stay linked, and watched ones are watched there.
 - **These stay here**, and the agent is told: other ignored files, unpushed branches and stashes the thread does not use, subagent threads, side chats, and scheduled tasks. A scheduled task that sends to the thread turns off the next time it runs, so create it again there.
 
