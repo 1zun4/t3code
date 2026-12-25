@@ -68,7 +68,7 @@ export const seen = Effect.fnUntraced(function* <E, R>(
   isThere: Effect.Effect<boolean, E, R>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  yield* Stream.merge(Stream.make("now"), fileSystem.watch(directory)).pipe(
+  yield* Stream.merge(Stream.tick("1 second"), fileSystem.watch(directory)).pipe(
     Stream.buffer({ capacity: 1, strategy: "sliding" }),
     Stream.mapEffect(() => isThere),
     Stream.filter((found) => found),
