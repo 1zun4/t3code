@@ -53,6 +53,7 @@ jobs:
           node .github/scripts/set-release-version.cjs "$version"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add apps/web/public/.well-known
           git commit -qam "release: $version"
           git tag "v$version"
           gh auth setup-git
@@ -80,13 +81,13 @@ jobs:
       - run: vp run build:desktop:bundle
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
-      - run: cp apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
       - uses: actions/upload-artifact@v7
         with:
           name: js-bundle
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
@@ -136,9 +137,44 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.tag.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ needs.tag.outputs.T3CODE_RELAY_URL }}
 
+  android:
+    name: Android
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.tag.outputs.version }}
+          persist-credentials: false
+          sparse-checkout: fork
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 9.9.4
+          cache-disabled: true
+      - run: gradle -p fork/android assembleRelease -Pversion=${{ needs.tag.outputs.version }}
+      - name: Sign the app with the key that assetlinks.json names
+        env:
+          KEYSTORE: ${{ secrets.IZUNA_CODE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.IZUNA_CODE_KEYSTORE_PASSWORD }}
+        run: |
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/keystore"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/keystore" --ks-pass env:KEYSTORE_PASSWORD \
+            --out Izuna-Code.apk fork/android/build/outputs/apk/release/izuna-code-release-unsigned.apk
+          rm "$RUNNER_TEMP/keystore"
+          signer=$("$tools/apksigner" verify --print-certs Izuna-Code.apk | sed -n 's/.*certificate SHA-256 digest: //p')
+          jq -e --arg signer "$signer" '.[].target.sha256_cert_fingerprints | map(gsub(":"; "") | ascii_downcase) == [$signer]' fork/android/assetlinks.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: Izuna-Code.apk
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish
-    needs: [check, tag, linux, windows]
+    needs: [check, tag, linux, windows, android]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -146,7 +182,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{desktop,cli}-*"
+          pattern: "{desktop,cli,android}-*"
           merge-multiple: true
           path: assets
       - name: Publish the release, or leave a draft when this is not main

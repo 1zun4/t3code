@@ -102,6 +102,30 @@ jobs:
       - run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 apps/server
 
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: fork
+      - id: app
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^ HEAD -- fork; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.app.outputs.changed
+        with:
+          gradle-version: 9.9.4
+          cache-disabled: true
+      - run: gradle -p fork/android test lint assembleRelease
+        if: steps.app.outputs.changed
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -122,6 +146,7 @@ jobs:
           save-pnpm-store: "false"
       - run: vp run --filter @t3tools/desktop ensure:electron
       - run: vp run build:desktop
+      - run: cmp fork/android/assetlinks.json apps/server/dist/client/.well-known/assetlinks.json
       - name: Build the CLI executable
         run: |
           node apps/server/scripts/cli.ts build-exe

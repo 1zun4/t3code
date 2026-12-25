@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="change_server">Change server</string>
+    <string name="connect">Connect</string>
+    <string name="connect_title">Connect to your server</string>
+    <string name="connect_help">Paste a pairing link or only the address of your server. It creates links under Settings, Sharing &amp; access.</string>
+    <string name="connecting">Connecting…</string>
+    <string name="link">Pairing link or address</string>
+    <string name="no_address">This is not an address that starts with https://</string>
+    <string name="no_answer">%s does not answer. Check the address and whether the server is running.</string>
+    <string name="scan">Scan QR code</string>
+    <string name="share_target" translatable="false">{
+        \"action\": \"https://example.com/share\",
+        \"method\": \"POST\",
+        \"enctype\": \"multipart/form-data\",
+        \"params\": {
+            \"title\": \"title\",
+            \"text\": \"text\",
+            \"files\": [{ \"name\": \"images\", \"accept\": [\"image/*\"] }]
+        }
+    }</string>
+</resources>

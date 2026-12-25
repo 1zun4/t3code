@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.ccbluex.izunacode",
+      "sha256_cert_fingerprints": [
+        "C6:CF:AA:56:D2:36:F8:FD:BF:CF:09:58:32:26:9F:E5:02:AD:2A:59:1F:7E:69:61:CF:C6:38:92:5E:DA:45:E9"
+      ]
+    }
+  }
+]
