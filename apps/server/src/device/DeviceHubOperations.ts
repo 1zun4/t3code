@@ -114,8 +114,9 @@ export const makeDeviceHubOperations = (options: {
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
+  readonly bootTimeout?: Duration.Duration;
 }): DeviceOperations => {
-  const { hostId, origin, run } = options;
+  const { hostId, origin, run, bootTimeout = BOOT_TIMEOUT } = options;
   const { token } = options;
   const httpClient = (
     token === undefined
@@ -509,7 +510,10 @@ export const makeDeviceHubOperations = (options: {
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+    ).pipe(
+      Effect.map(HttpClientRequest.setHeader("prefer", `wait=${Duration.toSeconds(bootTimeout)}`)),
+      Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", bootTimeout)),
+    );
     if (!result.ok) {
       // Keep the hub's launch command and nested failure available to agents for recovery.
       const diagnostics = [
@@ -596,6 +600,7 @@ export const makeDeviceHubOperations = (options: {
                   new DeviceOperationError({
                     operation: "shutdown",
                     reason: "hub_rejected",
+                    diagnostics: boundDiagnostics(errorHead(result.error ?? "")),
                     cause: result,
                   }),
                 ),

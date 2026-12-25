@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -699,7 +699,10 @@ it.live("ends a route once the secret behind one of its headers has changed", ()
 
     vault.delete("team");
     yield* resolver.invalidate([secret]);
+    const asked = vi.spyOn(vault, "get");
     assert.strictEqual(yield* status, 200);
+    assert.strictEqual(yield* status, 200);
+    assert.strictEqual(asked.mock.calls.length, 1);
 
     vault.set("team", "rotated");
     yield* resolver.invalidate([secret]);

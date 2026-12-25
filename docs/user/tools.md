@@ -50,7 +50,8 @@ With a [secret provider](./secrets.md) set up, a **Secret** value can also name 
 there: in Settings → Tools, pick the provider next to the value and paste a reference. T3 Code reads
 it for the first agent session that needs it, and again after **Refresh** in Settings → Providers.
 In an `Authorization` header, a secret without a scheme goes out as `Bearer`. A server whose secret
-can't be read is left out of the session, and the server log says which value.
+can't be read is left out of the session, and the server log says which value. The next session tries
+again.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with

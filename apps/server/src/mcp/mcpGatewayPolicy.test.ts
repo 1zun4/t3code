@@ -6,6 +6,7 @@ import {
   type SecretReference,
 } from "@t3tools/contracts";
 
+import { materializeMcpServerSecrets, planMcpServerSecrets } from "../mcpServerSecrets.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 
 const settingsWith = (url: string, authorization: string, secret?: SecretReference) => ({
@@ -55,6 +56,30 @@ it("allows a route whose config is the configured one with its references expand
   assert.isFalse(
     gatewayStillAllows(settingsWith("${NOTES_URL}", "Token ${TOKEN}"), thread, routed),
   );
+});
+
+it("allows a route on both sides of the save that moves a header to the secret store", () => {
+  const typed = settingsWith("https://notes.example/mcp", "Bearer ${TOKEN}");
+  const { settings: stored, changes } = planMcpServerSecrets(typed, typed);
+  const saved = materializeMcpServerSecrets(
+    stored,
+    new Map(
+      changes.flatMap((change) =>
+        change.kind === "write" ? [[change.secretName, change.value]] : [],
+      ),
+    ),
+  );
+  const [header] = routed.transport.headers;
+  const routedAfterSave = {
+    ...routed,
+    transport: { ...routed.transport, headers: [{ ...header!, valueRedacted: true }] },
+  };
+  const allows = (settings: typeof saved, route: typeof routed) =>
+    gatewayStillAllows(settings, { projectId: null }, route);
+  assert.isTrue(allows(saved, routed));
+  assert.isTrue(allows(typed, routedAfterSave));
+  assert.isTrue(allows(saved, routedAfterSave));
+  assert.isFalse(allows(stored, routedAfterSave));
 });
 
 it("allows a route whose header was read from the secret its settings name", () => {

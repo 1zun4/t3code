@@ -150,7 +150,7 @@ describe("native device stream transport", () => {
 describe("iOS keypad protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("encodes keys, scrolling and pasted text as input packets", async () => {
+  it("encodes keys, scrolling and pasted text as input packets and reports lost text", async () => {
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -171,6 +171,7 @@ describe("iOS keypad protocol", () => {
     }
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("fetch", async () => new Response("frame"));
+    const onTextLost = vi.fn();
     const client = createDeviceStreamClient(
       {
         platform: "ios",
@@ -190,6 +191,7 @@ describe("iOS keypad protocol", () => {
         onUnauthorized() {},
         onMjpegFallback() {},
         onInputConnected() {},
+        onTextLost,
       },
     );
     try {
@@ -253,6 +255,11 @@ describe("iOS keypad protocol", () => {
         [0x06, { type: "down", usage: 0xe0 }],
         [0x06, { type: "up", usage: 0xe0 }],
       ]);
+      for (const ok of [true, false]) {
+        const answer = new TextEncoder().encode(JSON.stringify({ requestId: 1, ok }));
+        socket.onmessage?.({ data: Uint8Array.of(0x92, ...answer).buffer });
+        expect(onTextLost).toHaveBeenCalledTimes(ok ? 0 : 1);
+      }
     } finally {
       client.stop();
     }

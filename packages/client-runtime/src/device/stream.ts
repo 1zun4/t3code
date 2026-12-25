@@ -115,6 +115,7 @@ export interface DeviceStreamEvents {
    */
   readonly onCanvasVideo?: () => void;
   readonly onInputConnected: (connected: boolean, detail?: string) => void;
+  readonly onTextLost?: () => void;
 }
 
 export interface DeviceStreamTarget {
@@ -169,6 +170,7 @@ const IOS_MSG_SCROLL = 0x0b;
 const IOS_MSG_PASTE = 0x12;
 const IOS_TAG_SCREEN_CONFIG = 0x82;
 const IOS_TAG_INPUT_ADMITTED = 0x83;
+const IOS_TAG_PASTE_RESULT = 0x92;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -1226,6 +1228,9 @@ export function createDeviceStreamClient(
         if (bytes[0] === 0x90) {
           const reply = decodeControlReply(payload);
           if (Option.isSome(reply)) duoControl.receive(reply.value);
+        } else if (bytes[0] === IOS_TAG_PASTE_RESULT) {
+          const reply = decodeControlReply(payload);
+          if (Option.isSome(reply) && !reply.value.ok) events.onTextLost?.();
         } else if (bytes[0] === IOS_TAG_SCREEN_CONFIG) {
           const config = decodeScreenConfig(payload);
           if (Option.isSome(config)) {
