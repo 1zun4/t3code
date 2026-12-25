@@ -23,6 +23,7 @@ import * as Pause from "../cargo/pause.ts";
 import * as Transcript from "../cargo/Transcript.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
+import { withoutEarlier } from "./commands.ts";
 import { throwawayOf } from "./throwaway.ts";
 import type * as Wire from "./Wire.ts";
 import { Copy } from "./Wire.ts";
@@ -271,6 +272,10 @@ export const take = Effect.fn("contents.take")(function* (
     : null;
   const { label, platform } = yield* environment.getDescriptor;
   const isOwnWork = ({ origin }: { readonly origin: string }) => origin !== "app_owned";
+  const listed = shell?.pendingBackgroundTasks ?? [];
+  const nameOf = ({ description, taskId }: (typeof listed)[number]) => description ?? taskId;
+  const current = new Set((yield* withoutEarlier(threadId, listed)).map(nameOf));
+  const earlier = new Set(listed.map(nameOf).filter((name) => !current.has(name)));
   const copy: Copy = {
     stamp: taking.stamp,
     isWhole: taking.isWhole,
@@ -285,7 +290,7 @@ export const take = Effect.fn("contents.take")(function* (
     messages,
     from: { label, platform: platform.os, cwd },
     stayed: yield* Departure.leftBehind(threadId),
-    stopped: yield* Pause.atWork(threadId, isOwnWork),
+    stopped: (yield* Pause.atWork(threadId, isOwnWork)).filter((name) => !earlier.has(name)),
     subagents: yield* Departure.subagentsOf(threadId, [], isOwnWork),
     waiting: yield* Departure.packMessages(archive, yield* queuedIn(threadId)),
     pullRequests: Departure.pullRequestsOf(thread),

@@ -3,6 +3,7 @@ import {
   AuthSessionId,
   CommandId,
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -28,8 +29,11 @@ import {
   keptOn,
   landedOn,
   letGo,
+  listed,
+  makeCopied,
   makeRunning,
   relayTo,
+  woken,
 } from "./kept.testkit.ts";
 
 it.live("a machine that restarts itself says no goodbye and holds nothing", () =>
@@ -174,6 +178,43 @@ it.live("a parent that goes on there alone is told that its child stayed", () =>
     const note = yield* noteOn(box);
     expect(note).toContain('Your task "Read the logs" did not come along: [Read the logs](');
     expect(note).toContain(`(thread ${child} in environment ${laptop.environmentId})`);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const awaited = (runId: RunId | undefined, description: string) => ({
+  taskId: description,
+  description,
+  kind: "command" as const,
+  awaited: true as const,
+  ...(runId === undefined ? {} : { runId }),
+});
+
+it.live("a finished thread that still lists a command of an earlier request stays", () =>
+  Effect.gen(function* () {
+    const { laptop } = yield* makeCopied();
+    yield* send(laptop, "and the logout?");
+    const { runs } = yield* idle(laptop, threadId);
+    yield* listed(laptop, [awaited(runs[0]?.id, "Deploy the first build")]);
+    yield* laptop.stop;
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread that waits for a command goes on there and hears of no earlier one", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied();
+    yield* send(laptop, "and the logout?");
+    yield* idle(laptop, threadId);
+    const { runs } = yield* woken(laptop, "The first of two checks ended");
+    yield* listed(laptop, [
+      awaited(runs[0]?.id, "Deploy the first build"),
+      awaited(runs[1]?.id, "Wait for the second check"),
+    ]);
+    const { stopped } = yield* copiedTo(box, laptop, (entry) => entry.stopped.length > 0);
+    expect(stopped).toEqual(["Wait for the second check"]);
+    yield* laptop.stop;
+    yield* idle(box, yield* landedOn(box, laptop));
+    expect(yield* noteOn(box)).toContain("The move stopped: Wait for the second check.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

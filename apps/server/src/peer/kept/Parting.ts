@@ -18,8 +18,10 @@ import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import { restartContinuationRun } from "../../orchestration-v2/RestartContinuation.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
+import { withoutEarlier } from "./commands.ts";
 import { remoteTasks, unfinished } from "./family.ts";
 import * as MainServer from "./MainServer.ts";
 import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
@@ -52,6 +54,23 @@ const setHandoff = Effect.fn("Parting.setHandoff")(function* (
   });
 });
 
+const isUnfinished = Effect.fn("Parting.isUnfinished")(function* (threadId: ThreadId) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+  let isLeftOver = false;
+  const providerThreads = yield* Effect.forEach(projection.providerThreads, (thread) =>
+    Effect.gen(function* () {
+      const listed = thread.pendingBackgroundTasks ?? [];
+      const pendingBackgroundTasks = yield* withoutEarlier(threadId, listed);
+      isLeftOver ||= pendingBackgroundTasks.length < listed.length;
+      return { ...thread, pendingBackgroundTasks };
+    }),
+  );
+  if (!isLeftOver) return true;
+  const now = yield* DateTime.now;
+  return restartContinuationRun({ ...projection, providerThreads }, now) !== undefined;
+});
+
 const leaving = Effect.gen(function* () {
   const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -59,7 +78,10 @@ const leaving = Effect.gen(function* () {
   const own = yield* environment.getEnvironmentId;
   const found = new Set<ThreadId>();
   const children = new Map<ThreadId, Wire.Goodbye["children"][number]>();
-  const running = (yield* recovery.continuations).map(({ threadId }) => threadId);
+  const running = yield* Effect.filter(
+    (yield* recovery.continuations).map(({ threadId }) => threadId),
+    (threadId) => isUnfinished(threadId).pipe(Effect.orElseSucceed(() => true)),
+  );
   const waiting = (yield* remoteTasks).flatMap(({ parent }) =>
     parent.archivedAt === null && parent.deletedAt === null && parent.settledOverride !== "settled"
       ? [parent.id]
