@@ -24,7 +24,7 @@ import * as Pause from "../cargo/pause.ts";
 import * as Transcript from "../cargo/Transcript.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
-import { withoutEarlier } from "./commands.ts";
+import { withoutEnded } from "./commands.ts";
 import { throwawayOf } from "./throwaway.ts";
 import type * as Wire from "./Wire.ts";
 import { Copy } from "./Wire.ts";
@@ -381,7 +381,7 @@ export const take = Effect.fn("contents.take")(function* (
       ...(yield* Departure.leftBehind(threadId)),
       ...missing.map(({ error, part }) => `its ${part} (${inGiB(error.bytes)})`),
     ],
-    stopped: yield* Pause.atWork(threadId, isOwnWork, (tasks) => withoutEarlier(threadId, tasks)),
+    stopped: yield* Pause.atWork(threadId, isOwnWork, (tasks) => withoutEnded(threadId, tasks)),
     subagents: yield* Departure.subagentsOf(threadId, [], isOwnWork),
     waiting: yield* Departure.packMessages(archive, queued),
     pullRequests: Departure.pullRequestsOf(thread),

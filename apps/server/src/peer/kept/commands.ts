@@ -1,18 +1,24 @@
 import type { OrchestrationV2PendingBackgroundTask, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 
-const isCommand = ({ kind, runId }: OrchestrationV2PendingBackgroundTask) =>
-  (kind === "command" || kind === "monitor") && runId !== undefined;
+const isCommand = ({ kind }: OrchestrationV2PendingBackgroundTask) =>
+  kind === "command" || kind === "monitor";
 
-export const withoutEarlier = Effect.fn("commands.withoutEarlier")(function* (
+export const withoutEnded = Effect.fn("commands.withoutEnded")(function* (
   threadId: ThreadId,
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
 ) {
   if (!tasks.some(isCommand)) return tasks;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+  const quietSince = runs.findLast(({ startedAt }) => startedAt !== null)?.completedAt;
+  const longAgo = DateTime.subtract(yield* DateTime.now, { hours: 2 });
+  if (quietSince != null && DateTime.isLessThan(quietSince, longAgo)) {
+    return tasks.filter((task) => !isCommand(task));
+  }
   const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
     messageIds: runs.map(({ userMessageId }) => userMessageId),
   });

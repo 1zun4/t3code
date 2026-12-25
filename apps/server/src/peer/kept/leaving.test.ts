@@ -22,6 +22,7 @@ import {
   write,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  aheadBy,
   copiedMachine,
   copiedTo,
   delegate,
@@ -245,6 +246,18 @@ it.live("a finished thread that still lists a command of an earlier request stay
     const { runs } = yield* idle(laptop, threadId);
     yield* listed(laptop, [awaited(runs[0]?.id, "Deploy the first build")]);
     yield* laptop.stop;
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a finished thread that still lists a command of its last request stays after hours", () =>
+  Effect.gen(function* () {
+    let minutes = 0;
+    const { laptop } = yield* makeCopied().pipe(aheadBy(() => minutes));
+    const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    yield* listed(laptop, [awaited(runs[0]?.id, "Follow the build")]);
+    minutes = 121;
+    yield* laptop.stop.pipe(aheadBy(() => minutes));
     expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

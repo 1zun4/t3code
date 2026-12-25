@@ -25,7 +25,7 @@ import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionM
 import { restartContinuationRun } from "../../orchestration-v2/RestartContinuation.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
-import { withoutEarlier } from "./commands.ts";
+import { withoutEnded } from "./commands.ts";
 import { queuedIn } from "./contents.ts";
 import { remoteTasks, unfinished } from "./family.ts";
 import * as MainServer from "./MainServer.ts";
@@ -66,7 +66,7 @@ const isUnfinished = Effect.fn("Parting.isUnfinished")(function* (threadId: Thre
   const providerThreads = yield* Effect.forEach(projection.providerThreads, (thread) =>
     Effect.gen(function* () {
       const listed = thread.pendingBackgroundTasks ?? [];
-      const pendingBackgroundTasks = yield* withoutEarlier(threadId, listed);
+      const pendingBackgroundTasks = yield* withoutEnded(threadId, listed);
       isLeftOver ||= pendingBackgroundTasks.length < listed.length;
       return { ...thread, pendingBackgroundTasks };
     }),
