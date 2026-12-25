@@ -388,18 +388,19 @@ const make = Effect.gen(function* () {
       thread.modelSelection.model !== model
     )
       return null;
-    const isSpent = (account: ServerProvider) =>
-      turnItems.some((item) => {
+    const isSpent = (account: ServerProvider) => {
+      const refusals = turnItems.flatMap((item) => {
         const run = runs.find((candidate) => candidate.id === item.runId);
-        return (
-          item.type === "error" &&
+        return item.type === "error" &&
           item.failure.class === "usage_limit" &&
           Date.parse(item.failure.resetAt ?? "") > now &&
           run?.modelSelection.model === model &&
-          run.providerInstanceId === account.instanceId &&
-          !hasQuotaAgain(account, model, item)
-        );
+          run.providerInstanceId === account.instanceId
+          ? [item]
+          : [];
       });
+      return refusals.length > 2 || refusals.some((item) => !hasQuotaAgain(account, model, item));
+    };
     const pick = Effect.map(
       accountsFor(limited.providerInstanceId, thread.projectId),
       (accounts) => {

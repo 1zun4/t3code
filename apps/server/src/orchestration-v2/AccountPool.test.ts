@@ -705,6 +705,24 @@ describe("an account that refused a run and has quota again", () => {
   );
 });
 
+it.effect("an account whose readings keep proving wrong is left alone until its reset", () =>
+  Effect.gen(function* () {
+    const { accounts, end, startedBy, state, sweep } = yield* limitThreads(1);
+    const returns = Effect.fnUntraced(function* (minutes: number) {
+      yield* TestClock.adjust("10 minutes");
+      state.usedPercent = [20, 100];
+      state.readAt = DateTime.toEpochMillis(yield* DateTime.now);
+      const again = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      yield* end(again, { limitedForHours: 1 - minutes / 60 });
+    });
+    yield* Effect.forEach([10, 20], returns);
+    yield* TestClock.adjust("10 minutes");
+    state.readAt = DateTime.toEpochMillis(yield* DateTime.now);
+    yield* Effect.repeat(sweep, { times: 2 });
+    assert.deepEqual(yield* accounts, [first, first, first]);
+  }),
+);
+
 it.effect.each([
   { name: "was read before the refusal", usedPercent: 40, resetsInHours: 1, readAfter: 0 },
   { name: "is all but used up", usedPercent: 99, resetsInHours: 1, readAfter: 1 },
