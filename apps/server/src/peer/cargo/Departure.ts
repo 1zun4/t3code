@@ -1139,10 +1139,12 @@ const carry = Effect.fn("Departure.carry")(function* (
   const path = yield* Path.Path;
   const { handoff, providerThreads } = moving;
   const thread = yield* Pause.withWatches(moving.thread);
-  if (yield* Pause.isBusy(thread.id)) yield* rehearse(input.cwd, stock.pack);
-  yield* Pause.goQuiet(thread.id);
   const chosen = Cargo.chosenProject(handoff.projectId);
   const ordered = yield* orderFor(thread, chosen, input.cwd, stock.canPack);
+  if (ordered.order.kind === "repository" && (yield* Pause.isBusy(thread.id))) {
+    yield* rehearse(input.cwd, stock.pack);
+  }
+  yield* Pause.goQuiet(thread.id);
   const described = yield* describe(thread, ordered, input, stock.canPack);
   const answer = yield* prepare(handoff.environmentId, input.handoffId, described.order);
   const bundlePath = path.join(input.outDir, "placeholder.bundle");

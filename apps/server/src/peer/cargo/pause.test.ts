@@ -520,6 +520,31 @@ it.live("background work stops before the thread leaves, and the agent is told",
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a No project folder moves by its own rules while a command runs in it", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("lib");
+    const scratch = path.join(root, "laptop", "t3", "scratch");
+    const folder = path.join(scratch, "2026-12-01-tool");
+    yield* clone("lib", path.join(folder, "lib"));
+    yield* git(folder, "init", "--quiet");
+    yield* git(folder, "add", ".");
+    yield* git(folder, "commit", "--quiet", "-m", "first try");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:none", scratch, { title: "No project" })],
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:none", folder);
+    yield* leaveCommand(laptop, "dev server");
+
+    const { there } = yield* move(laptop, box);
+    const landed = path.join(there.thread.worktreePath ?? "", "lib");
+    expect(yield* git(landed, "log", "-1", "--format=%s")).toBe("start");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a delegated task stays while the thread that started it waits", () =>
   Effect.gen(function* () {
     const { holdTurn, started } = yield* heldTurns;
