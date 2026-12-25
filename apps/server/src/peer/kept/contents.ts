@@ -364,10 +364,6 @@ export const take = Effect.fn("contents.take")(function* (
   });
   const { label, platform } = yield* environment.getDescriptor;
   const isOwnWork = ({ origin }: { readonly origin: string }) => origin !== "app_owned";
-  const listed = shell?.pendingBackgroundTasks ?? [];
-  const nameOf = ({ description, taskId }: (typeof listed)[number]) => description ?? taskId;
-  const current = new Set((yield* withoutEarlier(threadId, listed)).map(nameOf));
-  const earlier = new Set(listed.map(nameOf).filter((name) => !current.has(name)));
   const copy: Copy = {
     stamp: isUnfinished ? "" : taking.stamp,
     isWhole: taking.isWhole,
@@ -385,7 +381,7 @@ export const take = Effect.fn("contents.take")(function* (
       ...(yield* Departure.leftBehind(threadId)),
       ...missing.map(({ error, part }) => `its ${part} (${inGiB(error.bytes)})`),
     ],
-    stopped: (yield* Pause.atWork(threadId, isOwnWork)).filter((name) => !earlier.has(name)),
+    stopped: yield* Pause.atWork(threadId, isOwnWork, (tasks) => withoutEarlier(threadId, tasks)),
     subagents: yield* Departure.subagentsOf(threadId, [], isOwnWork),
     waiting: yield* Departure.packMessages(archive, queued),
     pullRequests: Departure.pullRequestsOf(thread),

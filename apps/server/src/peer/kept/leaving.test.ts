@@ -251,14 +251,38 @@ it.live("a finished thread that still lists a command of an earlier request stay
 
 it.live("a thread that waits for a command goes on there and hears of no earlier one", () =>
   Effect.gen(function* () {
-    const { laptop, box } = yield* makeCopied();
+    let isListed = false;
+    let duringCopy: Effect.Effect<void> = Effect.void;
+    const { laptop, box } = yield* makeCopied({
+      laptop: {
+        rhythm: { whileRunning: "1 hour" },
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (id, fields, filter) => {
+            const found = store.getThreadRecords(id, fields, filter);
+            const isCopy = filter?.recentMessageLimit === 2_000;
+            return isCopy
+              ? Effect.andThen(
+                  Effect.suspend(() => duringCopy),
+                  found,
+                )
+              : found;
+          },
+        }),
+      },
+    });
+    duringCopy = Effect.gen(function* () {
+      const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+      if (isListed || runs[2]?.status !== "completed") return;
+      isListed = true;
+      yield* listed(laptop, [
+        awaited(runs[0]?.id, "Deploy the first build"),
+        awaited(runs[1]?.id, "Wait for the second check"),
+      ]);
+    }).pipe(Effect.orDie);
     yield* send(laptop, "and the logout?");
     yield* idle(laptop, threadId);
-    const { runs } = yield* woken(laptop, "The first of two checks ended");
-    yield* listed(laptop, [
-      awaited(runs[0]?.id, "Deploy the first build"),
-      awaited(runs[1]?.id, "Wait for the second check"),
-    ]);
+    yield* woken(laptop, "The first of two checks ended");
     const { stopped } = yield* copiedTo(box, laptop, (entry) => entry.stopped.length > 0);
     expect(stopped).toEqual(["Wait for the second check"]);
     yield* laptop.stop;

@@ -4,6 +4,7 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Subagent,
   type RunId,
   type ThreadId,
@@ -28,15 +29,19 @@ const backgroundTasksOf = Effect.fn("pause.backgroundTasksOf")(function* (thread
   return (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task));
 });
 
-export const atWork = Effect.fn("pause.atWork")(function* (
+type Tasks = ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+
+export const atWork = Effect.fn("pause.atWork")(function* <E = never, R = never>(
   threadId: ThreadId,
   isListed: (subagent: OrchestrationV2Subagent) => boolean = () => true,
+  withoutEnded: (tasks: Tasks) => Effect.Effect<Tasks, E, R> = Effect.succeed,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
   const unlisted = new Set<string>(subagents.flatMap((one) => (isListed(one) ? [] : [one.id])));
+  const tasks = yield* withoutEnded(yield* backgroundTasksOf(threadId));
   return [
-    ...(yield* backgroundTasksOf(threadId)).flatMap(({ description, taskId }) =>
+    ...tasks.flatMap(({ description, taskId }) =>
       unlisted.has(taskId) ? [] : [description ?? taskId],
     ),
     ...subagents
