@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
 
   const sessionsWithWork = Effect.fn("AccountPool.sessionsWithWork")(function* (
     threadId: ThreadId,
-    instanceId: ProviderInstanceId,
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
   ) {
     const { providerSessions, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
       "providerSessions",
@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
     return yield* Effect.filter(
       providerSessions.filter(
         (session) =>
-          session.providerInstanceId === instanceId &&
+          instanceIds.includes(session.providerInstanceId) &&
           session.status !== "stopped" &&
           session.status !== "error",
       ),
@@ -108,6 +108,20 @@ const make = Effect.gen(function* () {
         return false;
       }),
     );
+  });
+
+  const conversationWithWork = Effect.fn("AccountPool.conversationWithWork")(function* (
+    threadId: ThreadId,
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+  ) {
+    const working = yield* sessionsWithWork(threadId, instanceIds);
+    if (working.length === 0) return undefined;
+    const conversation = Orchestrator.conversationProviderThread(
+      yield* orchestrator.getThreadRecords(threadId, ["providerThreads", "runs", "turnItems"], {
+        turnItemTypes: ["user_message"],
+      }),
+    );
+    return working.find((session) => session.id === conversation?.providerSessionId);
   });
 
   const endSession = Effect.fn("AccountPool.endSession")(function* (
@@ -268,18 +282,23 @@ const make = Effect.gen(function* () {
       command.type === "message.dispatch" &&
       command.freshContext === true &&
       command.scheduledTaskId !== undefined;
+    const isRunning = stays !== undefined && records?.runs.some(isActiveRun) === true;
     let instanceId = picked
       ? wanted.instanceId
-      : stays !== undefined && records?.runs.some(isActiveRun)
+      : isRunning
         ? stays
         : (choose(stays) ?? stays ?? wanted.instanceId);
-    if (!picked && stays !== undefined && instanceId !== stays) {
+    if (!picked && !isRunning && stays !== undefined) {
       const threadId = records!.thread.id;
-      const working = yield* sessionsWithWork(threadId, stays);
-      if (working.length > 0 && (command.type !== "message.dispatch" || isUsable(stays)))
-        instanceId = stays;
-      else if (!isSideRun)
-        yield* Effect.forEach(working, (session) => endSession(threadId, session));
+      const working = yield* conversationWithWork(
+        threadId,
+        accounts.map((account) => account.instanceId).filter((id) => id !== instanceId),
+      );
+      if (working !== undefined) {
+        if (command.type !== "message.dispatch" || isUsable(working.providerInstanceId))
+          instanceId = working.providerInstanceId;
+        else if (!isSideRun) yield* endSession(threadId, working);
+      }
     }
     const modelSelection = { ...wanted, instanceId };
     const own = { ...wanted, instanceId: stays ?? wanted.instanceId };
@@ -397,7 +416,7 @@ const make = Effect.gen(function* () {
     if (target === undefined || (yield* orchestrator.hasUnsettledCheckpointCapture(limited.id)))
       return null;
     if (target.instanceId !== limited.providerInstanceId) {
-      const working = yield* sessionsWithWork(limited.id, limited.providerInstanceId);
+      const working = yield* sessionsWithWork(limited.id, [limited.providerInstanceId]);
       yield* Effect.forEach(working, (session) => endSession(limited.id, session));
     }
     const id = `${MOVE_ID}${latestRunId}:${Math.floor(now / 60_000)}`;

@@ -782,6 +782,42 @@ describe("a session that still works in the background", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "keeps its account", usedPercent: [20, 10], instanceId: first },
+    { name: "is ended", usedPercent: [100, 10], instanceId: second },
+  ])(
+    "$name by the message after a scheduled run on the other account",
+    ({ instanceId, usedPercent }) =>
+      Effect.gen(function* () {
+        const { accounts, end, orchestrator, send, startedBy, state, threadId } =
+          yield* startWorking(true);
+        state.usedPercent = [100, 10];
+        const report = yield* startedBy(
+          send(threadId, "Write the report", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("report"),
+          }),
+        );
+        yield* end(report);
+        const { modelSelection } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        state.usedPercent = usedPercent;
+        const { turn } = yield* startedBy(send(threadId, "Is it done?", { modelSelection }));
+        assert.deepEqual(yield* accounts(threadId), [first, second, instanceId]);
+        assert.equal(endedWork.test(turn.message.text), instanceId === second);
+      }),
+  );
+
+  it.effect("does not call its thread back from the account a person picked", () =>
+    Effect.gen(function* () {
+      const { accounts, end, orchestrator, send, startedBy, threadId } = yield* startWorking(false);
+      const picked = { instanceId: second, model, accountChosen: true };
+      yield* end(yield* startedBy(send(threadId, "Write the report", { modelSelection: picked })));
+      const { modelSelection } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      yield* startedBy(send(threadId, "Shorten it", { modelSelection }));
+      assert.deepEqual(yield* accounts(threadId), [first, second, second]);
+    }),
+  );
+
   it.effect("moves with its thread when the run hits the limit", () =>
     Effect.gen(function* () {
       const { accounts, create, end, send, startedBy, sweep, turns } = yield* startPool({
