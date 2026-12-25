@@ -469,11 +469,13 @@ const startPool = Effect.fnUntraced(function* (options?: {
         assert.equal(thread.modelSelection.instanceId, instanceIds.at(-1));
         return instanceIds;
       });
-    const startNext = Effect.fnUntraced(function* (turn: McpToolkitSupport.ScriptedStartedTurn) {
+    const startNext = Effect.fnUntraced(function* (...ended: Parameters<typeof end>) {
       const dequeued = yield* watch(
         (event) => event.type === "run.updated" && event.payload.status === "starting",
       );
-      return yield* startedBy(end(turn).pipe(Effect.andThen(Fiber.join(dequeued)), Effect.scoped));
+      return yield* startedBy(
+        end(...ended).pipe(Effect.andThen(Fiber.join(dequeued)), Effect.scoped),
+      );
     });
     return {
       accounts,
@@ -726,7 +728,7 @@ it.effect.each([
   { name: "by hand", picksAccount: true },
 ])("what waits for its turn goes with a thread that changes accounts $name", ({ picksAccount }) =>
   Effect.gen(function* () {
-    const { create, end, orchestrator, send, startedBy, startNext, state, sweep } =
+    const { create, end, eventSink, orchestrator, send, startedBy, startNext, state, sweep } =
       yield* startPool({ sharesSessions: true });
     const threadId = yield* create("thread:queue");
     const refactor = yield* startedBy(send(threadId, "Refactor the parser"));
@@ -743,7 +745,23 @@ it.effect.each([
       modelSelection: { instanceId: first, model, options },
     });
     state.usedPercent = [100, 10];
-    yield* end(refactor, { limitedForHours: 1 });
+    if (picksAccount) {
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const occurredAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: runs.slice(1).map((run) => ({
+          id: EventId.make(`event:held:${run.id}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt,
+          payload: { ...run, queueHeld: true },
+        })),
+      });
+      yield* end(refactor, { limitedForHours: 1 });
+    } else {
+      yield* end(yield* startNext(refactor, { limitedForHours: 1 }));
+    }
     const modelSelection = { instanceId: second, model, accountChosen: true };
     const moved = yield* picksAccount
       ? startedBy(send(threadId, "Go on", { modelSelection }))
@@ -1205,7 +1223,7 @@ it.effect.each([
 );
 
 describe("a background command that ends after the limit", () => {
-  const wakeLimited = Effect.fnUntraced(function* (...reports: ReadonlyArray<Reported>) {
+  const limitThread = Effect.gen(function* () {
     const pool = yield* startPool({ sharesSessions: true });
     pool.state.usedPercent = [100, 100];
     const threadId = yield* pool.create("thread:waiting");
@@ -1213,20 +1231,19 @@ describe("a background command that ends after the limit", () => {
       limitedForHours: 1,
     });
     yield* pool.sweep;
-    const wake = yield* pool.startedBy(
-      pool.send(threadId, "Build finished", {
-        notification: {
-          source: { kind: "command" },
-          outcome: "completed",
-          summary: "Build finished",
-        },
+    const report = (summary: string) =>
+      pool.send(threadId, summary, {
+        notification: { source: { kind: "command" }, outcome: "completed", summary },
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "provider",
-      }),
-    );
-    yield* pool.end(wake, { reports });
-    return { ...pool, threadId };
+      });
+    return { ...pool, report, threadId };
+  });
+  const wakeLimited = Effect.fnUntraced(function* (...reports: ReadonlyArray<Reported>) {
+    const pool = yield* limitThread;
+    yield* pool.end(yield* pool.startedBy(pool.report("Build finished")), { reports });
+    return pool;
   });
 
   it.effect.each<{ readonly name: string; readonly reports: ReadonlyArray<Reported> }>([
@@ -1249,6 +1266,24 @@ describe("a background command that ends after the limit", () => {
       state.usedPercent = [100, 10];
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts(threadId), [first, first, second]);
+    }),
+  );
+
+  it.effect("does not keep the next one waiting", () =>
+    Effect.gen(function* () {
+      const { accounts, end, orchestrator, report, startedBy, startNext, state, sweep, threadId } =
+        yield* limitThread;
+      const wake = yield* startedBy(report("Build finished"));
+      yield* report("Tests finished");
+      yield* end(yield* startNext(wake));
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        ["failed", "cancelled", "cancelled"],
+      );
+      state.usedPercent = [100, 10];
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts(threadId), [first, first, first, second]);
     }),
   );
 

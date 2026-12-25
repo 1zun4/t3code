@@ -2946,8 +2946,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
+      const limitedRun =
+        queuedMessage !== undefined && isBufferedProviderNotification(queuedMessage)
+          ? usageLimitBlockedRun(projection.runs, projection.turnItems, null)
+          : null;
       // A limited provider would fail and consume every waiting message.
       if (
+        limitedRun === null &&
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
@@ -2984,6 +2989,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRun.providerInstanceId,
       );
       const providerFailed =
+        limitedRun === null &&
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
@@ -3505,6 +3511,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
+        ...(limitedRun === null ? {} : { usageLimitContinuationOfRunId: limitedRun.id }),
         ...wakeWorkStartedAt(
           projection,
           {
