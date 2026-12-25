@@ -246,25 +246,36 @@ it.live("a machine that crashed waits in a thread that a person continued elsewh
 );
 
 it.live.each([
-  { what: "a machine that slept stops", said: "Half of it is done." },
-  { what: "and so does one with no news", said: null },
-])("$what", ({ said }) =>
+  { what: "a machine that slept stops", said: "Half of it is done.", isGreeting: false },
+  { what: "and so does one with no news", said: null, isGreeting: false },
+  { what: "and one that fell asleep while it greeted", said: null, isGreeting: true },
+])("$what", ({ isGreeting, said }) =>
   Effect.gen(function* () {
     let isCut = false;
+    let isDozing = false;
     let slept = 0;
     const { laptop, box } = yield* makeRunning({
       laptop: {
         rhythm: { whileRunning: "1 hour" },
         onRequest: ({ url }) =>
-          isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void,
+          Effect.suspend(() => {
+            if (isDozing && url.endsWith("/hello")) {
+              isDozing = isCut = false;
+              slept = 10;
+            }
+            return isCut && url.includes("/peer/kept/") ? Effect.die("no network") : Effect.void;
+          }),
       },
       box: { pauses: { beforeWaking: "1 minute", untilAway: "1 second" } },
     }).pipe(aheadBy(() => slept));
     if (said !== null) yield* answered(laptop, said);
     isCut = true;
     yield* wentOnThere(box, laptop);
-    slept = 10;
-    isCut = false;
+    if (isGreeting) isDozing = true;
+    else {
+      slept = 10;
+      isCut = false;
+    }
     const here = yield* until(
       laptop,
       threadId,
