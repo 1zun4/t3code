@@ -28,8 +28,16 @@ class PairingLinkTest {
 
     @Test
     fun `refuses what no trusted web activity can open`() {
-        for (text in listOf("", "http://192.168.1.5:3773/pair#token=ABC", "code.example.com:99999", "https://", "t3code://pair")) {
-            assertNull(pairingLink(text), text)
-        }
+        val links = listOf(
+            "",
+            "http://192.168.1.5:3773/pair#token=ABC",
+            "code.example.com:99999",
+            "https://",
+            "t3code://pair",
+            "mailto:a@example.com",
+            "https://code.example.com@example.com/pair#token=ABC",
+            "https://app.example.com/pair?host=https%3A%2F%2Fme%40code.example.com#token=ABC",
+        )
+        for (link in links) assertNull(pairingLink(link), link)
     }
 }

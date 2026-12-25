@@ -21,7 +21,8 @@ internal fun pairingLink(text: String): PairingLink? {
         val server = pairingLink(host)?.server ?: return null
         return PairingLink(server, "$server/pair#${uri.rawFragment.orEmpty()}")
     }
-    if (!uri.scheme.equals("https", ignoreCase = true) || uri.host == null || uri.port > 65_535) return null
+    if (!uri.scheme.equals("https", ignoreCase = true) || uri.host == null) return null
+    if (uri.rawUserInfo != null || uri.port > 65_535) return null
     val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
     val server = "https://${uri.host.lowercase()}$port"
     return PairingLink(server, server + uri.toString().substringAfter("//${uri.rawAuthority}"))

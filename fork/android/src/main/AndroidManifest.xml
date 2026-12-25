@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -79,6 +80,7 @@
 
         <activity
             android:name=".ServerActivity"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
@@ -97,9 +99,18 @@
         </activity>
 
         <activity
-            android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"
+            android:name=".PermissionActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"
+            android:exported="false"
+            android:targetActivity=".PermissionActivity" />
+
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ShortcutTrampolineActivity"
+            tools:node="remove" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
