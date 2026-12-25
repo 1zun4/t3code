@@ -1,4 +1,5 @@
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -114,6 +115,15 @@ export function hasQuotaAgain(
     return refused.length > 0 && refused.every((window) => window.usedPercent < 98);
   });
 }
+
+export const sleepsUntilReset = (
+  { limitRecovery, snoozedUntil }: Pick<OrchestrationV2AppThread, "limitRecovery" | "snoozedUntil">,
+  { snoozeLimitedThreads }: Settings,
+): boolean =>
+  snoozeLimitedThreads &&
+  limitRecovery?.snooze === true &&
+  snoozedUntil != null &&
+  DateTime.toEpochMillis(snoozedUntil) === Date.parse(limitRecovery.resetAt);
 
 export const MOVE_GRACE = Duration.seconds(30);
 

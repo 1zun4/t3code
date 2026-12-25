@@ -26,6 +26,7 @@ import {
   type DispatchCommand,
   hasQuotaAgain,
   OwnAccountCommand,
+  sleepsUntilReset,
 } from "./AccountPlacement.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as EventSink from "./EventSink.ts";
@@ -47,6 +48,7 @@ interface Placement {
   readonly command: DispatchCommand;
   readonly ownAccount?: DispatchCommand;
   readonly left?: ProviderInstanceId;
+  readonly wakes?: boolean;
 }
 
 type LimitedThread = Effect.Success<
@@ -262,21 +264,21 @@ const make = Effect.gen(function* () {
       wanted.instanceId,
       command.type === "thread.create" ? command.projectId : (records?.thread.projectId ?? null),
     );
-    if (accounts.length < 2) return { command };
-    const current =
-      command.type === "delegated_task.request" ? undefined : records?.thread.modelSelection;
-    const stays = accounts.some((account) => account.instanceId === current?.instanceId)
-      ? current?.instanceId
-      : undefined;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const choose = (preferred?: ProviderInstanceId) =>
-      chooseAccount(accounts, wanted.model, now, preferred);
     const isUsable = (instanceId: ProviderInstanceId) =>
       chooseAccount(
         accounts.filter((account) => account.instanceId === instanceId),
         wanted.model,
         now,
       ) !== undefined;
+    if (accounts.length < 2) return { command, isOpen: isUsable(wanted.instanceId) };
+    const current =
+      command.type === "delegated_task.request" ? undefined : records?.thread.modelSelection;
+    const stays = accounts.some((account) => account.instanceId === current?.instanceId)
+      ? current?.instanceId
+      : undefined;
+    const choose = (preferred?: ProviderInstanceId) =>
+      chooseAccount(accounts, wanted.model, now, preferred);
     const picked = accountChosen === true && isUsable(wanted.instanceId);
     const isSideRun =
       command.type === "message.dispatch" &&
@@ -302,6 +304,7 @@ const make = Effect.gen(function* () {
     }
     const modelSelection = { ...wanted, instanceId };
     const own = { ...wanted, instanceId: stays ?? wanted.instanceId };
+    const isOpen = isUsable(instanceId);
     if (
       command.type === "message.dispatch" &&
       current !== undefined &&
@@ -311,10 +314,11 @@ const make = Effect.gen(function* () {
       )
     ) {
       const { modelSelection: _, ...follows } = command;
-      return { command: follows };
+      return { command: follows, isOpen };
     }
     return {
       command: { ...command, modelSelection },
+      isOpen,
       ...(picked || own.instanceId === instanceId
         ? {}
         : { ownAccount: { ...command, modelSelection: own } }),
@@ -333,9 +337,12 @@ const make = Effect.gen(function* () {
       request.idleCompaction === "beforeCacheExpires"
     )
       return yield* place(request);
-    const { modelSelection } = (yield* orchestrator.getThreadRecords(request.threadId, [])).thread;
-    const placed = yield* place({ ...request, modelSelection });
-    return "ownAccount" in placed ? { ...placed, ownAccount: request } : { command: request };
+    const { thread } = yield* orchestrator.getThreadRecords(request.threadId, []);
+    const placed = yield* place({ ...request, modelSelection: thread.modelSelection });
+    const wakes = placed.isOpen === true && sleepsUntilReset(thread, yield* settings.getSettings);
+    return "ownAccount" in placed
+      ? { ...placed, ownAccount: request, wakes }
+      : { command: request, wakes };
   });
 
   const moveLimited = Effect.fn("AccountPool.moveLimited")(function* (limited: LimitedThread) {
@@ -347,18 +354,12 @@ const make = Effect.gen(function* () {
       recovery.resetAt !== limited.usageLimitResetAt
     )
       return null;
-    const { snoozeLimitedThreads } = yield* settings.getSettings;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const reset = Date.parse(recovery.resetAt);
     if (
-      reset <= now ||
+      Date.parse(recovery.resetAt) <= now ||
       (snoozedUntil != null &&
         DateTime.toEpochMillis(snoozedUntil) > now &&
-        !(
-          snoozeLimitedThreads &&
-          recovery.snooze &&
-          DateTime.toEpochMillis(snoozedUntil) === reset
-        ))
+        !sleepsUntilReset(limited, yield* settings.getSettings))
     )
       return null;
     const model = limited.latestRunModel;
@@ -455,9 +456,25 @@ const make = Effect.gen(function* () {
             Effect.as({ command: request }),
           ),
         ),
-        Effect.flatMap(({ command, left, ownAccount }: Placement) =>
+        Effect.flatMap(({ command, left, ownAccount, wakes }: Placement) =>
           orchestrator.dispatch(command).pipe(
             Effect.provideService(OwnAccountCommand, ownAccount),
+            Effect.tap(() =>
+              command.type === "message.dispatch" && wakes === true
+                ? orchestrator
+                    .dispatch({
+                      type: "thread.unsnooze",
+                      commandId: CommandId.make(`${MOVE_ID}wake:${command.commandId}`),
+                      threadId: command.threadId,
+                      reason: "user",
+                    })
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("Could not wake a thread that goes on", cause),
+                      ),
+                    )
+                : Effect.void,
+            ),
             Effect.tap(() =>
               command.type === "message.dispatch" && left !== undefined
                 ? moveQueue(command.threadId, left).pipe(

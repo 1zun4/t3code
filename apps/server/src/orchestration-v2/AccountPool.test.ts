@@ -121,7 +121,9 @@ describe("chooseAccount", () => {
 
 const startPool = Effect.fnUntraced(function* (options?: {
   readonly sharesSessions?: boolean;
+  readonly signedIn?: ReadonlyArray<ProviderInstanceId>;
   readonly adapters?: ReadonlyArray<ProviderInstanceId>;
+  readonly snoozeLimitedThreads?: boolean;
 }) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cwd = yield* checkpointWorkspace("account-pool");
@@ -158,7 +160,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
       ...mock,
       getProviders: Effect.sync(() =>
-        [first, second].map((instanceId, index) =>
+        (options?.signedIn ?? [first, second]).map((instanceId, index) =>
           account(
             instanceId,
             [
@@ -201,6 +203,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
     },
     settings: {
       autoResumeLimitedThreads: true,
+      snoozeLimitedThreads: options?.snoozeLimitedThreads ?? false,
       providerInstances: {
         [first]: { driver, enabled: true },
         [second]: { driver, enabled: true },
@@ -669,6 +672,47 @@ it.effect.each([
     assert.equal(turn.message.text, "Now the tests");
     assert.deepEqual(turn.modelSelection, { instanceId: second, model, options });
   }),
+);
+
+it.effect.each([
+  { name: "another account", usedPercent: [100, 10], instanceId: second },
+  { name: "its own account again", usedPercent: [5, 100], instanceId: first },
+  { name: "its only account again", usedPercent: [5], instanceId: first, signedIn: [first] },
+])(
+  "a thread asleep until its reset wakes up when a notice takes it to $name",
+  ({ instanceId, signedIn, usedPercent }) =>
+    Effect.gen(function* () {
+      const { accounts, create, end, orchestrator, send, startedBy, state, sweep } =
+        yield* startPool({
+          sharesSessions: true,
+          snoozeLimitedThreads: true,
+          ...(signedIn === undefined ? {} : { signedIn }),
+        });
+      state.usedPercent = [100, 100];
+      const threadId = yield* create("thread:asleep");
+      const isAsleep = Effect.map(
+        orchestrator.getThreadProjection(threadId),
+        ({ thread }) => thread.snoozedUntil != null,
+      );
+      const notice = (text: string) =>
+        send(threadId, text, {
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+      yield* end(yield* startedBy(send(threadId, "Refactor the parser")), { limitedForHours: 80 });
+      yield* sweep;
+      assert.isTrue(yield* isAsleep);
+      const refused = yield* startedBy(notice("Checks are running"));
+      assert.isTrue(yield* isAsleep);
+      yield* end(refused, { limitedForHours: 80 });
+      yield* sweep;
+      state.usedPercent = usedPercent;
+      yield* startedBy(notice("Checks are green"));
+      assert.deepEqual(yield* accounts(threadId), [first, first, instanceId]);
+      assert.isFalse(yield* isAsleep);
+    }),
 );
 
 describe("an account that refused a run and has quota again", () => {
