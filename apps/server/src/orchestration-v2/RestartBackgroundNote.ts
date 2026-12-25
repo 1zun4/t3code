@@ -779,6 +779,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
+      !cancelledBeforeStart(candidate) &&
       (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||

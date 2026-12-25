@@ -1076,6 +1076,84 @@ describe("a session that still works in the background", () => {
   );
 });
 
+it.effect.each([
+  { name: "before the next one ends", ended: 0 },
+  { name: "after the others have ended", ended: 3 },
+])("a thread whose workflows end at the weekly limit moves once $name", ({ ended }) =>
+  Effect.gen(function* () {
+    const { create, end, orchestrator, send, startedBy, state, sweep, turns } = yield* startPool({
+      sharesSessions: true,
+      snoozeLimitedThreads: true,
+    });
+    const paused = (time: string): Reported => ({
+      type: "system_notice",
+      status: "completed",
+      message: `Claude usage limit reached. This turn is paused until the 7-day limit resets in ${time}.`,
+    });
+    const later = [
+      { title: "Fix the releases", after: "28 seconds", reports: [] },
+      { title: "Fix the moves", after: "15 seconds", reports: [paused("132h")] },
+      { title: "Join both halves", after: "164 seconds", reports: [paused("131h 57m")] },
+    ] as const;
+    const workflows = ["Build the app", ...later.map(({ title }) => title)];
+    const wake = (title: string) =>
+      startedBy(
+        send(threadId, `Dynamic workflow "${title}" completed`, {
+          notification: {
+            source: {
+              kind: "subagent",
+              childThreadId: ThreadId.make(`thread:subagent:${title}`),
+            },
+            outcome: "completed",
+            summary: `Subagent "${title}" finished`,
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "provider",
+        }),
+      );
+    const threadId = yield* create("thread:workflows");
+    yield* end(yield* startedBy(send(threadId, "Start the workflows")), {
+      leaves: "Watch the builds",
+      reports: workflows.map(subagent),
+    });
+
+    state.usedPercent = [100, 4];
+    yield* end(yield* wake("Build the app"), {
+      limitedForHours: 132,
+      reports: [
+        paused("132h 1m"),
+        says("You've hit your weekly limit · resets Dec 30, 10pm (UTC)"),
+      ],
+    });
+    yield* sweep;
+    const limited = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(limited.thread.limitRecovery?.runId, limited.runs[1]!.id);
+    assert.isTrue(limited.thread.limitRecovery?.autoResume);
+    assert.isTrue(limited.thread.limitRecovery?.snooze);
+    for (const { after, reports, title } of later.slice(0, ended)) {
+      yield* TestClock.adjust(after);
+      yield* end(yield* wake(title), { reports });
+    }
+
+    yield* Effect.repeat(sweep, { times: 2 });
+    const { runs, thread } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((run) => `${run.status} on ${run.providerInstanceId}`),
+      [
+        `completed on ${first}`,
+        `failed on ${first}`,
+        ...Array.from({ length: ended }, () => `cancelled on ${first}`),
+        `running on ${second}`,
+      ],
+    );
+    assert.isNull(thread.snoozedUntil);
+    const { text } = turns.at(-1)!.turn.message;
+    assert.include(text, "Continue where you left off.");
+    for (const title of workflows) assert.include(text, `- subagent: ${title}`);
+  }),
+);
+
 describe("a background command that ends after the limit", () => {
   const wakeLimited = Effect.fnUntraced(function* (...reports: ReadonlyArray<Reported>) {
     const pool = yield* startPool({ sharesSessions: true });
