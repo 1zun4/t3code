@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: write
       contents: write
     outputs:
       version: ${{ steps.tag.outputs.version }}
@@ -32,6 +33,13 @@ jobs:
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ steps.connect.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
       T3CODE_RELAY_URL: ${{ steps.connect.outputs.T3CODE_RELAY_URL }}
     steps:
+      - name: Delete the files of earlier attempts, which carry another version
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id' |
+            xargs -rI{} gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/{}"
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -185,7 +193,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{desktop,cli,android}-*"
+          pattern: "{desktop-{linux,win},cli,android}-*"
           merge-multiple: true
           path: assets
       - id: release
