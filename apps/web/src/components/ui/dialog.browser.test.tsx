@@ -118,12 +118,15 @@ describe("Android's Back", () => {
   });
 
   it.each([
-    ["asks a dialog that stays open every time", "Android", 2],
-    ["means nothing to a dialog in a desktop browser", "Linux", 0],
-  ])("%s", async (_name, system, requests) => {
+    ["asks a dialog that stays open every time", "Android", "Linux armv81", 2],
+    ["asks it as often in desktop site mode", "X11; CrOS x86_64 14541.0.0", "Linux armv81", 2],
+    ["means nothing to a dialog in a desktop browser", "Linux", "Linux x86_64", 0],
+  ])("%s", async (_name, system, platform, requests) => {
     using _browser = vi
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue(`Mozilla/5.0 (${system})`);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    using _touch = vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(5);
     const onOpenChange = vi.fn();
     await using _screen = await render(
       <Dialog open onOpenChange={onOpenChange}>
