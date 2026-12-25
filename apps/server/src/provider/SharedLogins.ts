@@ -199,6 +199,7 @@ const make = Effect.gen(function* () {
           const id = file.instance.instanceId;
           const login = owned.get(id);
           const local = yield* read(file);
+          if (local === undefined) yield* remember(file, true);
           if (login === undefined || local === undefined) return;
           const next = nextStep(file.format, login, local, signedIn.has(file.path));
           if (local) yield* remember(file, next !== "forget");

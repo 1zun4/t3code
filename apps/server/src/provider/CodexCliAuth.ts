@@ -35,6 +35,7 @@ type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 /**
  * Sign-in for a Codex instance that uses the user's own Codex CLI login. Each flow starts its own
  * short-lived `codex app-server` and drives `account/login/*`, so the CLI keeps owning auth.json.
+ * Signing out of a login that another machine lends only deletes the file here.
  */
 export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
