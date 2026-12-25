@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -27,6 +29,7 @@ import {
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { type Login, loginFormats, nextStep } from "./loginFormats.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as SharedLogins from "./SharedLogins.ts";
 import * as ProviderRegistryMock from "./testUtils/providerRegistryMock.ts";
 
@@ -50,7 +53,7 @@ const machine = Effect.fn(function* (name: string) {
   const path = yield* Path.Path;
   const account = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
     const home = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: `t3-shared-logins-${name}-`,
+      prefix: `t3-shared-logins-${name}-${instanceId}-`,
     });
     const file = path.join(home, ".credentials.json");
     const read = fileSystem.readFileString(file).pipe(
@@ -112,13 +115,16 @@ const machine = Effect.fn(function* (name: string) {
   return { ...first, second, services };
 });
 
-const serveOwner = Effect.gen(function* () {
+const serveOwner = Effect.fn(function* (
+  overrides: Layer.Layer<never> | Layer.Layer<FileSystem.FileSystem> = Layer.empty,
+) {
   const here = yield* machine("owner");
   const linking = yield* layerLinkingEnvironment(owner).pipe(Layer.build);
   const peer = yield* servePeer(
     owner,
     Layer.empty,
     SharedLogins.layer.pipe(
+      Layer.provide(overrides),
       Layer.provide(here.services),
       Layer.provide(Layer.succeed(PeerLinks.PeerLinks, Context.get(linking, PeerLinks.PeerLinks))),
       Layer.provide(FetchHttpClient.layer),
@@ -155,7 +161,7 @@ const layerTest = Layer.mergeAll(
 describe("shared logins", () => {
   it.live("one sign-in serves every machine, and only the owner can renew it", () =>
     Effect.gen(function* () {
-      const box = yield* serveOwner;
+      const box = yield* serveOwner();
       const pc = yield* startLaptop;
       yield* box.signIn(claudeLogin("first", 100, "refresh-1"));
       yield* linkTo(pc.links, box.peer, "full-access");
@@ -183,7 +189,7 @@ describe("shared logins", () => {
     "a sign-out holds on its machine, also over a restart, until someone signs in there",
     () =>
       Effect.gen(function* () {
-        const box = yield* serveOwner;
+        const box = yield* serveOwner();
         const pc = yield* startLaptop;
         const pass = Effect.forEach(
           ["one", "two"],
@@ -219,9 +225,52 @@ describe("shared logins", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("an ended login is renewed for as long as it can be, less and less often", () =>
+    Effect.gen(function* () {
+      const hour = 3_600_000;
+      let login = { ...claudeLogin("ended", 100, "refresh"), expiresAt: hour };
+      let minutes: Array<number> = [];
+      const layerRegistry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (registry) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...registry,
+            refreshUsageLimits: () =>
+              Effect.map(Clock.currentTimeMillis, (now) => {
+                minutes.push((now - login.expiresAt) / 60_000);
+              }),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+      const layerFiles = FileSystem.layerNoop({
+        readFileString: (path) =>
+          path.endsWith("main-server")
+            ? Effect.succeed(owner.environmentId)
+            : path.includes(`-${claudeAgent}-`)
+              ? encode({ claudeAiOauth: login }).pipe(Effect.orDie)
+              : Effect.succeed("{}"),
+      });
+      yield* serveOwner(Layer.merge(layerFiles, layerRegistry));
+      yield* TestClock.adjust("2 days");
+      expect(minutes.at(-1)).toBeGreaterThan(40 * 60);
+      expect(minutes.slice(0, 14)).toEqual([-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(minutes.length).toBeLessThan(100);
+
+      login = { ...claudeLogin("next", 200, "refresh"), expiresAt: 49 * hour };
+      minutes = [];
+      yield* TestClock.adjust("1 hour");
+      expect(minutes).toEqual([-3, -2, -1, 0]);
+
+      login = { ...claudeLogin("lent", 200), expiresAt: 49 * hour };
+      minutes = [];
+      yield* TestClock.adjust("1 day");
+      expect(minutes).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.live("only a full-access link gets a login", () =>
     Effect.gen(function* () {
-      const box = yield* serveOwner;
+      const box = yield* serveOwner();
       const pc = yield* startLaptop;
       yield* box.signIn(claudeLogin("first", 100, "refresh-1"));
       const link = yield* linkTo(pc.links, box.peer, "auto");

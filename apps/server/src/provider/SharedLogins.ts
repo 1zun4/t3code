@@ -136,14 +136,18 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const nextTry = new Map<string, number>();
   const renew = files.pipe(
     Effect.flatMap(
       Effect.forEach(
         Effect.fnUntraced(function* (file) {
           const login = yield* read(file);
-          if (!login) return;
-          const left = file.format.expiresAt(login) - (yield* Clock.currentTimeMillis);
-          if (left < 4 * 60_000 && left > -10 * 60_000) {
+          if (!login || !file.format.renewable(login)) return;
+          const now = yield* Clock.currentTimeMillis;
+          const late = now - file.format.expiresAt(login);
+          if (late <= -4 * 60_000) nextTry.delete(file.path);
+          else if (now >= (nextTry.get(file.path) ?? 0)) {
+            nextTry.set(file.path, now + late / 10);
             yield* providers.refreshUsageLimits(file.instance.instanceId, { fresh: true });
           }
         }),
