@@ -54,6 +54,7 @@ const account = (
   windows: ReadonlyArray<{ usedPercent: number; resetsInHours: number; id?: string }>,
   now: number,
   models: ReadonlyArray<string> = [model],
+  readAt = now,
 ): ServerProvider => ({
   instanceId,
   driver,
@@ -67,7 +68,7 @@ const account = (
   slashCommands: [],
   skills: [],
   usageLimits: {
-    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(readAt)),
     windows: windows.map(({ usedPercent, resetsInHours, id = "seven_day" }) => ({
       id,
       kind: id === "five_hour" ? ("session" as const) : ("weekly" as const),
@@ -124,7 +125,12 @@ const startPool = Effect.fnUntraced(function* (options?: {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cwd = yield* checkpointWorkspace("account-pool");
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
-  const state = { usedPercent: [40, 10], resetsInHours: [1, 90], worksInBackground: false };
+  const state = {
+    usedPercent: [40, 10],
+    resetsInHours: [1, 90],
+    readAt: now,
+    worksInBackground: false,
+  };
   const adapters = (options?.adapters ?? [first, second]).map((instanceId) => {
     const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
       instanceId,
@@ -161,6 +167,8 @@ const startPool = Effect.fnUntraced(function* (options?: {
               },
             ],
             now,
+            [model],
+            state.readAt,
           ),
         ),
       ),
@@ -560,6 +568,57 @@ it.effect.each([
     assert.deepEqual(yield* limited.moves, []);
     assert.deepEqual(yield* limited.accounts, [first]);
   }),
+);
+
+describe("an account that refused a run and has quota again", () => {
+  const readAgain = Effect.fnUntraced(function* (
+    state: LimitedThreads["state"],
+    usedPercent: Array<number>,
+  ) {
+    yield* TestClock.adjust("10 minutes");
+    state.usedPercent = usedPercent;
+    state.readAt = DateTime.toEpochMillis(yield* DateTime.now);
+  });
+
+  it.effect("takes its own thread back", () =>
+    Effect.gen(function* () {
+      const { accounts, state, sweep } = yield* limitThreads(1);
+      state.usedPercent = [100, 100];
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts, [first]);
+      yield* readAgain(state, [20, 100]);
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts, [first, first]);
+    }),
+  );
+
+  it.effect("takes a thread back from the account it went on with", () =>
+    Effect.gen(function* () {
+      const { accounts, end, startedBy, state, sweep } = yield* limitThreads(1);
+      const moved = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      yield* readAgain(state, [20, 100]);
+      yield* end(moved, { limitedForHours: 90 });
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts, [first, second, first]);
+    }),
+  );
+});
+
+it.effect.each([
+  { name: "was read before the refusal", usedPercent: 40, resetsInHours: 1, readAfter: 0 },
+  { name: "is all but used up", usedPercent: 99, resetsInHours: 1, readAfter: 1 },
+  { name: "is another limit's", usedPercent: 40, resetsInHours: 5, readAfter: 1 },
+])(
+  "an account that refused a run stays out while its reading $name",
+  ({ readAfter, resetsInHours, usedPercent }) =>
+    Effect.gen(function* () {
+      const { moves, state, sweep } = yield* limitThreads(1);
+      state.usedPercent = [usedPercent, 100];
+      state.resetsInHours = [resetsInHours, 90];
+      state.readAt += readAfter;
+      yield* sweep;
+      assert.deepEqual(yield* moves, []);
+    }),
 );
 
 describe("a session that still works in the background", () => {

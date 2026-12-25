@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ProviderSession,
   type ProjectId,
   type ProviderInstanceId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -19,7 +20,12 @@ import * as Option from "effect/Option";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { accountsOf, type DispatchCommand, OwnAccountCommand } from "./AccountPlacement.ts";
+import {
+  accountsOf,
+  type DispatchCommand,
+  hasQuotaAgain,
+  OwnAccountCommand,
+} from "./AccountPlacement.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -268,10 +274,10 @@ const make = Effect.gen(function* () {
     )
       return null;
     const model = limited.latestRunModel;
-    const others = (yield* accountsFor(limited.providerInstanceId, null)).filter(
-      (account) => account.instanceId !== limited.providerInstanceId,
-    );
-    if (chooseAccount(others, model, now) === undefined) return null;
+    if (
+      chooseAccount(yield* accountsFor(limited.providerInstanceId, null), model, now) === undefined
+    )
+      return null;
     const { messages, runs, thread, turnItems } = yield* orchestrator.getThreadRecords(
       limited.id,
       ["messages", "runs", "turnItems"],
@@ -294,27 +300,25 @@ const make = Effect.gen(function* () {
       thread.modelSelection.model !== model
     )
       return null;
-    const spent = new Set(
-      turnItems.flatMap((item) => {
+    const isSpent = (account: ServerProvider) =>
+      turnItems.some((item) => {
         const run = runs.find((candidate) => candidate.id === item.runId);
-        return item.type === "error" &&
+        return (
+          item.type === "error" &&
           item.failure.class === "usage_limit" &&
           Date.parse(item.failure.resetAt ?? "") > now &&
-          run?.modelSelection.model === model
-          ? [run.providerInstanceId]
-          : [];
-      }),
-    );
-    const pick = Effect.map(accountsFor(limited.providerInstanceId, thread.projectId), (accounts) =>
-      accounts.find(
-        (account) =>
-          account.instanceId ===
-          chooseAccount(
-            accounts.filter((candidate) => !spent.has(candidate.instanceId)),
-            model,
-            now,
-          ),
-      ),
+          run?.modelSelection.model === model &&
+          run.providerInstanceId === account.instanceId &&
+          !hasQuotaAgain(account, model, item)
+        );
+      });
+    const pick = Effect.map(
+      accountsFor(limited.providerInstanceId, thread.projectId),
+      (accounts) => {
+        const open = accounts.filter((account) => !isSpent(account));
+        const chosen = chooseAccount(open, model, now, limited.providerInstanceId);
+        return open.find((account) => account.instanceId === chosen);
+      },
     );
     let target = yield* pick;
     if (target && now - (Date.parse(target.usageLimits?.checkedAt ?? "") || 0) > 5 * 60_000) {
@@ -323,8 +327,10 @@ const make = Effect.gen(function* () {
     }
     if (target === undefined || (yield* orchestrator.hasUnsettledCheckpointCapture(limited.id)))
       return null;
-    const working = yield* sessionsWithWork(limited.id, limited.providerInstanceId);
-    yield* Effect.forEach(working, (session) => endSession(limited.id, session));
+    if (target.instanceId !== limited.providerInstanceId) {
+      const working = yield* sessionsWithWork(limited.id, limited.providerInstanceId);
+      yield* Effect.forEach(working, (session) => endSession(limited.id, session));
+    }
     const id = `account-move:${latestRunId}:${Math.floor(now / 60_000)}`;
     return {
       type: "message.dispatch",

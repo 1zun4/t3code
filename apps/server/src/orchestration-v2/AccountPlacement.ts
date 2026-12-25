@@ -1,17 +1,19 @@
 import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   type ProjectId,
   type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings as Settings,
 } from "@t3tools/contracts";
+import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { chooseAccount } from "@t3tools/shared/usageLimits";
+import { chooseAccount, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -88,6 +90,27 @@ export function accountsOf(
         resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
     )
     .toSorted((a, b) => order.indexOf(a.instanceId) - order.indexOf(b.instanceId));
+}
+
+export function hasQuotaAgain(
+  account: ServerProvider,
+  model: string,
+  refusal: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+): boolean {
+  const resetAt = Date.parse(refusal.failure.resetAt ?? "");
+  return usageReports(account).some(({ usageLimits }) => {
+    if (
+      usageLimits === undefined ||
+      Date.parse(usageLimits.checkedAt) <= DateTime.toEpochMillis(refusal.updatedAt)
+    )
+      return false;
+    const refused = usageLimits.windows.filter(
+      (window) =>
+        windowLimitsModel(window, model) &&
+        Math.abs(Date.parse(window.resetsAt ?? "") - resetAt) < 60_000,
+    );
+    return refused.length > 0 && refused.every((window) => window.usedPercent < 98);
+  });
 }
 
 export const MOVE_GRACE = Duration.seconds(30);
