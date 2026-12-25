@@ -2,7 +2,6 @@ import {
   AuthSessionId,
   type EnvironmentId,
   IsoDateTime,
-  NonNegativeInt,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -46,14 +45,9 @@ const Entry = Schema.Struct({
   ...described,
   copy: Cargo.MoveId,
   session: Schema.NullOr(
-    Schema.Struct({
-      ...Wire.Session.fields,
-      files: Schema.Record(
-        Cargo.InnerPath,
-        Schema.Struct({ size: NonNegativeInt, sha256: Schema.String }),
-      ),
-    }),
+    Schema.Struct({ ...Wire.Session.fields, files: Wire.Kept.fields.session }),
   ),
+  sessionFiles: Schema.optionalKey(Wire.Kept.fields.session),
   problem: Schema.NullOr(Schema.String),
   landed: Schema.NullOr(
     Schema.Struct({
@@ -142,11 +136,11 @@ export class Shelf extends Context.Service<
   }
 >()("t3/peer/kept/Shelf") {}
 
-export const keptOf = ({ order, stamp, folder, session }: Entry): Wire.Kept => ({
+export const keptOf = ({ order, stamp, folder, session, sessionFiles = {} }: Entry): Wire.Kept => ({
   threadId: order.source.threadId,
   stamp,
   folder: folder?.stamp ?? null,
-  session: session?.files ?? {},
+  session: session?.files ?? sessionFiles,
 });
 
 const make = Effect.gen(function* () {
@@ -402,6 +396,7 @@ const make = Effect.gen(function* () {
       const isEarlier =
         arrived.isWhole && folder === null && storedFolder === null && known?.folder != null;
       const { driver, instanceId } = arrived.order;
+      const isAway = arrived.isWhole && session === null && known !== null;
       const next: Entry = {
         ...arrived,
         order: isEarlier ? { ...known.order, driver, instanceId } : arrived.order,
@@ -410,6 +405,7 @@ const make = Effect.gen(function* () {
           ? (folder ?? (stored && { ...stored, takenAt: storedFolder?.takenAt ?? stored.takenAt }))
           : null,
         session,
+        ...(isAway ? { sessionFiles: keptOf(known).session } : {}),
         problem: null,
         landed: known?.landed ?? null,
       };
