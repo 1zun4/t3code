@@ -287,6 +287,45 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   return holders;
 });
 
+const othersOnDevice = Effect.fn("handlers.othersOnDevice")(function* (
+  before: DeviceServiceState["sessions"],
+  sessions: DeviceServiceState["sessions"],
+  opened: {
+    readonly threadId: ThreadId;
+    readonly hostId: DeviceHostId;
+    readonly deviceId: DeviceId;
+  },
+) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const onDevice = (session: DeviceServiceState["sessions"][number]) =>
+    session.hostId === opened.hostId && session.deviceId === opened.deviceId;
+  const joins = !before.some(
+    (session) => session.threadId === opened.threadId && onDevice(session),
+  );
+  const others: Array<{ readonly name: string; readonly running: boolean }> = [];
+  for (const session of sessions) {
+    if (session.threadId === opened.threadId || !onDevice(session)) continue;
+    const shell = yield* threads.getThreadShell(session.threadId).pipe(Effect.option);
+    if (Option.isNone(shell)) others.push({ name: session.threadId, running: true });
+    else if (shell.value) {
+      const { title, id, activeRunId, pendingBackgroundTasks } = shell.value;
+      const running =
+        activeRunId !== null || backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []);
+      const name = `'${slicePrefix(title, 64)}' (${id}, ${running ? "running" : "idle"})`;
+      others.push({ name, running });
+    }
+  }
+  if (others.length === 0) return [];
+  return [
+    `Also open in ${others.map(({ name }) => name).join(", ")}: what you find open there may be theirs.`,
+    ...(joins && others.some(({ running }) => running)
+      ? [
+          "Unless a running thread sent you here, call device_close without shutdown and wait until it is done, or open another device from device_list.",
+        ]
+      : []),
+  ];
+});
+
 const requireUnattendedHubDevice = Effect.fn("handlers.requireUnattendedHubDevice")(function* (
   state: DeviceServiceState,
   device: DeviceSummary,
@@ -388,7 +427,11 @@ const handlers = {
         return {
           device,
           agentDevice: { command, targetArgs: [device.id], session: device.id },
-          quickStart: `The user is watching ${device.name} in the Device panel.\n${guide}`,
+          quickStart: [
+            `The user is watching ${device.name} in the Device panel.`,
+            ...(yield* othersOnDevice(state.sessions, after.sessions, session)),
+            guide,
+          ].join("\n"),
         };
       }
       // Target the opened device: an Expo device and its agent-device daemon

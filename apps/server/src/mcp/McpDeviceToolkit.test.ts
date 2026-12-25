@@ -652,6 +652,57 @@ describe("device targeting across hosts", () => {
     );
   });
 
+  it.effect("tells a thread that joins others on a hub's machine to wait, and no other one", () => {
+    const running = ThreadId.make("thread-running");
+    const idle = ThreadId.make("thread-idle");
+    const vm = { ...macIphone, agentTool: { command: "vm", guide: "Run vm help." } };
+    const on = (thread: ThreadId, deviceId: string) => ({
+      ...session(vm.hostId, deviceId, vm.platform),
+      threadId: thread,
+    });
+    const sessions = [on(running, vm.id), on(idle, vm.id), on(running, "other")];
+    const vmState = Effect.sync(() => ({
+      ...multiHostState,
+      devices: [vm],
+      sessions: [...sessions],
+    }));
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const joins of [true, false]) {
+            const { structuredContent } = yield* call("device_open", { deviceId: vm.id });
+            expect((structuredContent as { quickStart: string }).quickStart.split("\n")).toEqual([
+              `The user is watching ${vm.name} in the Device panel.`,
+              "Also open in 'Fix login' (thread-running, running), 'Night film' (thread-idle, idle): what you find open there may be theirs.",
+              ...(joins
+                ? [
+                    "Unless a running thread sent you here, call device_close without shutdown and wait until it is done, or open another device from device_list.",
+                  ]
+                : []),
+              "Run vm help.",
+            ]);
+          }
+        }),
+      {
+        state: vmState,
+        list: vmState,
+        locateDevice: () => Effect.succeedSome(vm),
+        open: () =>
+          Effect.sync(() => {
+            const opened = on(threadId, vm.id);
+            sessions.push(opened);
+            return opened;
+          }),
+      },
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* seedThread(projections, running, "Fix login", "running");
+        yield* seedThread(projections, idle, "Night film", "completed");
+      }),
+    );
+  });
+
   it.effect("leaves turning off a personal machine to the user", () => {
     const agentTool = { command: "vm", guide: "Run vm help.", mayShutDown: false };
     const state = { ...multiHostState, devices: [device, { ...macIphone, agentTool }] };
