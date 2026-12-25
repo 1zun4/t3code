@@ -5,6 +5,7 @@ import {
   CommandId,
   type EnvironmentId,
   linkOriginIsFenced,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   OrchestratorMcpImportedMessage,
   type ThreadId,
@@ -139,6 +140,16 @@ export const releaseAll = Effect.fn("Parting.releaseAll")(function* (main: Envir
   }
 });
 
+const tellGiver = (
+  { id, title }: OrchestrationV2AppThread,
+  departed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "departed" }>,
+) =>
+  leaveNotice(
+    id,
+    `kept:${departed.handoffId}`,
+    `This task went on on ${departed.label}: ${placeOf(departed, title)}. Its result does not come here. Read it there with t3_thread_read.`,
+  );
+
 const settleOne = Effect.fn("Parting.settleOne")(function* (
   main: EnvironmentId,
   label: string,
@@ -190,13 +201,15 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
     return { threadId, copy, outcome: "both" as const };
   }
   if (!isMoved) {
-    yield* setHandoff(threadId, `${copy}:moved`, handoff?.state ?? null, {
-      state: "departed",
+    const departed = {
+      state: "departed" as const,
       handoffId: copy,
       environmentId: main,
       label,
       threadId: movedTo,
-    });
+    };
+    if (thread.delegatedFrom != null) yield* tellGiver(thread, departed);
+    yield* setHandoff(threadId, `${copy}:moved`, handoff?.state ?? null, departed);
   }
   return { threadId, copy, outcome: "moved" as const };
 });
@@ -211,11 +224,7 @@ const tellParent = Effect.fn("Parting.tellParent")(function* (threadId: ThreadId
   if (handoff?.state !== "departed" || last === undefined) return;
   const parent = yield* threads.getThreadRecords(parentThreadId, []);
   if (parent.thread.handoff?.state === "departed") return;
-  yield* leaveNotice(
-    threadId,
-    `kept:${handoff.handoffId}`,
-    `This task went on on ${handoff.label}: ${placeOf(handoff, thread.title)}. Its result does not come here. Read it there with t3_thread_read.`,
-  );
+  yield* tellGiver(thread, handoff);
   yield* threads.recoverDelegatedTask(threadId, { sourceRunId: last.id });
 });
 

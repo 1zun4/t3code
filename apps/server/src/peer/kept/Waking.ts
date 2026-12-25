@@ -44,7 +44,7 @@ import * as Destination from "../cargo/Destination.ts";
 import { Landing } from "../cargo/Landing.ts";
 import * as Staging from "../cargo/Staging.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
-import { adopt } from "./family.ts";
+import { adopt, remoteTasks } from "./family.ts";
 import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
 import * as Shelf from "./Shelf.ts";
 import * as Wire from "./Wire.ts";
@@ -146,6 +146,7 @@ const make = Effect.gen(function* () {
     | EventSink.EventSinkV2
     | FileSystem.FileSystem
     | Path.Path
+    | ProjectionStore.ProjectionStoreV2
     | ThreadCommandExecutor.ThreadCommandExecutor
     | ThreadManagement.ThreadManagementService
   >();
@@ -409,6 +410,22 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const reportToGiver = Effect.fn("Waking.reportToGiver")(
+    function* (environmentId: EnvironmentId, threadId: ThreadId, here: ThreadId) {
+      const given = (yield* remoteTasks).find(
+        ({ parent, task: { remoteChild } }) =>
+          remoteChild?.environmentId === environmentId &&
+          remoteChild.threadId === threadId &&
+          parent.archivedAt === null &&
+          parent.deletedAt === null,
+      );
+      if (given === undefined) return;
+      yield* adopt(given.parent.id, here, { taskId: given.task.id });
+    },
+    Effect.provideContext(services),
+    Effect.ignoreCause({ log: true }),
+  );
+
   const wake = Effect.fn("Waking.wake")(function* (environmentId: EnvironmentId, goodbye: Goodbye) {
     const pending = new Set(goodbye.threads.map(({ threadId }) => threadId));
     const landed = new Map<ThreadId, ThreadId>();
@@ -449,11 +466,12 @@ const make = Effect.gen(function* () {
         for (const child of children) {
           const here = hereOf(child);
           if (here === undefined) continue;
-          yield* adopt(found.threadId, here, child.title).pipe(
+          yield* adopt(found.threadId, here, { title: child.title }).pipe(
             Effect.provideContext(services),
             Effect.ignoreCause({ log: true }),
           );
         }
+        yield* reportToGiver(environmentId, threadId, found.threadId);
       },
     );
     for (const { threadId } of goodbye.threads) yield* visit(threadId);

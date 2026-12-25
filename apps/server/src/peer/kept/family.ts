@@ -1,6 +1,7 @@
 import {
   EventId,
   NodeId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   ProviderDriverKind,
   type ThreadId,
@@ -103,57 +104,82 @@ const newTask = Effect.fn("family.newTask")(function* (
   };
 });
 
+type Asked = { readonly title: string } | { readonly taskId: NodeId };
+
 const adoption = Effect.fn("family.adoption")(function* (
   parentThreadId: ThreadId,
   childThreadId: ThreadId,
-  title: string,
+  asked: Asked,
 ) {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { thread } = yield* threads.getThreadRecords(childThreadId, []);
   const { delegatedFrom: _from, ...child } = thread;
-  const parent = yield* threads.getThreadRecords(parentThreadId, ["runs"]);
-  const owner = followUpOwnerRun(parent.runs);
-  if (child.lineage.parentThreadId !== null || owner === null || owner.rootNodeId === null) return;
-  const nodeId = NodeId.make(`node:kept:${childThreadId}`);
-  const made = yield* newTask(nodeId, owner, owner.rootNodeId, childThreadId, title);
+  if (child.lineage.parentThreadId !== null) return;
+  const nodeId = "taskId" in asked ? asked.taskId : NodeId.make(`node:kept:${childThreadId}`);
+  const parent = yield* threads.getThreadRecords(
+    parentThreadId,
+    ["runs", "subagents", "turnItems"],
+    { subagentIds: [nodeId], turnItemNodeIds: [nodeId], turnItemTypes: ["subagent"] },
+  );
   const now = yield* DateTime.now;
   const scope = { threadId: parentThreadId, nodeId, occurredAt: now };
   const idOf = (what: string) => EventId.make(`kept:adopted:${childThreadId}:${what}`);
-  yield* sink.write({
-    events: [
-      {
-        id: idOf("thread"),
-        type: "thread.metadata-updated",
-        threadId: childThreadId,
-        providerInstanceId: child.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          ...child,
-          lineage: {
-            parentThreadId,
-            relationshipToParent: "subagent",
-            rootThreadId: parent.thread.lineage.rootThreadId,
-          },
-          forkedFrom: { type: "node", nodeId },
-          updatedAt: now,
+  const events: Array<OrchestrationV2DomainEvent> = [
+    {
+      id: idOf("thread"),
+      type: "thread.metadata-updated",
+      threadId: childThreadId,
+      providerInstanceId: child.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...child,
+        lineage: {
+          parentThreadId,
+          relationshipToParent: "subagent",
+          rootThreadId: parent.thread.lineage.rootThreadId,
         },
+        forkedFrom: { type: "node", nodeId },
+        updatedAt: now,
       },
+    },
+  ];
+  if ("title" in asked) {
+    const owner = followUpOwnerRun(parent.runs);
+    if (owner === null || owner.rootNodeId === null) return;
+    const made = yield* newTask(nodeId, owner, owner.rootNodeId, childThreadId, asked.title);
+    events.push(
       { ...scope, id: idOf("node"), type: "node.updated", payload: made.node },
       { ...scope, id: idOf("task"), type: "subagent.updated", payload: made.task },
       { ...scope, id: idOf("item"), type: "turn-item.updated", payload: made.item },
-    ],
-  });
+    );
+  } else {
+    const [task] = parent.subagents;
+    if (task === undefined || task.result !== null) return;
+    const here = { remoteChild: undefined, childThreadId, updatedAt: now };
+    events.push({
+      ...scope,
+      id: idOf("task"),
+      type: "subagent.updated",
+      payload: { ...task, ...here },
+    });
+    for (const item of parent.turnItems) {
+      if (item.type !== "subagent") continue;
+      const payload = { ...item, ...here };
+      events.push({ ...scope, id: idOf("item"), type: "turn-item.updated", payload });
+    }
+  }
+  yield* sink.write({ events });
 });
 
 export const adopt = Effect.fn("family.adopt")(function* (
   parentThreadId: ThreadId,
   childThreadId: ThreadId,
-  title: string,
+  asked: Asked,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { withLock } = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-  const adopting = adoption(parentThreadId, childThreadId, title);
+  const adopting = adoption(parentThreadId, childThreadId, asked);
   yield* withLock(parentThreadId, withLock(childThreadId, adopting));
   yield* threads.recoverDelegatedTask(childThreadId);
 });

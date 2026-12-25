@@ -1,11 +1,15 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 
 import {
   createThread,
+  idle,
   layerTestHost,
   noteOn,
   send,
@@ -46,6 +50,79 @@ it.live("a thread that waits for a task on its main server goes on there and get
     expect(yield* noteOn(box)).toContain(
       "(Read the logs) in child thread thread:task [completed]:\nBox replied.",
     );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a task that went on on the machine that gave it reports to the thread that asked", () =>
+  Effect.gen(function* () {
+    const giver = ThreadId.make("thread:giver");
+    const given = yield* Deferred.make<void>();
+    let turns = 0;
+    const { laptop, box } = yield* makeRunning({
+      box: {
+        holdTurn: Effect.suspend(() => (turns++ === 0 ? Deferred.await(given) : Effect.void)),
+      },
+    });
+    yield* createThread(box, "project:shop", null, giver);
+    yield* send(box, "Have the login test fixed", false, giver);
+    yield* until(box, giver, ({ runs }) => runs[0]?.status === "running");
+    yield* delegateTo(box, laptop, threadId, "Fix the login test", giver);
+    yield* Deferred.succeed(given, undefined);
+    yield* until(box, giver, ({ runs }) => runs[0]?.status === "completed");
+    yield* laptop.stop;
+
+    const { runs, subagents } = yield* until(
+      box,
+      giver,
+      (found) => found.runs.length === 2 && found.runs[1]?.status === "completed",
+    ).pipe(Effect.timeout("20 seconds"));
+    const there = yield* landedOn(box, laptop);
+    expect(runs).toHaveLength(2);
+    expect(subagents).toMatchObject([{ childThreadId: there, status: "completed" }]);
+    expect(subagents[0]?.remoteChild).toBeUndefined();
+    expect(yield* noteOn(box)).toContain(
+      `(Fix the login test) in child thread ${there} [completed]:\nBox replied.`,
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a task given by another machine says where it went on before it counts as moved", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning();
+    const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const now = yield* DateTime.now;
+    const delegatedFrom = {
+      environmentId: EnvironmentId.make("environment-other"),
+      threadId: ThreadId.make("thread:giver"),
+      title: "Have the login test fixed",
+    };
+    yield* laptop.sink.write({
+      events: [
+        {
+          id: EventId.make("event:given"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, delegatedFrom, updatedAt: now },
+        },
+      ],
+    });
+    yield* laptop.stop;
+    const there = yield* landedOn(box, laptop);
+    yield* idle(box, there);
+    yield* laptop.restart;
+    const said = yield* laptop.orchestrator.streamStoredEvents.pipe(
+      Stream.takeUntil(
+        ({ event }) =>
+          event.type === "thread.metadata-updated" && event.payload.handoff?.state === "departed",
+      ),
+      Stream.filterMap(({ event }) =>
+        event.type === "message.updated" ? Result.succeed(event.payload) : Result.failVoid,
+      ),
+      Stream.runCollect,
+    );
+    expect(said.at(-1)?.text).toMatch(/^This task went on on Box: \[Flaky login test\]/);
+    expect(said.at(-1)?.text).toContain(`(thread ${there} in environment ${box.environmentId})`);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
