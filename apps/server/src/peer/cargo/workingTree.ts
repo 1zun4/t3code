@@ -42,7 +42,7 @@ export const branchOf = (cwd: string) =>
     Effect.orElseSucceed(() => null),
   );
 
-const stateOf = Effect.fn("workingTree.stateOf")(function* (
+export const stateOf = Effect.fn("workingTree.stateOf")(function* (
   pack: HandoffGit.HandoffGit["Service"]["pack"],
   cwd: string,
   handoffId: string,

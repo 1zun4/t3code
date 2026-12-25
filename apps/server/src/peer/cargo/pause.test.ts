@@ -5,6 +5,8 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2Notification,
+  type OrchestrationV2ThreadProjection,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -86,6 +88,49 @@ const BUILD_FAILED: OrchestrationV2Notification = {
   outcome: "failed",
   summary: "Release build failed",
 };
+
+const PULL = "https://github.com/acme/shop/pull";
+const link = (number: number) => ({
+  threadId,
+  host: "github.com",
+  repository: "acme/shop",
+  number,
+  commandId: CommandId.make(`command:link:${number}`),
+});
+const watchPull = (machine: Machine, number: number) =>
+  machine.orchestrator.dispatch({
+    ...link(number),
+    type: "thread.pull-request.watch",
+    watching: true,
+    until: "merged",
+    link: { url: `${PULL}/${number}`, source: "agent" },
+  });
+const watchedOn = ({ thread }: OrchestrationV2ThreadProjection) =>
+  (thread.pullRequests ?? []).flatMap(({ number, watch }) =>
+    watch ? [[number, watch.until]] : [],
+  );
+
+const leaveCommand = Effect.fnUntraced(function* (machine: Machine, description: string) {
+  const { thread, providerThreads, runs } =
+    yield* machine.orchestrator.getThreadProjection(threadId);
+  const provider = providerThreads.find(({ id }) => id === thread.activeProviderThreadId)!;
+  const task = { taskId: "bash_1", kind: "command" as const, description };
+  yield* machine.sink.write({
+    events: [
+      {
+        id: EventId.make("event:background"),
+        type: "provider-thread.updated",
+        threadId,
+        driver: provider.driver,
+        providerInstanceId: provider.providerInstanceId,
+        occurredAt: provider.updatedAt,
+        payload: { ...provider, pendingBackgroundTasks: [{ ...task, runId: runs[0]!.id }] },
+      },
+    ],
+  });
+});
+
+const FULL = { freeDiskBytes: 1024 ** 3 };
 
 const departed = (machine: Machine) =>
   until(machine, threadId, ({ thread }) => thread.handoff?.state === "departed");
@@ -172,14 +217,161 @@ it.live("a move that fails after a restart gives everything back, notices too", 
     yield* laptop.restart;
     yield* Effect.flatMap(laptop.handoff, (restarted) => restarted.start_());
     yield* started;
-    expect(yield* promptTo(laptop)).toContain("NOTICE: 3 failures");
-    const { runs, messages, thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
-    expect(thread.handoff?.state).toBe("failed");
-    const waiting = runs.filter(({ status }) => status === "queued");
-    const texts = waiting.map(
-      ({ userMessageId }) => messages.find(({ id }) => id === userMessageId)?.text,
+    const { runs, messages, thread } = yield* until(
+      laptop,
+      threadId,
+      (left) => left.runs.filter(({ status }) => status === "queued").length === 2,
     );
-    expect(texts).toEqual(["NEXT: then fix the logout"]);
+    expect(thread.handoff?.state).toBe("failed");
+    const texts = runs
+      .filter(({ status }) => status === "queued")
+      .map(({ userMessageId }) => messages.find(({ id }) => id === userMessageId)?.text);
+    expect(texts).toEqual(["NOTICE: 3 failures", "NEXT: then fix the logout"]);
+    expect(yield* promptTo(laptop)).toContain("Continue where you left off.");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move that fails lets the stopped turn go on and watches again", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { laptop, box } = yield* shopWith({ holdTurn }, FULL);
+    yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
+    yield* running(laptop, "project:shop", started);
+    yield* watchPull(laptop, 7);
+    yield* say(laptop, "NEXT: then fix the logout");
+    for (const turns of [2, 3]) {
+      expect(yield* refusal(laptop, box)).toContain("There is not enough disk space there");
+      const left = yield* until(laptop, threadId, ({ runs }) =>
+        runs.some(({ ordinal, status }) => ordinal > turns && status === "queued"),
+      );
+      expect(left.runs.filter(({ status }) => status === "running")).toHaveLength(1);
+      expect(watchedOn(left)).toEqual([[7, "merged"]]);
+      yield* started;
+      const said = yield* Ref.get(laptop.turns);
+      expect(said).toHaveLength(turns);
+      expect(said.at(-1)?.text).toContain("the move failed, so it goes on here");
+      expect(said.at(-1)?.text).toContain("Continue where you left off.");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a message the agent never took is sent again after a failed move", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { laptop, box } = yield* shopWith({ holdTurn }, FULL);
+    yield* running(laptop, "project:shop", started);
+    const { providerTurns } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const [turn] = providerTurns;
+    yield* laptop.sink.write({
+      events: [
+        {
+          id: EventId.make("event:dropped"),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: turn!.startedAt!,
+          payload: { ...turn!, promptDropped: true },
+        },
+      ],
+    });
+    yield* refusal(laptop, box);
+    yield* started;
+    const said = (yield* Ref.get(laptop.turns)).map(({ text }) => text);
+    expect(said).toHaveLength(2);
+    expect(said[1]).toContain("LAPTOP_QUESTION: why does the login test flake?");
+    expect(said[1]).not.toContain("the move failed");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("an agent that waited for a command learns that a failed move ended it", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith({}, FULL);
+    yield* asked(laptop, "project:shop");
+    yield* leaveCommand(laptop, "release build");
+    yield* refusal(laptop, box);
+    yield* until(laptop, threadId, ({ runs }) => runs.length === 2);
+    yield* idle(laptop, threadId);
+    const said = yield* promptTo(laptop);
+    expect(said).toContain("The move stopped: release build.");
+    expect(said).not.toContain("Continue where you left off.");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a thread that waits for its usage limit still resumes by itself after a failed move", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith({}, FULL);
+    yield* asked(laptop, "project:shop");
+    const { runs, turnItems } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const resetAt = "2100-01-01T00:00:00.000Z";
+    const said = turnItems.find(({ type }) => type === "assistant_message")!;
+    const common = { threadId, runId: run.id, occurredAt: run.requestedAt };
+    yield* laptop.sink.write({
+      events: [
+        {
+          ...common,
+          id: EventId.make("event:limited:run"),
+          type: "run.updated",
+          providerInstanceId: run.providerInstanceId,
+          payload: { ...run, status: "failed" },
+        },
+        {
+          ...common,
+          id: EventId.make("event:limited:item"),
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make("turn-item:limited"),
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: said.ordinal + 1,
+            status: "failed",
+            title: null,
+            startedAt: said.startedAt,
+            completedAt: said.completedAt,
+            updatedAt: said.updatedAt,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt,
+            },
+          },
+        },
+      ],
+    });
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:recover"),
+      threadId,
+      limitRecovery: { runId: run.id, resetAt, autoResume: true },
+    });
+    yield* leaveCommand(laptop, "release build");
+    yield* refusal(laptop, box);
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.limitRecovery).toMatchObject({ runId: run.id, resetAt, autoResume: true });
+    expect(left.runs).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("work that cannot be packed is refused while its turn still runs", () =>
+  Effect.gen(function* () {
+    const { holdTurn, started } = yield* heldTurns;
+    const { path, publish, repo, laptop, box } = yield* shopWith({ holdTurn });
+    const url = yield* publish("lib");
+    yield* git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", url, "lib");
+    yield* git(repo, "commit", "--quiet", "-m", "lib");
+    yield* write(path.join(repo, "lib", "draft.ts"), "half\n");
+    yield* running(laptop, "project:shop", started);
+    expect(yield* refusal(laptop, box)).toContain("Submodule lib has uncommitted changes.");
+    const { runs, thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(runs.map(({ status }) => status)).toEqual(["running"]);
+    expect(thread.handoff).toBeUndefined();
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -223,23 +415,7 @@ it.live("background work stops before the thread leaves, and the agent is told",
   Effect.gen(function* () {
     const { laptop, box } = yield* shopWith();
     yield* asked(laptop, "project:shop");
-    const { thread, providerThreads, runs } =
-      yield* laptop.orchestrator.getThreadProjection(threadId);
-    const provider = providerThreads.find(({ id }) => id === thread.activeProviderThreadId)!;
-    const task = { taskId: "bash_1", kind: "command" as const, description: "release build" };
-    yield* laptop.sink.write({
-      events: [
-        {
-          id: EventId.make("event:background"),
-          type: "provider-thread.updated",
-          threadId,
-          driver: provider.driver,
-          providerInstanceId: provider.providerInstanceId,
-          occurredAt: provider.updatedAt,
-          payload: { ...provider, pendingBackgroundTasks: [{ ...task, runId: runs[0]!.id }] },
-        },
-      ],
-    });
+    yield* leaveCommand(laptop, "release build");
     yield* move(laptop, box);
     expect(yield* noteOn(box)).toContain("The move stopped: release build.");
     const left = yield* laptop.orchestrator.getThreadProjection(threadId);
@@ -301,25 +477,11 @@ it.live("linked pull requests go along, and a watched one is watched there", () 
   Effect.gen(function* () {
     const { laptop, box } = yield* shopWith();
     yield* asked(laptop, "project:shop");
-    const link = (number: number) => ({
-      threadId,
-      host: "github.com",
-      repository: "acme/shop",
-      number,
-      commandId: CommandId.make(`command:link:${number}`),
-    });
-    const url = "https://github.com/acme/shop/pull";
-    yield* laptop.orchestrator.dispatch({
-      ...link(7),
-      type: "thread.pull-request.watch",
-      watching: true,
-      until: "merged",
-      link: { url: `${url}/7`, source: "agent" },
-    });
+    yield* watchPull(laptop, 7);
     yield* laptop.orchestrator.dispatch({
       ...link(8),
       type: "thread.pull-request.link",
-      url: `${url}/8`,
+      url: `${PULL}/8`,
       source: "manual",
     });
     const { there } = yield* move(laptop, box);

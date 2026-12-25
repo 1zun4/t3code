@@ -114,7 +114,7 @@ You can also tell the agent to move it, for example "I need to wrap up, move thi
 
 Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine without the thread's agent continues it with the agent of its default model. A model it does not offer gives way to its default model, or to the agent's first one. The end of this section lists what applies otherwise.
 
-- **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. On mobile, stop the reply first.
+- **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. If the move fails, the reply goes on here, and the agent is told what else was stopped. On mobile, stop the reply first.
 - **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.
 - **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in.
 - **The session** of Claude and Codex moves too. Other agents continue with the most recent messages. Linked pull requests stay linked, and watched ones are watched there.

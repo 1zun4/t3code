@@ -584,33 +584,6 @@ it.live("a move the agent asked for leaves when its turn ends", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("a move that fails gives the queued messages back", () =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const { root, publish, clone } = yield* makeWorld;
-    yield* publish("shop");
-    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
-    const { holdTurn, started } = yield* heldTurns;
-    const laptop = yield* makeMachine("Laptop", root, {
-      projects: [projectAt("project:shop", repo)],
-      holdTurn,
-    });
-    const box = yield* makeMachine("Box", root, { freeDiskBytes: 1024 ** 3 });
-    yield* laptop.linkTo(box);
-    yield* running(laptop, "project:shop", started);
-    yield* send(laptop, "NEXT: then fix the logout", true);
-
-    const handoff = yield* laptop.handoff;
-    const failed = yield* Effect.flip(
-      handoff.start({ threadId, environmentId: box.environmentId }),
-    );
-    expect(failed.message).toContain("There is not enough disk space there");
-    yield* started;
-    expect(yield* promptTo(laptop)).toContain("NEXT: then fix the logout");
-    expect(yield* threadsOn(box)).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
-);
-
 it.live("a provider that is signed out there is named before anything stops or is sent", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;

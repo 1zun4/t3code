@@ -1,4 +1,4 @@
-import { RunId, type ThreadId } from "@t3tools/contracts";
+import { OrchestrationV2LimitRecovery, RunId, type ThreadId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,7 +33,16 @@ const Voyage = Schema.Struct({
   interrupted: Schema.Array(RunId),
   stopped: Schema.Array(Schema.String),
   neighbours: Schema.Record(Schema.String, Neighbour),
+  before: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      watched: Schema.Array(Schema.String),
+      recovery: Schema.NullOr(OrchestrationV2LimitRecovery),
+    }),
+  ),
 });
+
+export type Voyage = typeof Voyage.Type;
 
 const Pages = Schema.Struct({
   folders: Schema.Record(Schema.String, Folder),
@@ -42,7 +51,7 @@ const Pages = Schema.Struct({
 const encodePages = Schema.encodeEffect(Schema.fromJsonString(Pages));
 const decodePages = Schema.decodeUnknownEffect(Schema.fromJsonString(Pages));
 
-const BLANK: typeof Voyage.Type = { held: [], interrupted: [], stopped: [], neighbours: {} };
+const BLANK: Voyage = { held: [], interrupted: [], stopped: [], neighbours: {} };
 
 type WriteError = PlatformError.PlatformError | Schema.SchemaError;
 
@@ -51,14 +60,14 @@ export class Logbook extends Context.Service<
   {
     readonly folders: Effect.Effect<typeof Pages.Type.folders>;
     readonly threads: Effect.Effect<typeof Pages.Type.threads>;
-    readonly thread: (threadId: ThreadId) => Effect.Effect<typeof Voyage.Type>;
+    readonly thread: (threadId: ThreadId) => Effect.Effect<Voyage>;
     readonly noteFolder: (
       folder: string,
       entry: typeof Folder.Type,
     ) => Effect.Effect<void, WriteError>;
     readonly noteThread: (
       threadId: ThreadId,
-      edit: (entry: typeof Voyage.Type) => typeof Voyage.Type | null,
+      edit: (entry: Voyage) => Voyage | null,
     ) => Effect.Effect<void, WriteError>;
   }
 >()("t3/peer/cargo/Logbook") {}

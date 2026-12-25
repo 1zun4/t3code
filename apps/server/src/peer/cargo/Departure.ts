@@ -53,7 +53,7 @@ import { nestedRepositories, withoutNested } from "./nestedRepositories.ts";
 import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
 import * as Transcript from "./Transcript.ts";
-import { branchOf, checkoutOf, repositoryOf, unfinishedIn } from "./workingTree.ts";
+import { branchOf, checkoutOf, repositoryOf, stateOf, unfinishedIn } from "./workingTree.ts";
 
 type Order = typeof Cargo.Order.Type;
 type Answer = typeof Cargo.Answer.Type;
@@ -207,10 +207,28 @@ const requireMovable = Effect.fn("Departure.requireMovable")(function* (cwd: str
   if (bytes > 4 * Cargo.MAX_BYTES) return yield* new DepartureError({ detail: tooLarge(bytes) });
 });
 
+const rehearse = Effect.fn("Departure.rehearse")(
+  function* (cwd: string, pack: HandoffGit.HandoffGit["Service"]["pack"]) {
+    const random = yield* SecureRandom.SecureRandom;
+    yield* stateOf(pack, cwd, yield* random.uuidV4());
+  },
+  Effect.catchTags({
+    HandoffTooLargeError: ({ bundleBytes }) =>
+      Effect.fail(new DepartureError({ detail: tooLarge(bundleBytes) })),
+    HandoffGitStepError: ({ detail }) =>
+      detail === undefined ? Effect.void : Effect.fail(new DepartureError({ detail })),
+  }),
+  Effect.catchIf(
+    (error) => error._tag !== "DepartureError",
+    () => Effect.void,
+  ),
+);
+
 export const layer = Layer.effect(
   ThreadHandoff.ThreadHandoff,
   Effect.gen(function* () {
     const stock = yield* ThreadHandoff.ThreadHandoff;
+    const checkouts = yield* HandoffGit.HandoffGit;
     const scope = yield* Scope.Scope;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const links = yield* PeerLinks.PeerLinks;
@@ -276,7 +294,7 @@ export const layer = Layer.effect(
     });
 
     const requireStoppable = Effect.fn("Departure.requireStoppable")(
-      function* (thread: OrchestrationV2AppThread) {
+      function* (thread: OrchestrationV2AppThread, isAsked: boolean) {
         if (yield* isAwaited(thread)) {
           return yield* new DepartureError({
             detail:
@@ -286,7 +304,9 @@ export const layer = Layer.effect(
         if (yield* folders.isScratchProject(thread.projectId)) return;
         const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
         const cwd = thread.worktreePath ?? project?.workspaceRoot;
-        if (cwd !== undefined) yield* requireMovable(cwd);
+        if (cwd === undefined) return;
+        yield* requireMovable(cwd);
+        if (!isAsked && (yield* Pause.isBusy(thread.id))) yield* rehearse(cwd, checkouts.pack);
       },
       Effect.catchIf(
         (error) => error._tag !== "DepartureError",
@@ -306,7 +326,9 @@ export const layer = Layer.effect(
         );
         if (answer === null) return yield* stock.start(input);
         if (answer.reason !== null) return yield* refuse(answer.reason);
-        yield* requireStoppable(thread).pipe(Effect.provideContext(services));
+        yield* requireStoppable(thread, input.turnItemId !== undefined).pipe(
+          Effect.provideContext(services),
+        );
         const stop = Pause.stop(threadId).pipe(
           Effect.provideContext(services),
           Effect.mapError(
@@ -974,6 +996,7 @@ const carry = Effect.fn("Departure.carry")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { thread, handoff, providerThreads } = moving;
+  if (yield* Pause.isBusy(thread.id)) yield* rehearse(input.cwd, stock.pack);
   yield* Pause.goQuiet(thread.id);
   const described = yield* describe(thread, handoff, input, stock.canPack);
   const answer = yield* prepare(handoff.environmentId, input.handoffId, described.order);
