@@ -292,8 +292,7 @@ export const giveBack = Effect.fn("pause.giveBack")(
     const isPaused =
       entry.before !== undefined ||
       [...entry.held, ...entry.interrupted, ...entry.stopped].length > 0;
-    const isRecorded = isPaused || Object.keys(entry.neighbours).length > 0;
-    if (!(state === "departed" ? isRecorded : isPaused && !isStarting)) return;
+    if (state !== "departed" && (!isPaused || isStarting)) return;
     const again =
       state === "departed"
         ? []
@@ -318,9 +317,9 @@ export const giveBack = Effect.fn("pause.giveBack")(
     }
     yield* logbook.noteThread(threadId, (now) => {
       if (now.before?.id !== entry.before?.id) return now;
-      if (state === "departed") return null;
       const { before: _before, sent: _sent, ...rest } = now;
-      return { ...rest, held: [], interrupted: [], stopped: [] };
+      const neighbours = state === "departed" ? {} : rest.neighbours;
+      return { ...rest, neighbours, held: [], interrupted: [], stopped: [] };
     });
   },
   Effect.ignoreCause({ log: true }),

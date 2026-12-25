@@ -15,6 +15,7 @@ import {
   noteOn,
   projectAt,
   read,
+  threadId,
   treeOf,
   write,
 } from "./Cargo.testkit.ts";
@@ -55,6 +56,8 @@ it.live("a folder of a moved thread is removed once the thread took its work alo
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const { path, laptop, box, id, folder, clone } = yield* visiting;
+    yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
+    yield* left(laptop, threadId);
     expect(yield* box.neighbours.used).toEqual([folder]);
     expect(yield* box.neighbours.sweep(closed, closed)).toEqual([]);
     yield* write(path.join(folder, "more.ts"), "box\n");

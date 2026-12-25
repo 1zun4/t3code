@@ -80,7 +80,7 @@ export class Logbook extends Context.Service<
     readonly noteFolder: (folder: string, entry: Folder) => Effect.Effect<void, WriteError>;
     readonly noteThread: (
       threadId: ThreadId,
-      edit: (entry: Voyage) => Voyage | null,
+      edit: (entry: Voyage) => Voyage,
     ) => Effect.Effect<void, WriteError>;
   }
 >()("t3/peer/cargo/Logbook") {}
@@ -127,7 +127,7 @@ const make = Effect.gen(function* () {
         const edited = edit(entry);
         return {
           folders,
-          threads: edited === null || isBlank(edited) ? others : { ...others, [threadId]: edited },
+          threads: isBlank(edited) ? others : { ...others, [threadId]: edited },
         };
       });
     },

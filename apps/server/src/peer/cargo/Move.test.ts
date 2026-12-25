@@ -868,44 +868,65 @@ it.live("a lost import reply still ends with one copy, even with the checkout go
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+const takenBack = Effect.fnUntraced(function* (there: Parameters<typeof makeMachine>[2] = {}) {
+  const { root, projects } = yield* makeUnpushed;
+  const { holdTurn, started } = yield* heldTurns;
+  const lostImportReplies = yield* Ref.make(2);
+  const laptop = yield* makeMachine("Laptop", root, {
+    projects,
+    holdTurn,
+    lostImportReplies,
+    confirmEvery: "50 millis",
+  });
+  const box = yield* makeMachine("Box", root, there);
+  yield* laptop.linkTo(box);
+  yield* running(laptop, "project:shop", started);
+  yield* send(laptop, "NEXT: then fix the logout", true);
+  yield* refusal(laptop, box);
+  const [copy] = yield* threadsOn(box);
+  yield* box.stop;
+  yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
+  yield* until(
+    laptop,
+    threadId,
+    ({ thread }) => thread.handoff?.state === "departing" && thread.handoff.held === true,
+  );
+  yield* send(laptop, "HERE: go on without it");
+  yield* started;
+  const left = yield* until(laptop, threadId, ({ runs }) =>
+    runs.some(({ status }) => status === "queued"),
+  );
+  const archived = until(box, copy!.id, ({ thread }) => thread.archivedAt !== null);
+  return { root, laptop, box, left, archived };
+});
+
 it.live("a machine that goes away while a thread lands leaves the thread usable here", () =>
   Effect.gen(function* () {
-    const { root, projects } = yield* makeUnpushed;
-    const { holdTurn, started } = yield* heldTurns;
-    const lostImportReplies = yield* Ref.make(2);
-    const laptop = yield* makeMachine("Laptop", root, {
-      projects,
-      holdTurn,
-      lostImportReplies,
-      confirmEvery: "50 millis",
-    });
-    const box = yield* makeMachine("Box", root);
-    yield* laptop.linkTo(box);
-    yield* running(laptop, "project:shop", started);
-    yield* send(laptop, "NEXT: then fix the logout", true);
-    yield* refusal(laptop, box);
-    const [copy] = yield* threadsOn(box);
-    yield* box.stop;
-    yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
-    yield* until(
-      laptop,
-      threadId,
-      ({ thread }) => thread.handoff?.state === "departing" && thread.handoff.held === true,
-    );
-
-    yield* send(laptop, "HERE: go on without it");
-    yield* started;
-    const left = yield* until(laptop, threadId, ({ runs }) =>
-      runs.some(({ status }) => status === "queued"),
-    );
+    const { laptop, box, left, archived } = yield* takenBack();
     expect(left.thread.handoff).toBeUndefined();
     expect(left.messages.at(-1)?.text).toBe("NEXT: then fix the logout");
     const prompts = yield* promptTo(laptop);
     expect(prompts).toContain("HERE: go on without it");
     expect(prompts).not.toContain("Continue where you left off.");
     yield* box.restart;
-    const there = yield* until(box, copy!.id, ({ thread }) => thread.archivedAt !== null);
+    const there = yield* archived;
     expect(there.runs.filter(({ status }) => RUNNING.includes(status))).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a copy left on a silent machine ends too after the thread moved on", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, laptop, box, archived } = yield* takenBack();
+    const desk = yield* makeMachine("Desk", root);
+    yield* laptop.linkTo(desk);
+    yield* move(laptop, desk);
+    const record = yield* read(path.join(laptop.state, "moves.json")).pipe(
+      Effect.repeat({ while: (text) => text?.includes('"before"') === true }),
+    );
+    expect(record).toContain(box.environmentId);
+    yield* box.restart;
+    yield* archived;
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

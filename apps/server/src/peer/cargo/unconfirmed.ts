@@ -107,7 +107,7 @@ export const follow = Effect.fnUntraced(function* <R>(
     if (handoff?.handoffId === move) {
       if (handoff.state === "departing") return;
     } else if (deletedAt === null) {
-      yield* giveBack(threadId);
+      if (handoff?.state !== "departed") yield* giveBack(threadId);
       if (yield* isCopyLeft(thread, move, environmentId)) return;
     }
     misses.delete(move);
