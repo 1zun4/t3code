@@ -57,21 +57,28 @@ class ServerActivity : Activity() {
         message.setText(R.string.connecting)
         button.isEnabled = false
         thread {
-            val answers = answers(link.server)
+            val problem = problem(link.server)
             runOnUiThread {
                 button.isEnabled = true
                 if (isDestroyed) return@runOnUiThread
-                if (answers) open(link) else message.text = getString(R.string.no_answer, link.server.substringAfter("//"))
+                if (problem == null) open(link) else message.text = getString(problem, link.server.substringAfter("//"))
             }
         }
     }
+}
 
-    private fun answers(server: String) = try {
-        val connection = URL(server).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 10_000
-        connection.responseCode < 500
-    } catch (_: IOException) {
-        false
+internal fun problem(server: String): Int? = try {
+    val connection = URL("$server/.well-known/t3/environment").openConnection() as HttpURLConnection
+    connection.connectTimeout = 10_000
+    connection.readTimeout = 10_000
+    connection.instanceFollowRedirects = false
+    val status = connection.responseCode
+    val json = status == 200 && connection.contentType.orEmpty().startsWith("application/json")
+    when {
+        status >= 500 -> R.string.no_answer
+        json && "\"environmentId\"" in connection.inputStream.bufferedReader().readText() -> null
+        else -> R.string.no_server
     }
+} catch (_: IOException) {
+    R.string.no_answer
 }

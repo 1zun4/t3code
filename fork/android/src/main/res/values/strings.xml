@@ -6,8 +6,9 @@
     <string name="connect_help">Paste a pairing link or only the address of your server. It creates links under Settings, Sharing &amp; access.</string>
     <string name="connecting">Connecting…</string>
     <string name="link">Pairing link or address</string>
-    <string name="no_address">This is not an address that starts with https://</string>
+    <string name="no_address">The address must start with https:// and have no user name.</string>
     <string name="no_answer">%s does not answer. Check the address and whether the server is running.</string>
+    <string name="no_server">There is no T3 Code server at %s.</string>
     <string name="scan">Scan QR code</string>
     <string name="share_target" translatable="false">{
         \"action\": \"https://example.com/share\",
