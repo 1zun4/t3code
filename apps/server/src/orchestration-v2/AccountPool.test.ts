@@ -13,6 +13,7 @@ import {
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
@@ -255,7 +256,11 @@ const startPool = Effect.fnUntraced(function* (options?: {
     });
     const end = Effect.fnUntraced(function* (
       { events, turn }: McpToolkitSupport.ScriptedStartedTurn,
-      outcome?: { readonly limitedForHours?: number; readonly leaves?: string },
+      outcome?: {
+        readonly limitedForHours?: number;
+        readonly leaves?: string;
+        readonly says?: string;
+      },
     ) {
       const { providerThreads, providerTurns } = yield* orchestrator.getThreadProjection(
         turn.threadId,
@@ -267,8 +272,34 @@ const startPool = Effect.fnUntraced(function* (options?: {
         (event) =>
           event.type === "run.updated" &&
           event.payload.id === turn.runId &&
-          event.payload.status === status,
+          event.payload.completedAt !== null,
       );
+      if (outcome?.says !== undefined) {
+        yield* Queue.offer(events, {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: TurnItemId.make(`item:${turn.runId}`),
+            threadId: turn.threadId,
+            runId: turn.runId,
+            nodeId: turn.rootNodeId,
+            providerThreadId: providerTurn.providerThreadId,
+            providerTurnId: providerTurn.id,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: turn.providerTurnOrdinal * 100 + 1,
+            type: "assistant_message",
+            messageId: MessageId.make(`reply:${turn.runId}`),
+            text: outcome.says,
+            streaming: false,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+          },
+        });
+      }
       if (outcome?.leaves !== undefined) {
         state.worksInBackground = true;
         const providerThread = providerThreads.find(
@@ -592,6 +623,62 @@ describe("a session that still works in the background", () => {
       yield* Effect.repeat(sweep, { times: 1 });
       assert.deepEqual(yield* accounts(threadId), [first, second]);
       assert.match(turns.at(-1)!.turn.message.text, endedWork);
+    }),
+  );
+});
+
+describe("a background command that ends after the limit", () => {
+  const wakeLimited = Effect.fnUntraced(function* (says?: string) {
+    const pool = yield* startPool({ sharesSessions: true });
+    pool.state.usedPercent = [100, 100];
+    const threadId = yield* pool.create("thread:waiting");
+    yield* pool.end(yield* pool.startedBy(pool.send(threadId, "Fix the build")), {
+      limitedForHours: 1,
+    });
+    yield* pool.sweep;
+    const wake = yield* pool.startedBy(
+      pool.send(threadId, "Build finished", {
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Build finished",
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "provider",
+      }),
+    );
+    yield* pool.end(wake, says === undefined ? undefined : { says });
+    return { ...pool, threadId };
+  });
+
+  it.effect("leaves the thread to the next open account", () =>
+    Effect.gen(function* () {
+      const { accounts, state, sweep, threadId } = yield* wakeLimited();
+      state.usedPercent = [100, 10];
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts(threadId), [first, first, second]);
+    }),
+  );
+
+  it.effect("leaves the thread to its reset", () =>
+    Effect.gen(function* () {
+      const { accounts, startedBy, sweep, threadId, threads } = yield* wakeLimited();
+      assert.equal((yield* threads.getThreadShell(threadId))?.lastErrorClass, "usage_limit");
+      yield* TestClock.adjust("1 hour");
+      const { turn } = yield* startedBy(sweep);
+      assert.equal(turn.message.text, "Continue where you left off.");
+      assert.deepEqual(yield* accounts(threadId), [first, first, first]);
+    }),
+  );
+
+  it.effect("ends the wait when the agent went on by itself", () =>
+    Effect.gen(function* () {
+      const { accounts, moves, state, sweep, threadId } = yield* wakeLimited("The build is green.");
+      state.usedPercent = [100, 10];
+      yield* sweep;
+      assert.deepEqual(yield* moves, []);
+      assert.deepEqual(yield* accounts(threadId), [first, first]);
     }),
   );
 });

@@ -858,6 +858,7 @@ export const layer: Layer.Layer<
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
+        readonly openedNoTurn?: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
@@ -972,6 +973,7 @@ export const layer: Layer.Layer<
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
           completedAt,
+          ...(input.openedNoTurn ? { status: "cancelled", startedAt: null } : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
@@ -1492,6 +1494,11 @@ export const layer: Layer.Layer<
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
+                openedNoTurn:
+                  settledTerminal.status === "completed" &&
+                  input.message.creationSource === "provider" &&
+                  input.run.usageLimitContinuationOfRunId !== undefined &&
+                  (yield* Ref.get(latestTurnItemOrdinal)) === input.providerTurnOrdinal * 100,
                 refreshAfterTurn,
               });
             },
