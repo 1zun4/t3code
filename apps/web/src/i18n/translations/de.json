@@ -17521,6 +17521,13 @@
   "b6e27ab2537ef874": "Erstellen",
   "6d8e4ebc889bace9": "Konto hinzufügen",
   "b530a9237cb6df05": ["Auf ", ["machine"], " aufbewahrte Threads"],
+  "7f85bbb71663dc44": [
+    "Die Kopien aller Threads auf ",
+    ["machine"],
+    " löschen? Wenn ",
+    ["machine"],
+    " verloren ist, sind sie endgültig weg."
+  ],
   "d527aa73d5f6e078": ["Nicht erreichbar seit ", ["time"]],
   "d95855c349d15cb6": [
     ["count", "plural", { "one": [["count"], " Thread"], "other": [["count"], " Threads"] }]
@@ -18785,6 +18792,7 @@
   "9e36adf4dc5897ed": "Ausschalten",
   "257f2edb4e1d924d": "Einschalten",
   "587680cf8c576047": ["Weitere Aktionen für ", ["label"]],
+  "14f9bb2fb3fc7244": "Kopien löschen",
   "671234f2277096ae": "Nicht mehr als Hauptserver verwenden",
   "3a098d86b7f6c820": "Als Hauptserver verwenden",
   "d3efaf1ffad35073": ["Hauptserver: ", ["machine"]],

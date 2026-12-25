@@ -147,6 +147,7 @@ Choose a linked machine with **Full access** as the main server: **Settings → 
 - **This machine shuts down:** running threads and their subagents continue on the main server after three minutes, and so do threads that only wait for a subagent. Results reach them there. If this machine is back sooner, nothing moves.
 - **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
 - **It is back:** threads that continued elsewhere are marked as moved. Nothing here is overwritten: a thread whose last answers never reached the main server stays, and waits until you write in it.
+- **You revoke its access** on the main server: nothing is copied or continued any more. The copies stay and can be opened until you choose **Delete its copies** in the machine's row there.
 - **Windows:** closing the desktop app or shutting down counts as just gone.
 
 ## Manage or revoke access

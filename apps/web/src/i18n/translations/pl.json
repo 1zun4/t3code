@@ -18895,6 +18895,13 @@
   "b6e27ab2537ef874": "Utwórz jeden",
   "6d8e4ebc889bace9": "Dodaj konto",
   "b530a9237cb6df05": ["Wątki przechowywane na ", ["machine"]],
+  "7f85bbb71663dc44": [
+    "Usunąć kopie wszystkich wątków z ",
+    ["machine"],
+    "? Jeśli ",
+    ["machine"],
+    " przepadnie, znikną na zawsze."
+  ],
   "d527aa73d5f6e078": ["Nieobecny od ", ["time"]],
   "d95855c349d15cb6": [
     [
@@ -20203,6 +20210,7 @@
   "9e36adf4dc5897ed": "Wyłącz",
   "257f2edb4e1d924d": "Włącz",
   "587680cf8c576047": ["Więcej akcji dla ", ["label"]],
+  "14f9bb2fb3fc7244": "Usuń jego kopie",
   "671234f2277096ae": "Przestań używać jako serwera głównego",
   "3a098d86b7f6c820": "Używaj jako serwera głównego",
   "d3efaf1ffad35073": ["Serwer główny: ", ["machine"]],

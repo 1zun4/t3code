@@ -138,7 +138,7 @@ export class Shelf extends Context.Service<
       environmentId: EnvironmentId,
       sessionId: string,
     ) => Effect.Effect<boolean, ShelfError>;
-    readonly revokedAt: (sessionId: string) => Effect.Effect<DateTime.Utc | null>;
+    readonly isRevoked: (sessionId: string) => Effect.Effect<boolean>;
   }
 >()("t3/peer/kept/Shelf") {}
 
@@ -465,12 +465,12 @@ const make = Effect.gen(function* () {
       : null;
   }, Effect.provideContext(services));
 
-  const revokedAt: Shelf["Service"]["revokedAt"] = Effect.fn("Shelf.revokedAt")(
+  const isRevoked: Shelf["Service"]["isRevoked"] = Effect.fn("Shelf.isRevoked")(
     function* (sessionId) {
       const found = yield* sessions.getById({ sessionId: AuthSessionId.make(sessionId) });
-      return Option.isNone(found) ? yield* DateTime.now : found.value.revokedAt;
+      return Option.isNone(found) || found.value.revokedAt !== null;
     },
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => false),
   );
 
   const isOwn: Shelf["Service"]["isOwn"] = Effect.fn("Shelf.isOwn")(
@@ -499,7 +499,7 @@ const make = Effect.gen(function* () {
     remove,
     problem,
     isOwn,
-    revokedAt,
+    isRevoked,
   });
 });
 

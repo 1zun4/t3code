@@ -27,6 +27,7 @@ import {
   KeptThreadError,
   KeptThreadOpenInput,
   KeptThreadOpenResult,
+  KeptThreadsDeleteInput,
   KeptThreadsListInput,
   KeptThreadsOverview,
 } from "./keptThread.ts";
@@ -677,6 +678,7 @@ export const WS_METHODS = {
   keptThreadsOverview: "keptThreads.overview",
   keptThreadsList: "keptThreads.list",
   keptThreadsOpen: "keptThreads.open",
+  keptThreadsDelete: "keptThreads.delete",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1141,6 +1143,12 @@ const WsKeptThreadsListRpc = Rpc.make(WS_METHODS.keptThreadsList, {
 const WsKeptThreadsOpenRpc = Rpc.make(WS_METHODS.keptThreadsOpen, {
   payload: KeptThreadOpenInput,
   success: KeptThreadOpenResult,
+  error: Schema.Union([KeptThreadError, EnvironmentAuthorizationError]),
+});
+
+const WsKeptThreadsDeleteRpc = Rpc.make(WS_METHODS.keptThreadsDelete, {
+  payload: KeptThreadsDeleteInput,
+  success: Schema.Struct({}),
   error: Schema.Union([KeptThreadError, EnvironmentAuthorizationError]),
 });
 
@@ -2858,6 +2866,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsKeptThreadsOverviewRpc,
   WsKeptThreadsListRpc,
   WsKeptThreadsOpenRpc,
+  WsKeptThreadsDeleteRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

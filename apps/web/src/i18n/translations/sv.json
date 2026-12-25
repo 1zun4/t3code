@@ -17337,6 +17337,13 @@
   "b6e27ab2537ef874": "Skapa en",
   "6d8e4ebc889bace9": "Lägg till konto",
   "b530a9237cb6df05": ["Trådar som sparas på ", ["machine"]],
+  "7f85bbb71663dc44": [
+    "Ta bort kopiorna av alla trådar på ",
+    ["machine"],
+    "? Om ",
+    ["machine"],
+    " är förlorad är de borta för alltid."
+  ],
   "d527aa73d5f6e078": ["Borta sedan ", ["time"]],
   "d95855c349d15cb6": [
     ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]
@@ -18607,6 +18614,7 @@
   "9e36adf4dc5897ed": "Stäng av",
   "257f2edb4e1d924d": "Slå på",
   "587680cf8c576047": ["Fler åtgärder för ", ["label"]],
+  "14f9bb2fb3fc7244": "Ta bort dess kopior",
   "671234f2277096ae": "Sluta använda som huvudserver",
   "3a098d86b7f6c820": "Använd som huvudserver",
   "d3efaf1ffad35073": ["Huvudserver: ", ["machine"]],

@@ -221,7 +221,7 @@ const make = Effect.gen(function* () {
       if (isChosen) {
         warned = welcome.problem;
         unreached = null;
-        if (greetedOn !== target) yield* Queue.offer(poked, undefined);
+        if (listedOn !== target) yield* Queue.offer(poked, undefined);
         greetedOn = target;
       } else if (!isWorking && sendingTo !== target && (yield* isDropped(target))) {
         const copies = yield* inventoryOf(server);
@@ -240,6 +240,7 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           Effect.gen(function* () {
             if (isChosen) unreached = error.message;
+            if (listedOn === target) listedOn = null;
             const status = MainServer.isMainServerError(error) ? error.status : null;
             const now = yield* Clock.currentTimeMillis;
             if (status === 401 || status === 403) {
@@ -388,8 +389,11 @@ const make = Effect.gen(function* () {
     }
     const server = yield* MainServer.connect(main);
     if (listedOn !== main) {
-      copies = new Map((yield* inventoryOf(server)).map((kept) => [kept.threadId, kept]));
-      sent.clear();
+      const listed = new Map((yield* inventoryOf(server)).map((kept) => [kept.threadId, kept]));
+      for (const threadId of sent.keys()) {
+        if (listed.get(threadId)?.stamp !== copies.get(threadId)?.stamp) sent.delete(threadId);
+      }
+      copies = listed;
       listedOn = main;
     }
     const { now, gone, left, due, next } = yield* look();
@@ -463,7 +467,9 @@ const make = Effect.gen(function* () {
           const before = yield* Clock.currentTimeMillis;
           yield* Queue.take(changed).pipe(Effect.timeoutOption(pause));
           const now = yield* Clock.currentTimeMillis;
-          if (now - before > Duration.toMillis(pause) + 60_000) awakeSince = now;
+          if (now - before <= Duration.toMillis(pause) + 60_000) return;
+          awakeSince = now;
+          listedOn = null;
         }),
       ),
       Effect.forever,

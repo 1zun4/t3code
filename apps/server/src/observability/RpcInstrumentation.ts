@@ -92,6 +92,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.keptThreadsOverview]: "keptThreads",
   [WS_METHODS.keptThreadsList]: "keptThreads",
   [WS_METHODS.keptThreadsOpen]: "keptThreads",
+  [WS_METHODS.keptThreadsDelete]: "keptThreads",
   [WS_METHODS.serverUpdateSettings]: "server",
   [WS_METHODS.serverSearchAcpRegistry]: "server",
   [WS_METHODS.serverPrepareAcpRegistryAgent]: "server",

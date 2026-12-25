@@ -145,6 +145,9 @@ async function show(ui: ReactNode, state: State) {
   const open = stack.use(
     vi.spyOn(keptThreadEnvironment.open, "run").mockReturnValue(Effect.succeed(opened)),
   );
+  const remove = stack.use(
+    vi.spyOn(keptThreadEnvironment.remove, "run").mockReturnValue(Effect.succeed({})),
+  );
   const save = stack.use(
     vi.spyOn(serverEnvironment.updateSettings, "run").mockReturnValue(Effect.never),
   );
@@ -155,6 +158,7 @@ async function show(ui: ReactNode, state: State) {
   return {
     screen,
     open,
+    remove,
     path: () => screen.router?.latestLocation.pathname,
     saved: () => save.mock.calls.map(([, request]) => request.input.patch),
     [Symbol.asyncDispose]: () => screens.disposeAsync(),
@@ -250,6 +254,31 @@ describe("threads kept on the main server", () => {
     await expect.element(rows).toHaveLength(1);
     await rows.click();
     await vi.waitFor(() => expect(app.path()).toBe("/server/tiles"));
+  });
+
+  it("deletes the copies of a lost machine once that is confirmed, or says why not", async () => {
+    await using app = await show(
+      <>
+        <KeptThreadsSettings />
+        <ConfirmDialogHost />
+      </>,
+      { machines: [{ ...machine, canDelete: true, problem: "Its access was revoked." }] },
+    );
+    app.remove.mockReturnValueOnce(Effect.fail(new KeptThreadError({ message: "Disk error." })));
+    for (const says of ["Disk error.", "Its access was revoked."]) {
+      await page.getByRole("button", { name: "More actions for desktop" }).click();
+      await page.getByRole("menuitem", { name: "Delete its copies" }).click();
+      const question = page.getByRole("alertdialog");
+      await expect.element(question.getByText(/they are gone for good/)).toBeVisible();
+      await question.getByRole("button", { name: "Confirm" }).click();
+      await expect.element(page.getByText(says)).toBeVisible();
+    }
+    expect(app.remove.mock.calls.map(([, request]) => request)).toEqual(
+      Array.from({ length: 2 }, () => ({
+        environmentId: server,
+        input: { environmentId: desktop },
+      })),
+    );
   });
 
   it("shows nothing from a server that keeps no threads", async () => {

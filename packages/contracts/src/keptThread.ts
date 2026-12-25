@@ -9,6 +9,7 @@ export const KeptMachine = Schema.Struct({
   away: Schema.Boolean,
   threadCount: NonNegativeInt,
   problem: Schema.NullOr(Schema.String),
+  canDelete: Schema.optionalKey(Schema.Boolean),
 });
 export type KeptMachine = typeof KeptMachine.Type;
 
@@ -41,6 +42,9 @@ export const KeptThreadsListInput = Schema.Struct({
   threadId: Schema.optionalKey(ThreadId),
 });
 export type KeptThreadsListInput = typeof KeptThreadsListInput.Type;
+
+export const KeptThreadsDeleteInput = Schema.Struct({ environmentId: EnvironmentId });
+export type KeptThreadsDeleteInput = typeof KeptThreadsDeleteInput.Type;
 
 export const KeptThreadOpenInput = Schema.Struct({
   environmentId: EnvironmentId,

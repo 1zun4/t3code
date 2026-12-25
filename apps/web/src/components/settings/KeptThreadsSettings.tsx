@@ -1,11 +1,18 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, KeptMachine, KeptThread, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { part, plural, useGT, useMessages } from "gt-react";
-import { SearchIcon, XIcon } from "lucide-react";
+import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useOpenKeptThread } from "~/hooks/useOpenKeptThread";
@@ -17,6 +24,7 @@ import {
 } from "~/state/environments";
 import { keepsThreads, keptThreadEnvironment } from "~/state/keptThreads";
 import { useEnvironmentQuery } from "~/state/query";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { formatDayAwareTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -31,6 +39,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
@@ -73,6 +82,21 @@ function KeptMachineRow({
   const searchRef = useRef<HTMLInputElement>(null);
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const { opening, openThread } = useOpenKeptThread(machine.environmentId, keeper);
+  const remove = useAtomCommand(keptThreadEnvironment.remove, { reportFailure: false });
+  const mayDelete = useAtomValue(keptThreadEnvironment.remove.permissionAtom(keeper.environmentId));
+  const [failure, setFailure] = useState<string | null>(null);
+  const problem = failure ?? machine.problem;
+  const deleteCopies = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt`Delete the copies of all threads on ${{ machine: machine.label }}? If ${{ machine: machine.label }} is lost, they are gone for good.`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return;
+    const { environmentId } = machine;
+    const result = await remove({ environmentId: keeper.environmentId, input: { environmentId } });
+    const hasFailed = result._tag === "Failure" && !isAtomCommandInterrupted(result);
+    setFailure(hasFailed ? thrownErrorMessage(squashAtomCommandFailure(result), m) : null);
+  };
   const lastContact = formatDayAwareTimestamp(
     DateTime.formatIso(machine.lastContactAt),
     timestampFormat,
@@ -107,21 +131,40 @@ function KeptMachineRow({
                     },
                   )}`}`}
             </p>
-            {machine.problem === null ? null : (
-              <p className="text-xs text-destructive">{machine.problem}</p>
-            )}
+            {problem === null ? null : <p className="text-xs text-destructive">{problem}</p>}
           </div>
         </div>
-        {machine.away && machine.threadCount > 0 ? (
-          <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-1">
+          {machine.away && machine.threadCount > 0 ? (
             <Button size="xs" variant="outline" onClick={() => setListing(true)}>
               {opening === null ? null : <Spinner />}
               {opening === null
                 ? gt`Open its threads (${{ count: machine.threadCount }})`
                 : gt`Opening…`}
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          {machine.canDelete === true && mayDelete ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={gt`More actions for ${{ label: machine.label }}`}
+                  />
+                }
+              >
+                <EllipsisIcon className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem variant="destructive" onClick={() => void deleteCopies()}>
+                  {gt`Delete its copies`}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+        </div>
       </div>
       <Dialog open={listing} onOpenChange={setListing}>
         <DialogPopup

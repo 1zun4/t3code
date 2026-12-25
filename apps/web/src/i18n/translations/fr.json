@@ -17518,6 +17518,13 @@
   "b6e27ab2537ef874": "En créer un",
   "6d8e4ebc889bace9": "Ajouter un compte",
   "b530a9237cb6df05": ["Fils conservés sur ", ["machine"]],
+  "7f85bbb71663dc44": [
+    "Supprimer les copies de tous les fils de ",
+    ["machine"],
+    " ? Si ",
+    ["machine"],
+    " est perdue, ils disparaissent définitivement."
+  ],
   "d527aa73d5f6e078": ["Absente depuis ", ["time"]],
   "d95855c349d15cb6": [
     [
@@ -18818,6 +18825,7 @@
   "9e36adf4dc5897ed": "Éteindre",
   "257f2edb4e1d924d": "Allumer",
   "587680cf8c576047": ["Plus d’actions pour ", ["label"]],
+  "14f9bb2fb3fc7244": "Supprimer ses copies",
   "671234f2277096ae": "Ne plus utiliser comme serveur principal",
   "3a098d86b7f6c820": "Utiliser comme serveur principal",
   "d3efaf1ffad35073": ["Serveur principal : ", ["machine"]],

@@ -4364,6 +4364,8 @@ const layerWsRpc = (
             Effect.map(waking.threads(environmentId, threadId), (threads) => ({ threads })),
           [WS_METHODS.keptThreadsOpen]: ({ environmentId, threadId }) =>
             waking.open(environmentId, threadId),
+          [WS_METHODS.keptThreadsDelete]: ({ environmentId }) =>
+            Effect.as(waking.remove(environmentId), {}),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { type AuthSessionId, CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AuthSessionId, CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -20,6 +20,7 @@ import {
   until,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  copiedMachine,
   copiedTo,
   eventually,
   keptOn,
@@ -105,7 +106,7 @@ it.live("a thread of a provider that is not signed in there can still be read", 
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("no copy opens while its machine answers or after its link was revoked", () =>
+it.live("no copy opens or goes while its machine answers", () =>
   Effect.gen(function* () {
     const { laptop, box } = yield* makeCopied({
       box: { pauses: { beforeWaking: "1 second", untilAway: "1 minute" } },
@@ -113,13 +114,13 @@ it.live("no copy opens while its machine answers or after its link was revoked",
     const waking = yield* box.waking;
     const refused = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
     expect(refused.message).toMatch(/^Laptop may still be running\./);
-    const machine = yield* Effect.flatMap(box.shelf, (shelf) =>
-      shelf.machine(laptop.environmentId),
-    );
-    yield* box.auth.revokeSession((machine?.sessionId ?? "") as AuthSessionId);
-    const revoked = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
-    expect(revoked.message).toBe("The link from Laptop was revoked.");
-    expect(yield* waking.machines).toEqual([]);
+    const undeleted = yield* Effect.flip(waking.remove(laptop.environmentId));
+    expect(undeleted.message).toMatch(/^Laptop still copies its threads here\./);
+    expect(yield* waking.machines).toMatchObject([
+      { away: false, canDelete: false, problem: null },
+    ]);
+    const { sessionId } = yield* copiedMachine(box, laptop);
+    yield* box.auth.revokeSession(AuthSessionId.make(sessionId));
     const status = yield* eventually(
       laptop.copying,
       (found): found is NonNullable<typeof found> => found !== null && found.problem !== null,

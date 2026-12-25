@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 
 import {
   asked,
+  createThread,
   idle,
   layerTestHost,
   makeMachine,
@@ -183,30 +184,70 @@ it.live("a settings file that cannot be read deletes no copies, also right after
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("the copies of a revoked link are deleted after an hour, and not before", () =>
+it.live("the copies of a revoked link stay and open until a person deletes them", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const { root, repo, laptop, box } = yield* makeCopied();
-    const other = yield* makeMachine("Other", root, {
-      projects: [projectAt("project:shop", repo, { title: "Shop" })],
-      settings: { mainServer: box.environmentId },
-      rhythm: { afterRun: "50 millis", beat: "200 millis" },
+    const { laptop, box } = yield* makeRunning({
+      box: { pauses: { beforeWaking: "2 seconds", untilAway: "0 millis" } },
     });
-    yield* other.linkTo(box);
-    yield* asked(other, "project:shop");
-    yield* copiedTo(box, other);
-    const revoked = Effect.fnUntraced(function* (machine: typeof laptop, minutes: number) {
-      yield* machine.stop;
-      const { sessionId } = yield* copiedMachine(box, machine);
-      yield* box.auth.revokeSession(AuthSessionId.make(sessionId)).pipe(minutesAhead(minutes));
-      return fileSystem.exists((yield* recordOf(box, machine)).root);
-    });
-    const before = yield* revoked(laptop, 0);
-    const lately = yield* revoked(other, 2);
-    yield* box.restart.pipe(minutesAhead(61));
-    yield* eventually(before, (found): found is false => !found);
-    expect(yield* lately).toBe(true);
-    yield* box.restart.pipe(minutesAhead(63));
-    yield* eventually(lately, (found): found is false => !found);
+    yield* laptop.stop;
+    const { goodbye, sessionId } = yield* copiedMachine(box, laptop);
+    expect(goodbye?.threads).toMatchObject([{ threadId }]);
+    yield* box.auth.revokeSession(AuthSessionId.make(sessionId));
+    yield* box.restart.pipe(minutesAhead(24 * 60));
+    const waking = yield* box.waking;
+    expect(yield* waking.machines).toMatchObject([
+      {
+        label: "Laptop",
+        threadCount: 1,
+        canDelete: true,
+        problem: expect.stringContaining("was revoked"),
+      },
+    ]);
+    const opened = yield* waking
+      .open(laptop.environmentId, threadId)
+      .pipe(minutesAhead(24 * 60 + 1));
+    const { root } = yield* recordOf(box, laptop);
+    expect(yield* fileSystem.exists(root)).toBe(true);
+    yield* waking.remove(laptop.environmentId);
+    expect(yield* fileSystem.exists(root)).toBe(false);
+    expect(yield* waking.machines).toEqual([]);
+    expect((yield* threadsOn(box)).map(({ id }) => id)).toEqual([opened.threadId]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("deleting the copies of a machine keeps the thread that went on, and it copies again", () =>
+  Effect.gen(function* () {
+    const other = ThreadId.make("thread:other");
+    let isCut = false;
+    const { laptop, box } = yield* makeRunning({}, (main) =>
+      relayTo(
+        main,
+        () => Effect.void,
+        () => Effect.sync(() => !isCut),
+      ),
+    );
+    yield* createThread(laptop, "project:shop", null, other);
+    yield* send(laptop, "look at the logout too", true, other);
+    yield* copiedTo(box, laptop, undefined, other);
+    isCut = true;
+    yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found?.problem != null,
+    );
+    const waking = yield* box.waking;
+    yield* waking.remove(laptop.environmentId);
+    expect(yield* waking.threads(laptop.environmentId)).toEqual([]);
+    isCut = false;
+    yield* copiedTo(box, laptop);
+    yield* copiedTo(box, laptop, undefined, other);
+
+    yield* laptop.stop;
+    const there = yield* landedOn(box, laptop);
+    yield* waking.remove(laptop.environmentId);
+    expect(yield* waking.threads(laptop.environmentId)).toMatchObject([{ openedAs: there }]);
+    expect(yield* waking.machines).toMatchObject([{ threadCount: 1, canDelete: false }]);
+    yield* laptop.restart;
+    yield* until(laptop, threadId, ({ thread }) => thread.handoff?.state === "departed");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

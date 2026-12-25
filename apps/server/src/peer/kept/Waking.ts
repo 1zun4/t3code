@@ -22,7 +22,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -88,6 +87,7 @@ export class Waking extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<KeptThreadOpenResult, KeptThreadError>;
+    readonly remove: (environmentId: EnvironmentId) => Effect.Effect<void, KeptThreadError>;
   }
 >()("t3/peer/kept/Waking") {}
 
@@ -386,8 +386,7 @@ const make = Effect.gen(function* () {
       const machine = yield* shelf.machine(environmentId);
       const entry = (yield* shelf.entries(environmentId)).get(threadId);
       const isStanding =
-        machine?.goodbye?.boot === goodbye.boot &&
-        (yield* shelf.revokedAt(machine.sessionId)) === null;
+        machine?.goodbye?.boot === goodbye.boot && !(yield* shelf.isRevoked(machine.sessionId));
       return isStanding && machine !== null && entry !== undefined ? { machine, entry } : null;
     });
     const before = yield* current;
@@ -609,11 +608,6 @@ const make = Effect.gen(function* () {
         }
         return { threadId: shell.id, projectId: shell.projectId };
       }
-      if ((yield* shelf.revokedAt(machine.sessionId)) !== null) {
-        return yield* new KeptThreadError({
-          message: `The link from ${machine.label} was revoked.`,
-        });
-      }
       const refusal = Effect.gen(function* () {
         const latest =
           (yield* shelf.machine(environmentId).pipe(Effect.mapError(failed))) ?? machine;
@@ -624,7 +618,8 @@ const make = Effect.gen(function* () {
         }
         const isLeaving = latest.goodbye?.threads.some((one) => one.threadId === threadId);
         const isOpened = entry.landed !== null && entry.landed.how !== "woken";
-        const isComing = isLeaving === true && entry.problem === null && !isOpened;
+        const isWaking = isLeaving === true && !(yield* shelf.isRevoked(latest.sessionId));
+        const isComing = isWaking && entry.problem === null && !isOpened;
         if (isComing && (yield* landingOf(entry).pipe(Effect.mapError(failed))) === null) {
           return yield* new KeptThreadError({
             message: `${machine.label} shut down while this thread was working. It goes on here by itself within a few minutes.`,
@@ -665,17 +660,23 @@ const make = Effect.gen(function* () {
     const found = [];
     for (const machine of yield* shelf.machines) {
       const { environmentId, label, lastContactAt } = machine;
-      const { size } = yield* shelf.entries(environmentId);
+      const entries = yield* shelf.entries(environmentId);
+      const { size } = entries;
       const problem = yield* shelf.problem(environmentId);
       if (size === 0 && problem === null) continue;
-      if ((yield* shelf.revokedAt(machine.sessionId)) !== null) continue;
+      const isRevoked = yield* shelf.isRevoked(machine.sessionId);
+      const away = yield* isAway(machine);
       found.push({
         environmentId,
         label,
         lastContactAt: DateTime.makeUnsafe(lastContactAt),
-        away: yield* isAway(machine),
+        away,
         threadCount: size,
-        problem,
+        problem: isRevoked
+          ? "The access of this machine was revoked. Its copies stay until you delete them."
+          : problem,
+        canDelete:
+          isRevoked || (away && [...entries.values()].some(({ landed }) => landed === null)),
       });
     }
     return found;
@@ -713,15 +714,26 @@ const make = Effect.gen(function* () {
       );
   }, Effect.mapError(failed));
 
-  const sweep = Effect.gen(function* () {
-    const hourAgo = DateTime.subtract(yield* DateTime.now, { hours: 1 });
-    for (const machine of yield* shelf.machines) {
-      const revokedAt = yield* shelf.revokedAt(machine.sessionId);
-      if (revokedAt !== null && DateTime.isLessThan(revokedAt, hourAgo)) {
-        yield* locks.withLock(machine.environmentId, shelf.remove(machine.environmentId, "all"));
+  const remove: Waking["Service"]["remove"] = Effect.fn("Waking.remove")(
+    function* (environmentId) {
+      const machine = yield* shelf.machine(environmentId);
+      if (machine === null) return;
+      if (yield* shelf.isRevoked(machine.sessionId)) {
+        return yield* shelf.remove(environmentId, "all");
       }
-    }
-  }).pipe(Effect.ignoreCause({ log: true }));
+      if (!(yield* isAway(machine))) {
+        return yield* new KeptThreadError({
+          message: `${machine.label} still copies its threads here. Stop using this machine as its main server first.`,
+        });
+      }
+      const waiting = [...(yield* shelf.entries(environmentId))].flatMap(([threadId, entry]) =>
+        entry.landed === null ? [threadId] : [],
+      );
+      yield* shelf.remove(environmentId, waiting);
+    },
+    (effect, environmentId) => locks.withLock(environmentId, effect),
+    Effect.mapError((error) => (isKeptThreadError(error) ? error : failed(error))),
+  );
 
   const noteWork = Effect.fn("Waking.noteWork")(
     function* (worked: ThreadId) {
@@ -758,11 +770,10 @@ const make = Effect.gen(function* () {
         if (machine.goodbye === null) continue;
         yield* wakeLater(machine.environmentId, machine.goodbye).pipe(Effect.forkIn(scope));
       }
-      yield* sweep.pipe(Effect.repeat(Schedule.spaced("10 minutes")));
     }).pipe(Effect.ignoreCause({ log: true })),
   );
 
-  return Waking.of({ welcome, part, machines, threads: listed, open });
+  return Waking.of({ welcome, part, machines, threads: listed, open, remove });
 });
 
 export const layer = Layer.effect(Waking, make);

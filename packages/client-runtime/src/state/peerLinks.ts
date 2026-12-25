@@ -233,13 +233,14 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
 export function createKeptThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const overview = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:kept-threads:overview",
+    tag: WS_METHODS.keptThreadsOverview,
+    staleTimeMs: 10_000,
+    refreshIntervalMs: 15_000,
+  });
   return {
-    overview: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:kept-threads:overview",
-      tag: WS_METHODS.keptThreadsOverview,
-      staleTimeMs: 10_000,
-      refreshIntervalMs: 15_000,
-    }),
+    overview,
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:kept-threads:list",
       tag: WS_METHODS.keptThreadsList,
@@ -253,6 +254,12 @@ export function createKeptThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.environmentId, input.threadId]),
       },
+    }),
+    remove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:kept-threads:delete",
+      tag: WS_METHODS.keptThreadsDelete,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(overview({ environmentId, input: {} }))),
     }),
   };
 }
