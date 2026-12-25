@@ -252,7 +252,7 @@ const sessionOf = Effect.fn("contents.sessionOf")(function* (
   };
 });
 
-const queuedIn = Effect.fn("contents.queuedIn")(function* (
+export const queuedIn = Effect.fn("contents.queuedIn")(function* (
   threadId: OrchestrationV2AppThread["id"],
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;

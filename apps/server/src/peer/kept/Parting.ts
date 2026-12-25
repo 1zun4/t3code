@@ -25,6 +25,7 @@ import { restartContinuationRun } from "../../orchestration-v2/RestartContinuati
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import { withoutEarlier } from "./commands.ts";
+import { queuedIn } from "./contents.ts";
 import { remoteTasks, unfinished } from "./family.ts";
 import * as MainServer from "./MainServer.ts";
 import { leaveNotice, placeOf, wentOnInBoth } from "./notice.ts";
@@ -175,6 +176,35 @@ const tellGiver = (
     `This task went on on ${departed.label}: ${placeOf(departed, title)}. Its result does not come here. Read it there with t3_thread_read.`,
   );
 
+const clearQueue = Effect.fn("Parting.clearQueue")(function* (threadId: ThreadId, label: string) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  for (const { kind, message } of yield* queuedIn(threadId)) {
+    if (message.runId === null) continue;
+    if (kind === "queued") {
+      const files = message.attachments.map(({ name }) => name);
+      yield* leaveNotice(
+        threadId,
+        `kept:${message.runId}`,
+        `This was still queued here when the thread went on on ${label}: ${[message.text, ...files].filter(Boolean).join(", ")}`,
+      );
+    }
+    yield* threads.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(`command:kept:${message.runId}:cancel`),
+      threadId,
+      runId: message.runId,
+    });
+  }
+});
+
+export const clearQueues = Effect.gen(function* () {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { threads: shells } = yield* threads.getShellSnapshot({ activityCandidatesOnly: true });
+  for (const { handoff, id } of shells) {
+    if (handoff?.state === "departed") yield* clearQueue(id, handoff.label);
+  }
+});
+
 interface Presence {
   readonly startedAt: number;
   readonly awakeSince: number;
@@ -256,6 +286,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
         createdAt.epochMilliseconds > since,
     );
     const waits = awakeSince >= since && !isAsked;
+    if (waits) yield* clearQueue(threadId, label);
     yield* leaveNotice(
       threadId,
       `kept:${copy}`,
@@ -266,6 +297,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
     if (waits) yield* stop(threadId, copy);
     return { threadId, copy, outcome: "both" as const };
   }
+  yield* clearQueue(threadId, label);
   if (!isMoved) {
     const departed = { ...there, state: "departed" as const, handoffId: copy, label };
     const isLive = startedAt < since && isRunning;

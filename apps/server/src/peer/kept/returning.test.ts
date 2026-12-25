@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { AuthSessionId, EventId, MessageId } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  EventId,
+  MessageId,
+  type OrchestrationV2ThreadProjection,
+  RunId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -81,6 +87,54 @@ it.live("a turn that ended after the opened copy was taken keeps the thread open
     expect(here.thread.handoff).toBeUndefined();
     expect(noticesIn(here)).toHaveLength(1);
     expect(noticesIn(yield* box.orchestrator.getThreadProjection(there))).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const queuedHere = "This was still queued here when the thread went on on Box: ";
+const saidBySystem = (messages: OrchestrationV2ThreadProjection["messages"]) =>
+  messages.flatMap(({ createdBy, text }) => (createdBy === "system" ? [text] : []));
+
+it.live("a thread that went on there keeps nothing queued here, but the words", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning();
+    yield* send(laptop, "then fix the logout", true);
+    yield* copiedTo(box, laptop, ({ waiting }) => waiting.length > 0);
+    yield* laptop.stop;
+    yield* idle(box, yield* landedOn(box, laptop));
+    yield* laptop.restart;
+    const { messages, runs } = yield* until(
+      laptop,
+      threadId,
+      ({ thread }) => thread.handoff?.state === "departed",
+    );
+    expect(runs[1]).toMatchObject({ status: "cancelled" });
+    expect(saidBySystem(messages)).toEqual([`${queuedHere}then fix the logout`]);
+
+    const run = { ...runs[1]!, id: RunId.make("run:left"), userMessageId: MessageId.make("left") };
+    const message = messages.find(({ runId }) => runId === runs[1]?.id)!;
+    const now = yield* DateTime.now;
+    const scope = { threadId, runId: run.id, occurredAt: now };
+    yield* laptop.sink.write({
+      events: [
+        {
+          ...scope,
+          id: EventId.make("event:left:message"),
+          type: "message.updated",
+          payload: { ...message, id: run.userMessageId, runId: run.id },
+        },
+        {
+          ...scope,
+          id: EventId.make("event:left:run"),
+          type: "run.created",
+          providerInstanceId: run.providerInstanceId,
+          payload: { ...run, ordinal: 3, status: "queued", completedAt: null },
+        },
+      ],
+    });
+    yield* laptop.restart;
+    yield* until(laptop, threadId, (found) => found.runs[2]?.status === "cancelled").pipe(
+      Effect.timeout("20 seconds"),
+    );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -226,6 +280,8 @@ it.live("a machine that crashed waits in a thread that a person continued elsewh
           () => Effect.succeed(true),
         ),
     );
+    yield* send(laptop, "then fix the logout", true);
+    yield* copiedTo(box, laptop, ({ waiting }) => waiting.length > 0);
     yield* answered(laptop, "Half of it is done.");
     isCut = true;
     yield* laptop.stop;
@@ -239,9 +295,11 @@ it.live("a machine that crashed waits in a thread that a person continued elsewh
       ({ runs }) => runs[0]?.status === "interrupted",
     ).pipe(Effect.timeout("20 seconds"));
     expect(here.thread.handoff).toBeUndefined();
-    expect(here.messages.map(({ text }) => text)).toContainEqual(
+    expect(here.runs[1]?.status).toBe("cancelled");
+    expect(saidBySystem(here.messages)).toEqual([
+      `${queuedHere}then fix the logout`,
       expect.stringMatching(/^This thread went on on Box: .* Send a message to continue here\.$/),
-    );
+    ]);
     yield* until(box, there, (found) => noticesIn(found).length === 1);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );

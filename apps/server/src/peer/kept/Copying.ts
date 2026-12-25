@@ -483,6 +483,9 @@ const make = Effect.gen(function* () {
       Effect.provideContext(services),
     ),
   );
+  yield* forkParked(
+    Parting.clearQueues.pipe(Effect.provideContext(services), Effect.ignoreCause({ log: true })),
+  );
   yield* forkParked(noteSleep.pipe(Effect.andThen(Effect.sleep("10 seconds")), Effect.forever));
   yield* forkParked(copying.pipe(Effect.provideContext(services)));
   yield* forkParked(
