@@ -19667,6 +19667,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ]);
   });
+  const repeatUnlessMoved = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (yield* awaitsMove(run))
+      yield* repeatRunUpdate(run.threadId, run.id).pipe(
+        Effect.delay(MOVE_GRACE),
+        FiberSet.run(parentTaskSyncRetries),
+      );
+  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -19765,11 +19772,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
-      if (yield* awaitsMove(run))
-        yield* repeatRunUpdate(threadId, run.id).pipe(
-          Effect.delay(MOVE_GRACE),
-          FiberSet.run(parentTaskSyncRetries),
-        );
+      yield* repeatUnlessMoved(run);
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
@@ -19987,6 +19990,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               const parentThreadId = thread?.lineage.parentThreadId;
               if (parentThreadId === undefined || parentThreadId === null) return;
               yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
+              const run =
+                thread?.latestRunId == null
+                  ? undefined
+                  : yield* projectionStore.getRun(threadId, thread.latestRunId);
+              if (run !== undefined) yield* repeatUnlessMoved(run);
             }).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("Failed to recover terminal app-owned subagent", {

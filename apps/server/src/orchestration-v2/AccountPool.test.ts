@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -25,9 +26,12 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -35,6 +39,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import { AccountPool } from "./AccountPool.ts";
@@ -147,6 +152,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
   readonly signedIn?: ReadonlyArray<ProviderInstanceId>;
   readonly adapters?: ReadonlyArray<ProviderInstanceId>;
   readonly snoozeLimitedThreads?: boolean;
+  readonly databaseLayer?: Layer.Layer<SqlClient.SqlClient>;
 }) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cwd = yield* checkpointWorkspace("account-pool");
@@ -223,6 +229,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-account-pool-",
     name: "account-pool",
+    ...(options?.databaseLayer === undefined ? {} : { databaseLayer: options.databaseLayer }),
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
       adapters,
       options?.sharesSessions
@@ -1246,8 +1253,20 @@ describe("a background command that ends after the limit", () => {
 });
 
 describe("the parent of a limited subagent", () => {
-  const delegate = Effect.gen(function* () {
-    const pool = yield* startPool({ sharesSessions: true });
+  const heardBy = (
+    { orchestrator }: Pick<Effect.Success<ReturnType<typeof startPool>>, "orchestrator">,
+    parentThreadId: ThreadId,
+  ) =>
+    Effect.map(orchestrator.getThreadProjection(parentThreadId), ({ subagents }) =>
+      subagents.map((task) => `${task.prompt}: ${task.status}`).toSorted(),
+    );
+  const delegateOn = Effect.fnUntraced(function* (
+    databaseLayer?: Layer.Layer<SqlClient.SqlClient>,
+  ) {
+    const pool = yield* startPool({
+      sharesSessions: true,
+      ...(databaseLayer === undefined ? {} : { databaseLayer }),
+    });
     const { orchestrator } = pool;
     const parentThreadId = yield* pool.create("thread:parent");
     const { turn } = yield* pool.startedBy(pool.send(parentThreadId, "Delegate the review"));
@@ -1267,11 +1286,9 @@ describe("the parent of a limited subagent", () => {
         creationSource: "mcp",
       }),
     );
-    const heard = Effect.map(orchestrator.getThreadProjection(parentThreadId), ({ subagents }) =>
-      subagents.map((task) => `${task.prompt}: ${task.status}`).toSorted(),
-    );
-    return { ...pool, child, heard, parentThreadId };
+    return { ...pool, child, heard: heardBy(pool, parentThreadId), parentThreadId };
   });
+  const delegate = delegateOn();
 
   it.effect("hears only the result when the other account takes over", () =>
     Effect.gen(function* () {
@@ -1414,10 +1431,27 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 
-  it.effect("hears of the limit after all when the thread does not move", () =>
+  it.effect.each([
+    { name: "when the thread does not move", restarts: false },
+    { name: "when the server restarted meanwhile", restarts: true },
+  ])("hears of the limit after all $name", ({ restarts }) =>
     Effect.gen(function* () {
-      const { child, end, eventSink, heard, state } = yield* delegate;
+      const database = Layer.succeedContext(
+        yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+      const before = yield* Scope.make();
+      const { child, end, parentThreadId, ...delegated } = yield* delegateOn(database).pipe(
+        Scope.provide(before),
+      );
       yield* end(child, { limitedForHours: 1 });
+      let pool: Pick<typeof delegated, "eventSink" | "orchestrator" | "state"> = delegated;
+      if (restarts) {
+        yield* Scope.close(before, Exit.void);
+        pool = yield* startPool({ sharesSessions: true, databaseLayer: database });
+        yield* pool.orchestrator.recoverDelegatedTasks;
+      }
+      const { eventSink, state } = pool;
+      const heard = heardBy(pool, parentThreadId);
       yield* TestClock.adjust("5 seconds");
       assert.deepEqual(yield* heard, ["Review the change: running"]);
       state.usedPercent = [100, 100];
