@@ -7,6 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -39,6 +40,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import type * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as Cargo from "../cargo/Cargo.ts";
 import type * as Logbook from "../cargo/Logbook.ts";
+import { isNotice } from "../cargo/pause.ts";
 import { movesDirectory } from "../cargo/Staging.ts";
 import type * as HandoffGit from "../handoff/HandoffGit.ts";
 import type * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
@@ -82,7 +84,8 @@ export class Copying extends Context.Service<
   { readonly status: Effect.Effect<Copied | null> }
 >()("t3/peer/kept/Copying") {}
 
-const isRunning = ({ activityRunStatus }: OrchestrationV2ThreadShell) => activityRunStatus != null;
+const isRunning = ({ activityRunStatus, pendingBackgroundTasks }: OrchestrationV2ThreadShell) =>
+  activityRunStatus != null || backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []);
 
 const isCopied = (shell: OrchestrationV2ThreadShell) =>
   (shell.handoff === undefined || shell.handoff.state === "failed") &&
@@ -135,7 +138,7 @@ const make = Effect.gen(function* () {
 
   let copies = new Map<ThreadId, Wire.Kept>();
   const sent = new Map<ThreadId, ReadonlyArray<string>>();
-  const rests = new Map<ThreadId, { readonly until: number; readonly isWhileRunning: boolean }>();
+  const rests = new Map<ThreadId, { readonly from: number; readonly pause: number }>();
   const askedAt = new Map<ThreadId, number>();
   const refusedAt = new Map<EnvironmentId, number>();
   const memory = path.join(config.stateDir, "main-servers.json");
@@ -288,15 +291,15 @@ const make = Effect.gen(function* () {
         (left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
       );
     const afterRun = Duration.toMillis(rhythm.afterRun);
+    const whileRunning = Duration.toMillis(rhythm.whileRunning);
     const dueAt = (shell: OrchestrationV2ThreadShell) => {
       const at = askedAt.get(shell.id);
       if (at !== undefined) return at + afterRun;
-      const rest = rests.get(shell.id);
-      const until = rest?.isWhileRunning === true && !isRunning(shell) ? 0 : (rest?.until ?? 0);
+      const { from, pause } = rests.get(shell.id) ?? { from: 0, pause: 0 };
+      if (isRunning(shell) && copies.has(shell.id)) return from + Math.max(pause, whileRunning);
       const { latestRunCompletedAt, latestRunRequestedAt, updatedAt } = shell;
       const ended = latestRunCompletedAt ?? latestRunRequestedAt ?? updatedAt;
-      const isAtWork = isRunning(shell) && copies.has(shell.id);
-      return Math.max(until, isAtWork ? 0 : ended.epochMilliseconds + afterRun);
+      return Math.max(from + pause, ended.epochMilliseconds + afterRun);
     };
     const seen = new Set(shells.map(({ id }) => id));
     for (const id of stuck.keys()) if (!copied.some((shell) => shell.id === id)) stuck.delete(id);
@@ -370,11 +373,7 @@ const make = Effect.gen(function* () {
     if (isLatelyUsed(shell, before)) sent.set(shell.id, messages.map(Parting.markOf));
     else sent.delete(shell.id);
     const after = yield* Clock.currentTimeMillis;
-    const pause = Math.max(
-      isRunning(shell) ? Duration.toMillis(rhythm.whileRunning) : 0,
-      4 * (after - before),
-    );
-    rests.set(shell.id, { until: after + pause, isWhileRunning: isRunning(shell) });
+    rests.set(shell.id, { from: after, pause: 4 * (after - before) });
     if (problem === null) stuck.delete(shell.id);
     else stuck.set(shell.id, `The folder of "${shell.title}" could not be copied: ${problem}`);
   }, Effect.scoped);
@@ -410,10 +409,7 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           Effect.sync(() => {
             stuck.set(shell.id, `"${shell.title}" could not be copied: ${error.message}`);
-            rests.set(shell.id, {
-              until: now + Duration.toMillis("5 minutes"),
-              isWhileRunning: false,
-            });
+            rests.set(shell.id, { from: now, pause: Duration.toMillis("5 minutes") });
           }),
         ),
         Effect.catchIf(
@@ -470,7 +466,8 @@ const make = Effect.gen(function* () {
     threads.streamDomainEvents.pipe(
       Stream.runForEach((event) => {
         const { threadId, type } = event;
-        const isAsked = type === "message.updated" && event.payload.role === "user";
+        const isAsked =
+          type === "message.updated" && event.payload.role === "user" && !isNotice(event.payload);
         if (isAsked) askedAt.set(threadId, event.occurredAt.epochMilliseconds);
         return isAsked ||
           [

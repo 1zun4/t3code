@@ -13,7 +13,17 @@ import {
   threadId,
   write,
 } from "../cargo/Cargo.testkit.ts";
-import { copiedTo, eventually, keptOn, makePair, makeRunning } from "./kept.testkit.ts";
+import {
+  copiedTo,
+  eventually,
+  keptOn,
+  listed,
+  makeCopied,
+  makePair,
+  makeRunning,
+  settled,
+  woken,
+} from "./kept.testkit.ts";
 
 it.live("a message queued while its thread works is copied soon, with what is attached", () =>
   Effect.gen(function* () {
@@ -74,6 +84,31 @@ it.live(
         laptop.copying,
         (found): found is NonNullable<typeof found> => found?.remaining === 0,
       );
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a thread whose subagents go on after its turn is copied at the pace of a running one",
+  () =>
+    Effect.gen(function* () {
+      const { laptop, box } = yield* makeCopied({
+        laptop: { rhythm: { whileRunning: "1 hour" } },
+      });
+      yield* listed(laptop, [
+        { taskId: "review", description: "Review the change", kind: "background_task" },
+      ]);
+      const { stamp } = yield* copiedTo(box, laptop);
+      yield* woken(laptop, "One of two reviewers is done");
+      const other = ThreadId.make("thread:other");
+      yield* asked(laptop, "project:shop", null, other);
+      yield* settled(laptop, box, other);
+      yield* send(laptop, "and again", false, other);
+      yield* idle(laptop, other);
+      yield* settled(laptop, box, other);
+      expect((yield* keptOn(box, laptop))?.stamp).toBe(stamp);
+      yield* listed(laptop, []);
+      yield* woken(laptop, "Both reviewers are done");
+      yield* settled(laptop, box);
     }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

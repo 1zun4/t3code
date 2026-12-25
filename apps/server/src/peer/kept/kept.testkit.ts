@@ -1,7 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a plain relay in front of a real server.
 import * as NodeHttp from "node:http";
 
-import { CommandId, EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  type OrchestrationV2PendingBackgroundTask,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,6 +20,7 @@ import type * as Scope from "effect/Scope";
 import {
   asked,
   heldTurns,
+  idle,
   running,
   type Machine,
   makeMachine,
@@ -67,7 +75,7 @@ export const copiedTo = (
     (entry): entry is Shelf.Entry => entry !== undefined && isThere(entry),
   );
 
-const settled = Effect.fnUntraced(function* (laptop: Machine, box: Machine, id = threadId) {
+export const settled = Effect.fnUntraced(function* (laptop: Machine, box: Machine, id = threadId) {
   const { thread } = yield* laptop.orchestrator.getThreadProjection(id);
   const stamp = DateTime.formatIso(thread.updatedAt);
   return yield* copiedTo(box, laptop, (entry) => entry.stamp >= stamp, id);
@@ -145,6 +153,48 @@ export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: str
   });
   const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
   return subagents[0]!.childThreadId!;
+});
+
+export const listed = Effect.fnUntraced(function* (
+  laptop: Machine,
+  pendingBackgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+) {
+  const { providerThreads } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const own = providerThreads[0]!;
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:listed:${DateTime.formatIso(now)}`),
+        type: "provider-thread.updated",
+        threadId,
+        driver: own.driver,
+        providerInstanceId: own.providerInstanceId,
+        occurredAt: now,
+        payload: { ...own, pendingBackgroundTasks, updatedAt: now },
+      },
+    ],
+  });
+});
+
+export const woken = Effect.fnUntraced(function* (laptop: Machine, text: string) {
+  yield* laptop.orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "agent",
+    creationSource: "provider",
+    commandId: CommandId.make(`command:woken:${text}`),
+    threadId,
+    messageId: MessageId.make(`message:woken:${text}`),
+    text,
+    attachments: [],
+    notification: {
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: text,
+    },
+    dispatchMode: { type: "queue_after_active" },
+  });
+  return yield* idle(laptop, threadId);
 });
 
 export const recordOf = Effect.fnUntraced(function* (box: Machine, laptop: Machine, id = threadId) {
