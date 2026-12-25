@@ -5,11 +5,7 @@ import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
-import {
-  environmentHidesHostResourcesAtom,
-  environmentHostPressureAtom,
-  environmentPresentations,
-} from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { HiddenThreadContext } from "./backgroundThread";
 import {
@@ -156,8 +152,7 @@ export function ThreadDetailsMachineLoad({
     readDocumentVisible,
     readServerDocumentVisible,
   );
-  const hidesLoad = useAtomValue(environmentHidesHostResourcesAtom(environmentId));
-  const pollingActive = !hiddenThread && documentVisible && !hidesLoad;
+  const pollingActive = !hiddenThread && documentVisible;
   const result = useAtomValue(
     pollingActive
       ? serverEnvironment.liveHostResources({ environmentId, input: {} })

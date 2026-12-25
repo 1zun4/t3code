@@ -19,7 +19,6 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { fakeTimers, render } from "../../../../test/render";
 import {
-  environmentHidesHostResourcesAtom,
   environmentHostPressureAtom,
   environmentPresentations,
   environmentSummaries,
@@ -74,7 +73,7 @@ const load = (cpu: number, memory: number, disk: number): HostResourcesSnapshot 
   disks: [{ mount: "/", freeBytes: 100 * GB * (1 - disk / 100), totalBytes: 100 * GB }],
 });
 
-async function setup({ hidesServerLoad = false } = {}) {
+async function setup() {
   const stack = new AsyncDisposableStack();
   const { innerWidth, innerHeight } = window;
   stack.defer(() => page.viewport(innerWidth, innerHeight));
@@ -129,10 +128,6 @@ async function setup({ hidesServerLoad = false } = {}) {
     );
   const registry = AtomRegistry.make({
     initialValues: [
-      Atom.initialValue(
-        environmentHidesHostResourcesAtom(EnvironmentId.make("server")),
-        hidesServerLoad,
-      ),
       Atom.initialValue(
         environmentHostPressureAtom,
         new Map([[EnvironmentId.make("server"), { ...CALM_HOST_PRESSURE, memory: "elevated" }]]),
@@ -243,16 +238,6 @@ describe("SidebarMeters", () => {
     test.dropServer();
     await expect.element(server).toHaveAccessibleName("server. Offline");
     await expect.element(memory).not.toBeInTheDocument();
-  });
-
-  it("shows no load for a machine whose agents run elsewhere", async () => {
-    await using test = await setup({ hidesServerLoad: true });
-    await using screen = await render(test.meters);
-    await expect.element(screen.getByText("23%")).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: /^server/ }))
-      .toHaveAccessibleName("server");
-    expect([...test.watched]).toEqual(["studio"]);
   });
 
   it("keeps open details inside the window when the first load arrives", async () => {

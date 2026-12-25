@@ -15,7 +15,6 @@ import { useRef, useState } from "react";
 import { formatBytes, formatFixed } from "../../../lib/formatBytes";
 import { useEnvironmentMachines } from "../../../state/environments";
 import {
-  environmentHidesHostResourcesAtom,
   environmentHostPressureAtom,
   environmentSummaries,
   useEnvironmentPresentation,
@@ -119,9 +118,8 @@ function MachineRow({
   const connectionStatus = useMachineStatus(machine);
   const { environmentId, environmentLabel: label } = machine;
   const connected = machine.connectionState === "connected";
-  const hidesLoad = useAtomValue(environmentHidesHostResourcesAtom(environmentId));
   const resources =
-    live && connected && !hidesLoad
+    live && connected
       ? serverEnvironment.liveHostResources({ environmentId, input: {} })
       : IDLE_HOST_RESOURCES_ATOM;
   const sample = useAtomValue(resources, readSample);
@@ -131,7 +129,7 @@ function MachineRow({
   );
   const [lastSample, setLastSample] = useState(sample);
   if (sample !== null && sample !== lastSample) setLastSample(sample);
-  const load = connected && lastSample && !hidesLoad ? machineLoad(lastSample, pressure) : null;
+  const load = connected && lastSample ? machineLoad(lastSample, pressure) : null;
   const status = failed ? gt`Unavailable` : connectionStatus;
   const readings = load
     ? [
