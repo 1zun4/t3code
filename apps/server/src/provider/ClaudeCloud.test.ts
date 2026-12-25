@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
   ProviderDriverKind,
@@ -10,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { withClaudeCloud, withCloudToggle } from "./ClaudeCloud.ts";
@@ -41,10 +41,20 @@ function fakeAdapter(name: string, calls: Array<string>, created: string) {
       Effect.sync(() => {
         calls.push(`${name} opens ${input.initialNativeThreadId ?? "fresh"}`);
         return {
-          events: Stream.make({
-            type: "subagent.updated",
-            subagent: { nativeTaskRef: { nativeId: "task", strength: "strong" } },
-          }),
+          events: Stream.make(
+            {
+              type: "subagent.updated",
+              subagent: { nativeTaskRef: { nativeId: "task", strength: "strong" } },
+            },
+            {
+              type: "turn_item.updated",
+              turnItem: {
+                type: "dynamic_tool",
+                title: "Read /state/files/1f3a/page.png",
+                viewedImagePath: "/state/files/1f3a/page.png",
+              },
+            },
+          ),
           resumeThread: ({
             providerThread,
           }: {
@@ -102,19 +112,35 @@ describe("ClaudeCloud", () => {
     assert.deepEqual(ids(effort), ["ultracode", "cloud"]);
   });
 
-  it.effect("offers no Stop for subagents that work in the cloud", () =>
+  it.effect("offers no Stop for subagents of the cloud, and names its pictures by file", () =>
     Effect.gen(function* () {
       const { open } = setup();
-      const strength = (selection: ModelSelection) =>
+      const shown = (selection: ModelSelection) =>
         open(selection).pipe(
-          Effect.flatMap(({ events }) => Stream.runHead(events)),
-          Effect.map((event) => Option.getOrUndefined(event)),
-          Effect.map((event) =>
-            event?.type === "subagent.updated" ? event.subagent.nativeTaskRef?.strength : undefined,
+          Effect.flatMap(({ events }) => Stream.runCollect(events)),
+          Effect.map((events) =>
+            events.map((event) =>
+              event.type === "subagent.updated"
+                ? event.subagent.nativeTaskRef?.strength
+                : event.type === "turn_item.updated"
+                  ? event.turnItem.title
+                  : undefined,
+            ),
           ),
         );
-      assert.equal(yield* strength(here), "strong");
-      assert.equal(yield* strength(cloud), "weak");
+      assert.deepEqual(yield* shown(here), ["strong", "Read /state/files/1f3a/page.png"]);
+      assert.deepEqual(yield* shown(cloud), ["weak", "Read page.png"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a turn goes on in the cloud without a new message", () =>
+    Effect.gen(function* () {
+      const { calls, open } = setup();
+      const remote = yield* open(cloud, "cloud-1");
+      yield* remote.resumeTurn!({
+        messageId: MessageId.make("message"),
+      } as ProviderAdapter.ProviderAdapterResumeTurnInput);
+      assert.deepEqual(calls.slice(1), ["cloud gets Continue where you left off."]);
     }).pipe(Effect.scoped),
   );
 

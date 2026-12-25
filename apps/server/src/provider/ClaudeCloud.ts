@@ -9,6 +9,7 @@ import {
   type ProviderAdapterOpenSessionInput,
   ProviderAdapterResumeThreadError,
   type ProviderAdapterSessionRuntime,
+  resumeTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { runsInClaudeCloud } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -54,16 +55,17 @@ function cannotResume(
   });
 }
 
-const withoutStop = (event: ProviderAdapterEvent): ProviderAdapterEvent =>
-  event.type === "subagent.updated" && event.subagent.nativeTaskRef !== null
-    ? {
-        ...event,
-        subagent: {
-          ...event.subagent,
-          nativeTaskRef: { ...event.subagent.nativeTaskRef, strength: "weak" },
-        },
-      }
-    : event;
+function fromCloud(event: ProviderAdapterEvent): ProviderAdapterEvent {
+  if (event.type === "subagent.updated" && event.subagent.nativeTaskRef !== null) {
+    const nativeTaskRef = { ...event.subagent.nativeTaskRef, strength: "weak" as const };
+    return { ...event, subagent: { ...event.subagent, nativeTaskRef } };
+  }
+  if (event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool") {
+    const picture = event.turnItem.viewedImagePath?.split("/").at(-1);
+    if (picture) return { ...event, turnItem: { ...event.turnItem, title: `Read ${picture}` } };
+  }
+  return event;
+}
 
 function inCloud(
   input: ProviderAdapterOpenSessionInput,
@@ -75,8 +77,13 @@ function inCloud(
     get providerSession() {
       return runtime.providerSession;
     },
-    events: Stream.map(runtime.events, withoutStop),
+    events: Stream.map(runtime.events, fromCloud),
     servesSelection: runsInClaudeCloud,
+    resumeTurn: (turn) => {
+      const { resume: _, ...input } = resumeTurnInput(turn);
+      const message = { ...input.message, text: "Continue where you left off." };
+      return runtime.startTurn({ ...input, message });
+    },
     resumeThread: (resume) => {
       const nativeThreadId = resume.providerThread.nativeThreadRef?.nativeId;
       if (nativeThreadId == null || isCloudSession(nativeThreadId)) {
