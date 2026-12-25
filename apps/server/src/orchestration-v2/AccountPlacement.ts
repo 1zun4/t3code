@@ -10,7 +10,9 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings as Settings,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   latestExecutedRun,
@@ -82,6 +84,45 @@ export function runsAcrossAccounts(
     candidate === previous ? { ...previous, providerThreadId: run.providerThreadId } : candidate,
   );
 }
+
+export const withRefusedNotices = Effect.fn("AccountPlacement.withRefusedNotices")(function* (
+  projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
+) {
+  const refused = runs.flatMap(({ id, status }) =>
+    status === "failed" || status === "cancelled" ? [id] : [],
+  );
+  if (refused.length === 0) return items;
+  const { messages, turnItems } = yield* projections.getThreadRecords(
+    threadId,
+    ["messages", "turnItems"],
+    {
+      messageRunIds: refused,
+      messageRoles: ["user"],
+      turnItemRunIds: refused,
+      turnItemTypes: ["notification"],
+    },
+  );
+  const notices = new Map(turnItems.map((item) => [item.id, item]));
+  const prompts = new Map<string, OrchestrationV2TurnItem>();
+  for (const { attachments, createdBy, creationSource, id: messageId, text } of messages) {
+    const notice = notices.get(IdAllocator.derive.userTurnItem({ messageId }));
+    if (notice?.type !== "notification" || text === "") continue;
+    prompts.set(notice.id, {
+      ...notice,
+      type: "user_message",
+      inputIntent: "turn_start",
+      messageId,
+      attachments,
+      createdBy,
+      creationSource,
+      text,
+    });
+  }
+  return items.map((item) => prompts.get(item.id) ?? item);
+});
 
 export function accountsOf(
   settings: Settings,

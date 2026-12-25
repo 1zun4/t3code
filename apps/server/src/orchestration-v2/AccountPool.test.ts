@@ -576,6 +576,19 @@ it.effect("a run that hits its limit continues on the other account with the sam
   }),
 );
 
+it.effect("a notice that its account refuses reaches the agent of the other account", () =>
+  Effect.gen(function* () {
+    const { create, end, notice, send, startedBy, sweep } = yield* startPool();
+    const threadId = yield* create("thread:notice");
+    yield* end(yield* startedBy(send(threadId, "Watch the pull request")));
+    const refused = yield* startedBy(notice(threadId, "Checks failed on line 42"));
+    yield* end(refused, { limitedForHours: 1 });
+    const { turn } = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+    assert.equal(turn.modelSelection.instanceId, second);
+    assert.include(turn.message.text, "Checks failed on line 42");
+  }),
+);
+
 it.effect("a chosen account runs until its quota is spent", () =>
   Effect.gen(function* () {
     const { accounts, orchestrator, sweep, threadIds } = yield* limitThreads(1, {
@@ -1318,6 +1331,7 @@ describe("a background command that ends after the limit", () => {
           ? startedBy(Effect.repeat(sweep, { times: 1 }))
           : startedBy(send(threadId, message));
         assert.deepEqual(yield* accounts(threadId), [first, first, second]);
+        assert.include(turn.message.text, "Build finished");
         assert.include(turn.message.text, "Duration: 3m19s");
       }),
   );
@@ -1372,13 +1386,8 @@ describe("the parent of a limited subagent", () => {
     Effect.map(orchestrator.getThreadProjection(parentThreadId), ({ subagents }) =>
       subagents.map((task) => `${task.prompt}: ${task.status}`).toSorted(),
     );
-  const delegateOn = Effect.fnUntraced(function* (
-    databaseLayer?: Layer.Layer<SqlClient.SqlClient>,
-  ) {
-    const pool = yield* startPool({
-      sharesSessions: true,
-      ...(databaseLayer === undefined ? {} : { databaseLayer }),
-    });
+  const delegateOn = Effect.fnUntraced(function* (options?: Parameters<typeof startPool>[0]) {
+    const pool = yield* startPool({ sharesSessions: true, ...options });
     const { orchestrator } = pool;
     const parentThreadId = yield* pool.create("thread:parent");
     const { turn } = yield* pool.startedBy(pool.send(parentThreadId, "Delegate the review"));
@@ -1479,6 +1488,33 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 
+  it.effect.each([true, false])(
+    "reads a result once when its own account refuses it: shared sessions %s",
+    (sharesSessions) =>
+      Effect.gen(function* () {
+        const { child, end, orchestrator, parentThreadId, send, startedBy, sweep, turns } =
+          yield* delegateOn({ sharesSessions });
+        yield* end(turns[0]!);
+        yield* end(child, { reports: [says("The change breaks line 42.")] });
+        const { runs } = yield* orchestrator.getThreadProjection(parentThreadId);
+        const { generation, messageId, taskIds } = runs[0]!.delegatedCompletion!.delivery!;
+        const refused = yield* startedBy(
+          send(parentThreadId, "Delegated task finished", {
+            messageId,
+            delegatedCompletion: { parentRunId: runs[0]!.id, generation, taskIds },
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+        );
+        assert.include(refused.turn.message.text, "The change breaks line 42.");
+        yield* end(refused, { limitedForHours: 1 });
+        const { turn } = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+        assert.equal(turn.modelSelection.instanceId, second);
+        assert.equal(turn.message.text.includes("The change breaks line 42."), !sharesSessions);
+      }),
+  );
+
   it.effect("waits for the run on the other account", () =>
     Effect.gen(function* () {
       const { child, end, startedBy, sweep, threads } = yield* delegate;
@@ -1552,9 +1588,9 @@ describe("the parent of a limited subagent", () => {
         yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
       );
       const before = yield* Scope.make();
-      const { child, end, parentThreadId, ...delegated } = yield* delegateOn(database).pipe(
-        Scope.provide(before),
-      );
+      const { child, end, parentThreadId, ...delegated } = yield* delegateOn({
+        databaseLayer: database,
+      }).pipe(Scope.provide(before));
       yield* end(child, { limitedForHours: 1 });
       let pool: Pick<typeof delegated, "eventSink" | "orchestrator" | "state"> = delegated;
       if (restarts) {

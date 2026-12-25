@@ -152,6 +152,7 @@ import {
   makeAwaitsMove,
   MOVE_GRACE,
   planOrKeepAccount,
+  withRefusedNotices,
 } from "./AccountPlacement.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -2208,10 +2209,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
           );
 
-  const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
+  const readProviderSwitchItems = (threadId: ThreadId, runs: ReadonlyArray<OrchestrationV2Run>) =>
     projectionStore
-      .getProviderSwitchHistory(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      .getProviderSwitchHistory(
+        threadId,
+        runs.map((run) => run.id),
+      )
+      .pipe(
+        Effect.flatMap((items) => withRefusedNotices(projectionStore, threadId, runs, items)),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
@@ -3382,10 +3389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     : []),
                   ...(coveredRuns.length === 0
                     ? []
-                    : yield* readProviderSwitchItems(
-                        threadId,
-                        coveredRuns.map((run) => run.id),
-                      )),
+                    : yield* readProviderSwitchItems(threadId, coveredRuns)),
                 ],
                 createdAt: now,
               })
@@ -10501,10 +10505,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : []),
           ...(providerSwitchCoveredRuns.length === 0
             ? []
-            : yield* readProviderSwitchItems(
-                command.threadId,
-                providerSwitchCoveredRuns.map((run) => run.id),
-              )),
+            : yield* readProviderSwitchItems(command.threadId, providerSwitchCoveredRuns)),
         ];
     const providerSwitchTransferId =
       !hasProviderSwitchHistory || providerSwitchFromProviderInstanceId === undefined
