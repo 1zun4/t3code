@@ -111,6 +111,28 @@ it.live("what a repository has besides the thread's branch is named", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live(
+  "a folder that is not committed yet brings its env file and names what else is ignored",
+  () =>
+    Effect.gen(function* () {
+      const { path, repo, laptop, box } = yield* makeShop;
+      yield* write(path.join(repo, ".git", "info", "exclude"), "*.db\nnode_modules/\n");
+      yield* write(path.join(repo, "admin", "main.ts"), "export {};\n");
+      yield* write(path.join(repo, "admin", ".env"), "TOKEN=1\n");
+      yield* write(path.join(repo, "admin", "local.db"), "rows\n");
+      yield* write(path.join(repo, "admin", "node_modules", "left", "index.js"), "\n");
+      yield* write(path.join(repo, "deploy", ".env"), "KEY=1\n");
+      yield* asked(laptop, "project:shop");
+
+      const { there } = yield* move(laptop, box);
+      const landed = there.thread.worktreePath ?? "";
+      expect(yield* read(path.join(landed, "admin", "main.ts"))).toBe("export {};\n");
+      expect(yield* read(path.join(landed, "admin", ".env"))).toBe("TOKEN=1\n");
+      expect(yield* read(path.join(landed, "deploy", ".env"))).toBe("KEY=1\n");
+      expect(yield* noteOn(box)).toContain("Stayed on Laptop: ignored files: admin/local.db.");
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("every tracked folder either moves or is named with its reason", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;

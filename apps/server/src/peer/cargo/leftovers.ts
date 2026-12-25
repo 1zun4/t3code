@@ -1,5 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -41,17 +42,34 @@ export const worktreesOf = (cwd: string) =>
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 
-export const ignoredIn = (cwd: string, repository: ReadonlyArray<string> = []) =>
-  git(cwd, [
+export const ignoredIn = Effect.fn("leftovers.ignoredIn")(function* (
+  cwd: string,
+  repository: ReadonlyArray<string> = [],
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const status = yield* git(cwd, [
     ...repository,
-    "ls-files",
+    "status",
+    "--porcelain",
     "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-    "--no-empty-directory",
-  ]).pipe(Effect.map(entries));
+    "--no-renames",
+    "--ignore-submodules=all",
+    "--ignored=matching",
+    "--untracked-files=normal",
+  ]);
+  const ignored = entries(status).flatMap((entry) =>
+    entry.startsWith("!! ") ? [entry.slice("!! ".length)] : [],
+  );
+  return yield* Effect.filter(ignored, (entry) =>
+    entry.endsWith("/")
+      ? fileSystem.readDirectory(path.join(cwd, entry)).pipe(
+          Effect.map((inside) => inside.length > 0),
+          Effect.orElseSucceed(() => true),
+        )
+      : Effect.succeed(true),
+  );
+});
 
 export const withoutRebuilt = (ignored: ReadonlyArray<string>, sent: ReadonlyArray<string>) =>
   ignored.filter(
