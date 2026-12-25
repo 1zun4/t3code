@@ -14,6 +14,7 @@ import {
   write,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  aheadBy,
   answered,
   copiedTo,
   eventually,
@@ -92,14 +93,16 @@ it.live(
   "a thread whose subagents go on after its turn is copied at the pace of a running one",
   () =>
     Effect.gen(function* () {
+      let minutes = 0;
       const { laptop, box } = yield* makeCopied({
         laptop: { rhythm: { whileRunning: "1 hour" } },
-      });
+      }).pipe(aheadBy(() => minutes));
       yield* listed(laptop, [
         { taskId: "review", description: "Review the change", kind: "background_task" },
       ]);
       const { stamp } = yield* copiedTo(box, laptop);
       yield* woken(laptop, "One of two reviewers is done");
+      minutes = 30;
       const other = ThreadId.make("thread:other");
       yield* asked(laptop, "project:shop", null, other);
       yield* settled(laptop, box, other);
