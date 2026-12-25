@@ -104,20 +104,17 @@ jobs:
 
   android:
     name: Android
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
           fetch-depth: 2
           persist-credentials: false
           sparse-checkout: fork
       - id: app
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^ HEAD -- fork; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
+        run: git diff --quiet HEAD^ HEAD -- fork || echo 'changed=true' >> "$GITHUB_OUTPUT"
       - uses: gradle/actions/setup-gradle@v6
         if: steps.app.outputs.changed
         with:

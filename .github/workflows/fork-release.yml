@@ -141,7 +141,7 @@ jobs:
     name: Android
     needs: tag
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
@@ -152,7 +152,8 @@ jobs:
         with:
           gradle-version: 9.9.4
           cache-disabled: true
-      - run: gradle -p fork/android assembleRelease -Pversion=${{ needs.tag.outputs.version }}
+      - run: gradle -p fork/android test lint assembleRelease -Pversion=${{ needs.tag.outputs.version }}
+        timeout-minutes: 10
       - name: Sign the app with the key that assetlinks.json names
         env:
           KEYSTORE: ${{ secrets.IZUNA_CODE_KEYSTORE }}
@@ -174,18 +175,21 @@ jobs:
 
   publish:
     name: Publish
-    needs: [check, tag, linux, windows, android]
+    needs: [check, tag, linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
+    outputs:
+      app: ${{ steps.release.outputs.app }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           pattern: "{desktop,cli,android}-*"
           merge-multiple: true
           path: assets
-      - name: Publish the release, or leave a draft when this is not main
+      - id: release
+        name: Publish the release, or leave a draft when this is not main
         working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,5 +204,37 @@ jobs:
           for script in install.sh install.ps1; do
             gh api "repos/$GH_REPO/contents/scripts/$script?ref=$TAG" -H 'Accept: application/vnd.github.raw' > "$script"
           done
+          if [ ! -e Izuna-Code.apk ]; then
+            echo 'app=last' >> "$GITHUB_OUTPUT"
+            for last in $(gh release list --exclude-drafts --json tagName --jq '.[].tagName'); do
+              gh release download "$last" --pattern Izuna-Code.apk && break
+              rm -f Izuna-Code.apk
+            done
+          fi
           gh release create "$TAG" ./* --verify-tag --draft="$DRAFT" --latest --title "${TAG#v}" \
             --notes 'Unofficial fork of T3 Code, not affiliated with, endorsed by or maintained by T3 Tools, Inc.'
+
+  attach:
+    name: Attach the Android app
+    needs: [tag, android, publish]
+    if: needs.publish.outputs.app == 'last'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-apk
+      - name: Replace the last app in the release, which stays until the new one is uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.tag.outputs.version }}
+        run: |
+          mv Izuna-Code.apk next.apk
+          gh release upload "$TAG" next.apk --clobber
+          next=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name == "next.apk").apiUrl')
+          test -n "$next"
+          gh release delete-asset "$TAG" Izuna-Code.apk --yes || true
+          gh api -X PATCH "$next" -f name=Izuna-Code.apk --silent
