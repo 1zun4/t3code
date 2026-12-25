@@ -72,6 +72,13 @@ const notStored = (cause: unknown) =>
 
 type Source = (typeof Cargo.Order.Type)["source"];
 
+export const threadIdOf = Effect.fn("Staging.threadIdOf")(function* (source: Source, move: string) {
+  const crypto = yield* Digest.Digest;
+  const name = `${source.environmentId}\n${source.threadId}\n${move}`;
+  const sum = yield* crypto.digest(Digest.sha256, new TextEncoder().encode(name));
+  return ThreadId.make(`thread:import:${Hex.encode(sum).slice(0, 32)}`);
+}, Effect.orDie);
+
 export class Staging extends Context.Service<
   Staging,
   {
@@ -137,12 +144,9 @@ const make = Effect.gen(function* () {
 
   const landed: Staging["Service"]["landed"] = Effect.fn("Staging.landed")(
     function* (source, move) {
-      const name = `${source.environmentId}\n${source.threadId}\n${move}`;
-      const sum = yield* crypto.digest(Digest.sha256, new TextEncoder().encode(name));
-      return yield* threads.getThreadShell(
-        ThreadId.make(`thread:import:${Hex.encode(sum).slice(0, 32)}`),
-      );
+      return yield* threads.getThreadShell(yield* threadIdOf(source, move));
     },
+    Effect.provideService(Digest.Digest, crypto),
     Effect.mapError(
       (cause) =>
         new StagingRefusedError({ status: 500, detail: "The threads could not be read.", cause }),

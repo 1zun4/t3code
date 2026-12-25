@@ -181,7 +181,15 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        ...(handoff.held === true
+          ? { description: gt`Sending a message keeps it here instead.` }
+          : {}),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

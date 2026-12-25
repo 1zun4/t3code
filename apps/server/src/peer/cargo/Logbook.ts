@@ -1,4 +1,9 @@
-import { OrchestrationV2LimitRecovery, RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestrationV2LimitRecovery,
+  RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,6 +45,7 @@ const Voyage = Schema.Struct({
       recovery: Schema.NullOr(OrchestrationV2LimitRecovery),
     }),
   ),
+  unconfirmed: Schema.optionalKey(Schema.Record(Schema.String, EnvironmentId)),
 });
 
 export type Voyage = typeof Voyage.Type;
@@ -52,6 +58,8 @@ const encodePages = Schema.encodeEffect(Schema.fromJsonString(Pages));
 const decodePages = Schema.decodeUnknownEffect(Schema.fromJsonString(Pages));
 
 const BLANK: Voyage = { held: [], interrupted: [], stopped: [], neighbours: {} };
+const isBlank = (entry: Voyage) =>
+  Object.values(entry).every((part) => Object.keys(part).length === 0);
 
 type WriteError = PlatformError.PlatformError | Schema.SchemaError;
 
@@ -112,7 +120,10 @@ const make = Effect.gen(function* () {
       yield* change(({ folders, threads }) => {
         const { [threadId]: entry = BLANK, ...others } = threads;
         const edited = edit(entry);
-        return { folders, threads: edited === null ? others : { ...others, [threadId]: edited } };
+        return {
+          folders,
+          threads: edited === null || isBlank(edited) ? others : { ...others, [threadId]: edited },
+        };
       });
     },
   );

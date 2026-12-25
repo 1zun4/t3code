@@ -244,7 +244,8 @@ const goOn = Effect.fn("pause.goOn")(function* (
     ({ id }) =>
       unsentManualContinuationSource({ manualContinuationOfRunId: id }, records)?.id ?? [],
   );
-  const isCutShort = cut.length > unsent.length;
+  const isCutShort =
+    cut.length > unsent.length && latestExecutedRun(records.runs)?.id === cut.at(-1)?.id;
   if (isCutShort || stopped.length > 0) {
     const there = isFailed ? handoff.label : "another machine";
     const text = [
@@ -317,9 +318,9 @@ export const giveBack = Effect.fn("pause.giveBack")(
     }
     yield* logbook.noteThread(threadId, (now) => {
       if (now.before?.id !== entry.before?.id) return now;
-      return state === "departed" || Object.keys(now.neighbours).length === 0
-        ? null
-        : { held: [], interrupted: [], stopped: [], neighbours: now.neighbours };
+      if (state === "departed") return null;
+      const { before: _, ...rest } = now;
+      return { ...rest, held: [], interrupted: [], stopped: [] };
     });
   },
   Effect.ignoreCause({ log: true }),

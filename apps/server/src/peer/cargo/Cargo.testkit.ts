@@ -91,6 +91,7 @@ import {
 import { CloneSilence } from "./Destination.ts";
 import * as Cargo from "./layer.ts";
 import * as Staging from "./Staging.ts";
+import { ConfirmEvery } from "./unconfirmed.ts";
 
 class MachineApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
@@ -363,6 +364,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly cargo?: boolean;
     readonly freeDiskBytes?: number;
     readonly answerWithin?: Duration.Input;
+    readonly confirmEvery?: Duration.Input;
     readonly lostImportReplies?: Ref.Ref<number>;
     readonly onImport?: Effect.Effect<void>;
     readonly onRequest?: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void>;
@@ -462,6 +464,9 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     options.answerWithin === undefined
       ? Layer.empty
       : Layer.succeed(Staging.AnswerWithin, options.answerWithin),
+    options.confirmEvery === undefined
+      ? Layer.empty
+      : Layer.succeed(ConfirmEvery, options.confirmEvery),
     options.cloneSilence === undefined
       ? Layer.empty
       : Layer.succeed(CloneSilence, options.cloneSilence),
@@ -509,6 +514,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
         Layer.mergeAll(
           McpHttpServer.layerOrchestratorToolkit,
           McpHttpServer.layerProjectRegistration,
+          McpHttpServer.layerThreadToolkit,
           McpHttpServer.layerAttachmentToolkit,
         ).pipe(provideMachine),
       ).pipe(

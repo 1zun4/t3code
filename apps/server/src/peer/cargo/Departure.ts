@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -47,6 +48,7 @@ import {
 import { makeIsManagedWorktreePath } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
+import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Cargo from "./Cargo.ts";
@@ -57,6 +59,7 @@ import { nestedRepositories, withoutNested } from "./nestedRepositories.ts";
 import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
 import * as Transcript from "./Transcript.ts";
+import * as Unconfirmed from "./unconfirmed.ts";
 import { branchOf, checkoutOf, repositoryOf, stateOf, unfinishedIn } from "./workingTree.ts";
 
 type Order = typeof Cargo.Order.Type;
@@ -246,12 +249,15 @@ export const layer = Layer.effect(
     const removedFrom = yield* makeFindRemovedWorktree();
     const isManaged = yield* makeIsManagedWorktreePath;
     const services = yield* Effect.context<
+      | Digest.Digest
       | FileSystem.FileSystem
       | HttpClient.HttpClient
       | Logbook.Logbook
       | ManagedProjectFolders.ManagedProjectFolders
       | Path.Path
+      | PeerForwarding.PeerForwarding
       | PeerLinks.PeerLinks
+      | ProjectionStore.ProjectionStoreV2
       | ProjectService.ProjectService
       | ProviderRegistry.ProviderRegistry
       | RepositoryIdentityResolver.RepositoryIdentityResolver
@@ -419,7 +425,10 @@ export const layer = Layer.effect(
           Effect.provideContext(services),
           Effect.ignoreCause({ log: true }),
         ),
-      ).pipe(Effect.andThen(stock.start_()));
+      ).pipe(
+        Effect.andThen(forkParked(Unconfirmed.follow.pipe(Effect.provideContext(services)))),
+        Effect.andThen(stock.start_()),
+      );
 
     return ThreadHandoff.ThreadHandoff.of({ ...stock, options, start, start_ });
   }),

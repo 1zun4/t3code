@@ -120,6 +120,8 @@ Both machines need this version of T3 Code or a newer one, a link with **Full ac
 - **The session** of Claude and Codex moves too. Other agents continue with the most recent messages. Linked pull requests stay linked, and watched ones are watched there.
 - **These stay here**, and the agent is told: other ignored files, unpushed branches and stashes the thread does not use, subagent threads, side chats, and scheduled tasks. A scheduled task that sends to the thread turns off the next time it runs, so create it again there.
 
+If the other machine goes away while the thread lands there, the move waits for it. After about a minute you can also send a message here, and the thread goes on here instead. A copy that did land there is archived when that machine is back.
+
 A Git thread continues in a new worktree. If its worktree here was cleaned up, it is checked out again before the move. If its branch is checked out there or has other commits, that branch is left alone and the worktree starts on the thread's commit without a branch. A thread that moves back continues in the folder it left, on its branch. If that folder changed in the meantime, it is left alone and the thread gets a new worktree. End a rebase or merge before you move.
 
 A **No project** thread gets a new folder with its Git history, but without `node_modules` and Python environments. One without a folder of its own here starts there with an empty one. A project folder that is not a Git repository goes into the folder of the same name, with its repositories and up to 50 MB of other files. A file that was changed there stays, and the one from here goes into a `.moved-from-<machine>` folder. The home folder itself does not move, and `.ssh`, `.gnupg`, `.aws` and `.kube` folders always stay.
