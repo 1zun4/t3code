@@ -29,12 +29,17 @@ const LONGEST_TEXT = 30_000;
 
 const agentName = (driver: ProviderDriverKind) => PROVIDER_DISPLAY_NAMES[driver] ?? driver;
 
-const agentChange = ({ agent }: Manifest["from"], { driver, label, model }: Landed["here"]) =>
-  agent === undefined || driver === undefined || agent.driver === driver
+const agentChange = ({ agent }: Manifest["from"], { driver, label, model }: Landed["here"]) => {
+  if (agent === undefined || driver === undefined) return [];
+  if (agent.driver !== driver) {
+    return [
+      `${label} has no ${agentName(agent.driver)}, so this thread goes on with ${agentName(driver)} (${model}).`,
+    ];
+  }
+  return agent.model === model
     ? []
-    : [
-        `${label} has no ${agentName(agent.driver)}, so this thread goes on with ${agentName(driver)} (${model}).`,
-      ];
+    : [`${label} does not offer ${agent.model}, so this thread goes on with ${model}.`];
+};
 
 export const noteFor = ({
   manifest,

@@ -23,6 +23,7 @@ import {
   type Machine,
   makeMachine,
   makeWorld,
+  model,
   modelSelection,
   move,
   noteOn,
@@ -303,6 +304,21 @@ it.live("without a default model that is ready there, such a thread stays", () =
     expect(yield* refusal(laptop, box)).toBe("ACP Registry is not installed on Box.");
     expect(yield* refusal(laptop, desk)).toBe("ACP Registry is not installed on Desk.");
     expect(yield* stagedOn(box)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a model the other machine does not offer gives way to one it has", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith(
+      {},
+      { agents: (codex) => [{ ...codex, models: [model("gpt-7")] }] },
+    );
+    const { there } = yield* move(laptop, box);
+    expect(there.thread.modelSelection).toEqual({ ...modelSelection, model: "gpt-7" });
+    expect(there.runs.map((run) => run.modelSelection.model)).toEqual(["gpt-7"]);
+    expect(yield* noteOn(box)).toContain(
+      "Box does not offer gpt-5.4, so this thread goes on with gpt-7.",
+    );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

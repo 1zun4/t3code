@@ -32,6 +32,7 @@ import * as HandoffImport from "../handoff/HandoffImport.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Berths from "./Berths.ts";
 import * as Cargo from "./Cargo.ts";
+import * as Destination from "./Destination.ts";
 import { git } from "./git.ts";
 import { Landing } from "./Landing.ts";
 import * as Logbook from "./Logbook.ts";
@@ -258,6 +259,7 @@ const layerLanding = Layer.effect(
   Landing,
   Effect.gen(function* () {
     const scope = yield* Scope.Scope;
+    const destination = yield* Destination.Destination;
     const staging = yield* Staging.Staging;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const locks = yield* KeyedLock.make<string>();
@@ -303,10 +305,15 @@ const layerLanding = Layer.effect(
               threadId: input.source.threadId,
             });
           }
+          const modelSelection = yield* destination.selection(
+            input.modelSelection,
+            cargo.move.instanceId,
+            cargo.manifest.from.agent?.driver,
+          );
           const arriving = {
             ...thread,
             linkOrigin: landed?.linkOrigin ?? linkOrigin,
-            modelSelection: { ...input.modelSelection, instanceId: cargo.move.instanceId },
+            modelSelection: landed?.modelSelection ?? modelSelection,
             ...(workspace === undefined || cargo.move.kind === "folder" ? {} : { workspace }),
           };
           const imported = yield* stock

@@ -1,6 +1,7 @@
 import {
   CommandId,
   isProviderAvailable,
+  type ModelSelection,
   type Project,
   ProjectId,
   PROVIDER_DISPLAY_NAMES,
@@ -34,6 +35,7 @@ import * as SourceControlRepositoryService from "../../sourceControl/SourceContr
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as Cargo from "./Cargo.ts";
 import { git, gitLine, lines } from "./git.ts";
+import { selectionOn } from "./modelSelection.ts";
 
 type Order = typeof Cargo.Order.Type;
 type Repository = typeof Cargo.Repository.Type;
@@ -63,6 +65,11 @@ export interface Prepared {
 export class Destination extends Context.Service<
   Destination,
   {
+    readonly selection: (
+      wanted: ModelSelection,
+      instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind | undefined,
+    ) => Effect.Effect<ModelSelection>;
     readonly provider: (
       driver: ProviderDriverKind,
       instanceId: ProviderInstanceId,
@@ -133,6 +140,15 @@ const make = Effect.gen(function* () {
       return yield* new DestinationError({
         detail: `${PROVIDER_DISPLAY_NAMES[driver] ?? driver} is not ${installed ? "signed in" : "installed"} on ${yield* here}.`,
       });
+    },
+  );
+
+  const selection: Destination["Service"]["selection"] = Effect.fn("Destination.selection")(
+    function* (wanted, instanceId, driver) {
+      const found = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
+      return found === undefined
+        ? { ...wanted, instanceId }
+        : selectionOn(found, wanted, yield* defaultSelection, driver);
     },
   );
 
@@ -380,7 +396,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return Destination.of({ provider, prepare });
+  return Destination.of({ selection, provider, prepare });
 });
 
 export const layer = Layer.effect(Destination, make);
