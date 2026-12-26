@@ -1,6 +1,7 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
+import { closeOnBack } from "./lib/closeOnBack";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 import { focusedThreadPopout } from "./threadPopoutStore";
 
@@ -318,6 +319,13 @@ export function showContextMenuFallback<T extends string>(
 
     const dismiss = (restoreFocus = true) => cleanup(null, restoreFocus);
 
+    const closeMenu = (level: number) => {
+      const parent = submenuTriggerStack[level];
+      if (!parent) return cleanup(null);
+      parent.focus({ preventScroll: true });
+      closeMenusFromLevel(level);
+    };
+
     const cleanup = (result: T | null, restoreFocus = true) => {
       if (isDisposed) {
         return;
@@ -327,6 +335,7 @@ export function showContextMenuFallback<T extends string>(
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
+      ignoreBack();
       ownerDocument.removeEventListener("keydown", onKeyDown, true);
       ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
       ownerDocument.removeEventListener("contextmenu", onContextMenu, true);
@@ -390,14 +399,9 @@ export function showContextMenuFallback<T extends string>(
         case "ArrowLeft":
           if (level === 0) return;
         // Fall through to cancel this submenu only.
-        case "Escape": {
-          const parent = submenuTriggerStack[level];
-          if (parent) {
-            parent.focus({ preventScroll: true });
-            closeMenusFromLevel(level);
-          } else cleanup(null);
+        case "Escape":
+          closeMenu(level);
           break;
-        }
         case "Tab":
           // Tab closes the menu and continues from the element that opened it.
           cleanup(null);
@@ -784,6 +788,7 @@ export function showContextMenuFallback<T extends string>(
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
+    const ignoreBack = closeOnBack(() => closeMenu(menuStack.length - 1));
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
     // Without a source, guess from :focus-visible, which screen reader browse mode does not set.
     // Text fields always match :focus-visible, so they say nothing about how the menu opened.

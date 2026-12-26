@@ -13,7 +13,9 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
+import { androidBrowser, pressBack } from "../../../test/androidBack";
 import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
@@ -125,6 +127,9 @@ vi.mock(import("~/state/issues"), async (original) => {
     }),
   };
 });
+vi.mock("~/components/pullRequest/PullRequestDetailPanel", () => ({
+  PullRequestDetailPanel: () => null,
+}));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -138,6 +143,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 
 import {
   ISSUES_PANEL_REF,
+  selectActiveRightPanel,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -252,6 +258,33 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+
+  it("returns from a linked pull request to its issue on Android's Back", async () => {
+    using setupState = setup();
+    using _android = androidBrowser();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    await page.viewport(390, 844);
+    await using _screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const shownPanel = () =>
+      selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF);
+    await vi.waitFor(() => expect(shownPanel()).toBe("issue"));
+    await act(() =>
+      useRightPanelStore.getState().openPullRequest(ISSUES_PANEL_REF, {
+        projectId: "project-1",
+        repository: "owner/repo",
+        number: 8,
+      }),
+    );
+    expect(shownPanel()).toBe("pull-request");
+
+    await pressBack();
+
+    await vi.waitFor(() => expect(shownPanel()).toBe("issue"));
   });
 
   it("does not add a history entry for every character typed into the search", async () => {

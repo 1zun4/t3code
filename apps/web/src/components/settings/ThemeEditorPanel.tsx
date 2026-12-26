@@ -31,6 +31,7 @@ import {
   type ThemeColorRole,
   type ThemeDefinition,
 } from "../../themePalette";
+import { useCloseOnBack } from "../../hooks/useCloseOnBack";
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -572,6 +573,11 @@ export function ThemeEditorPanel({
     setUsageCount(null);
     setIsInspecting(false);
   };
+
+  useCloseOnBack(open, () => {
+    if (isInspecting) clearInspectorSelection();
+    else onOpenChange(false);
+  });
 
   const selectedHighlightRoles = selectedRole
     ? isAdvanced

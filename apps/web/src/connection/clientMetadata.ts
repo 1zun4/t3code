@@ -32,11 +32,19 @@ function isIpadosDesktopUserAgent(identity: BrowserIdentity): boolean {
   );
 }
 
+function isAndroidDesktopUserAgent(identity: BrowserIdentity): boolean {
+  return (
+    /x11; (linux|cros)/i.test(identity.userAgent) &&
+    /^linux a/i.test(identity.platform) &&
+    identity.maxTouchPoints > 0
+  );
+}
+
 export function browserClientOs(identity: BrowserIdentity): ClientOs {
   const userAgent = identity.userAgent;
   if (userAgent.trim() === "") return "unknown";
   if (/iphone|ipad|ipod/i.test(userAgent) || isIpadosDesktopUserAgent(identity)) return "iOS";
-  if (/android/i.test(userAgent)) return "Android";
+  if (/android/i.test(userAgent) || isAndroidDesktopUserAgent(identity)) return "Android";
   if (/cros/i.test(userAgent)) return "ChromeOS";
   if (/windows/i.test(userAgent)) return "Windows";
   if (/macintosh|mac os x/i.test(userAgent)) return "macOS";
@@ -61,7 +69,8 @@ function browserDeviceType(identity: BrowserIdentity): AuthClientMetadataDeviceT
   if (
     /ipad|tablet|kindle|silk/i.test(userAgent) ||
     (/android/i.test(userAgent) && !/mobile/i.test(userAgent)) ||
-    isIpadosDesktopUserAgent(identity)
+    isIpadosDesktopUserAgent(identity) ||
+    isAndroidDesktopUserAgent(identity)
   ) {
     return "tablet";
   }

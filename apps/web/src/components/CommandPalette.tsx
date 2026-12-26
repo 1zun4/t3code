@@ -376,17 +376,14 @@ export function CommandPalette({ children }: { children: ReactNode }) {
             eventDetails.cancel();
             return;
           }
-          if (!open && eventDetails.reason === "escape-key" && state.mode !== "command") {
+          const steppingBack =
+            eventDetails.reason === "escape-key" || eventDetails.reason === "imperative-action";
+          if (!open && steppingBack && state.mode !== "command") {
             eventDetails.cancel();
             dispatchCommandPalette({ _tag: "BackToCommand" });
             return;
           }
-          if (
-            !open &&
-            eventDetails.reason === "escape-key" &&
-            state.mode === "command" &&
-            submenuEscapeRef.current?.()
-          ) {
+          if (!open && steppingBack && state.mode === "command" && submenuEscapeRef.current?.()) {
             eventDetails.cancel();
             return;
           }

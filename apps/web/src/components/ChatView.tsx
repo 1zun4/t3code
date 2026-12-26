@@ -58,6 +58,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useCloseOnBack } from "../hooks/useCloseOnBack";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import {
@@ -2949,6 +2950,24 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
   });
+  const panelShowsSubagent =
+    activeRightPanelSurface?.kind === "linked-thread" ||
+    (activeRightPanelSurface?.kind === "thread" &&
+      rawChildSubagentShells.some(({ id }) => id === activeRightPanelSurface.threadId));
+  const listTabBehindSurface = rightPanelState.surfaces.find(
+    ({ kind }) =>
+      (kind === "subagents" && panelShowsSubagent) ||
+      (kind === "pull-requests" && activeRightPanelSurface?.kind === "pull-request"),
+  );
+  useCloseOnBack(rightPanelMaximized, closePreviewPanelStable);
+  useCloseOnBack(
+    !embedded &&
+      listTabBehindSurface !== undefined &&
+      (rightPanelMaximized || shouldUsePlanSidebarSheet),
+    () => {
+      if (listTabBehindSurface) activateRightPanelSurfaceStable(listTabBehindSurface);
+    },
+  );
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -3377,6 +3396,9 @@ export default function ChatView(props: ChatViewProps) {
     : EMPTY_PROVIDER_SKILLS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  useCloseOnBack(isThreadFindActive, () => {
+    if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
+  });
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);

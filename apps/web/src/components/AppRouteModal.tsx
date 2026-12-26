@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
+import { navigateOnBack } from "../lib/closeOnBack";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
@@ -56,6 +57,8 @@ export function AppRouteModal({
   const router = useRouter();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
   useEffect(closeOpenPopups, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android's Back leaves this page instead of closing the layers of the thread under it
+  useEffect(navigateOnBack, []);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
   // typed. Blur text fields before the navigation renders; other controls keep their focus.

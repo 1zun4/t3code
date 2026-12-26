@@ -130,6 +130,7 @@ export function SidebarRowLayoutRow() {
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  const [open, setOpen] = useState(false);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -144,7 +145,9 @@ export function SidebarRowLayoutRow() {
       }
       control={
         <Dialog
+          open={open}
           onOpenChange={(open) => {
+            setOpen(open);
             // The editor stays mounted during the exit transition.
             if (!open) sensorRef.current?.cancel();
           }}

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 import { fakeTimers } from "../../test/render";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
@@ -226,6 +227,23 @@ describe("workspace area focus", () => {
     details.button.focus();
     details.element.hidden = true;
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
+  it("opens no on-screen keyboard by itself", async () => {
+    const touch = async (enabled: boolean) => {
+      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+    };
+    await touch(true);
+    await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const conversation = fixture.area("conversation", 1);
+    const panel = fixture.area("panel", 3);
+    panel.element.prepend(document.createElement("input"));
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(document.activeElement).toBe(panel.button);
+    panel.element.hidden = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(conversation.element));
   });
 
   it("waits for the selected tab's content while a kept document panel stays mounted", () => {

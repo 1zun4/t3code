@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { isEditableFocused } from "./editableFocus";
 import {
   isElementOfAnyWindow,
   isHTMLElementOfAnyWindow,
@@ -118,6 +119,8 @@ export function createWorkspaceFocusController(doc: Document) {
     keyboardArea?.removeAttribute("data-workspace-keyboard-focus");
     keyboardArea = undefined;
   };
+  const focusRaisesKeyboard = () =>
+    doc.defaultView?.matchMedia("(pointer: coarse)").matches === true;
   const standsInFor = (element: HTMLElement, area: HTMLElement) =>
     element === area ||
     (element.tabIndex < 0 && element.hasAttribute("data-workspace-focus-default"));
@@ -155,11 +158,13 @@ export function createWorkspaceFocusController(doc: Document) {
   const focusArea = (area: HTMLElement, restore = true, nested = true, keepScroll = false) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
     const previous = restore ? lastFocused.get(key) : undefined;
+    const skipsTextFields = nested && focusRaisesKeyboard();
     // Recovering from a removed row lands on a control already in view instead of
     // scrolling the list back to its first one.
     const usable = (element: HTMLElement) =>
       isWorkspaceElementVisible(element) &&
       !element.matches(":disabled") &&
+      !(skipsTextFields && isEditableFocused(element)) &&
       (!keepScroll || element === area || isInScrollView(element));
     const belongs = (element: HTMLElement) => workspaceArea(element) === area && usable(element);
     // A side chat's message input sits in its own area inside the panel. Opening the
@@ -234,7 +239,9 @@ export function createWorkspaceFocusController(doc: Document) {
     );
     const area =
       name === "content"
-        ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
+        ? (areas.find(
+            (element) => element.dataset.workspaceArea === "composer" && !focusRaisesKeyboard(),
+          ) ??
           areas.find(
             (element) =>
               element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
@@ -329,7 +336,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const area = workspaceArea(lost);
     const areaName = area?.dataset.workspaceArea;
-    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+    const recoveryArea =
+      areaName === "conversation" && !focusRaisesKeyboard() ? "composer" : areaName;
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;

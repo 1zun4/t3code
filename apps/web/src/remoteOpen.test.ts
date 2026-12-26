@@ -143,6 +143,20 @@ describe("remoteFallbackEditors", () => {
       }),
     ).toEqual(["vscode"]);
   });
+
+  it.each([
+    ["none on an Android tablet that asks for desktop sites", "Linux x86_64", "Linux armv81", []],
+    ["none where such a tablet says ChromeOS", "CrOS x86_64 14541.0.0", "Linux armv81", []],
+    ["VS Code on a Chromebook", "CrOS x86_64 14541.0.0", "Linux x86_64", ["vscode"]],
+  ])("offers %s", (_name, system, platform, editors) => {
+    expect(
+      remoteFallbackEditors({
+        userAgent: `Mozilla/5.0 (X11; ${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36`,
+        platform,
+        maxTouchPoints: 5,
+      }),
+    ).toEqual(editors);
+  });
 });
 
 describe("buildRemoteOpenUrl", () => {

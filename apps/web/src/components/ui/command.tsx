@@ -22,11 +22,14 @@ import {
   DIALOG_SURFACE_CLASS,
 } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
-import { closeOpenPopups } from "~/components/ui/open-popups";
+import { closeOpenPopups, useDialogActionsRef } from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "./kbd";
 import { usePortalContainer } from "./portal-container";
 
-const CommandDialog = CommandDialogPrimitive.Root;
+function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = useDialogActionsRef(props);
+  return <CommandDialogPrimitive.Root {...props} actionsRef={actionsRef} />;
+}
 
 function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
   return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
