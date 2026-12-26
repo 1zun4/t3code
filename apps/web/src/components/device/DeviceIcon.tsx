@@ -1,4 +1,4 @@
-import type { DeviceOs } from "@t3tools/contracts";
+import type { DeviceOs } from "@t3tools/contracts/device";
 import { MonitorIcon, SmartphoneIcon, type LucideProps } from "lucide-react";
 import type { FunctionComponent } from "react";
 

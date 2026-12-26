@@ -1,4 +1,4 @@
-import type { DeviceOs } from "@t3tools/contracts";
+import type { DeviceOs } from "@t3tools/contracts/device";
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
