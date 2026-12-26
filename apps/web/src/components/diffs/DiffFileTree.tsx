@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
@@ -94,8 +95,10 @@ export function DiffFileTree({
     }
   });
 
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const { model } = useFileTree({
     density: "compact",
+    itemHeight: isCoarsePointer ? 40 : 24,
     flattenEmptyDirectories: true,
     initialExpansion: "open",
     icons,

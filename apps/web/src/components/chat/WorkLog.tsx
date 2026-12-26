@@ -126,7 +126,7 @@ export function WorkLogButton({
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
   const className = useRowClassName(true);
   return (
-    <button {...buttonProps} type="button" className={className}>
+    <button {...buttonProps} type="button" className={cn(className, "pointer-coarse:py-2")}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
     </button>
   );

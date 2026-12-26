@@ -1446,6 +1446,35 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   expect(focusedKeys).toEqual([]);
 });
 
+it("a touch on a subagent's Stop button stops it, and its row still says that it runs", async () => {
+  await import("~/index.css");
+  const touch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await touch(true);
+  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+  const parent = threadWithHistory("thread-parent", 1);
+  const child = { ...threadWithHistory("thread-child", 1), runningSubagentOf: parent.id };
+  using _environment = installFakeEnvironment([parent, child], { acceptCommands: true });
+  await page.viewport(390, 844);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, parent.id), "subagents"),
+  );
+
+  await expect
+    .element(page.getByRole("button", { name: /^Thread thread-child.*Running/ }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Stop subagent Thread thread-child" }).click();
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.stop", threadId: child.id }),
+    ),
+  );
+});
+
 it("a confirmed sidebar rename shows the new title while the server is saving it", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("rename-pending", 1);

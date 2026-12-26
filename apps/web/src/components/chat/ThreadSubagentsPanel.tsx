@@ -100,9 +100,9 @@ import {
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
 const HOVER_HIDE_CLASS =
-  "transition-opacity group-hover/subagent-row:opacity-0 group-has-[[data-subagent-action]:focus-visible]/subagent-row:opacity-0 pointer-coarse:opacity-0";
+  "transition-opacity group-hover/subagent-row:opacity-0 group-has-[[data-subagent-action]:focus-visible]/subagent-row:opacity-0 pointer-coarse:sr-only";
 const TRIGGER_CLASS =
-  "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+  "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 pointer-coarse:-my-1.5 pointer-coarse:py-1.5";
 
 interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
@@ -181,7 +181,7 @@ function RowActionButton(props: {
         <Button
           data-subagent-action=""
           variant="ghost"
-          size="icon-micro"
+          size="icon-micro-touch"
           aria-label={props.label}
           disabled={props.disabled}
           onClick={(event) => {
@@ -342,10 +342,10 @@ function SubagentRowLayout(props: {
             "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
             "pointer-events-none opacity-0 group-hover/subagent-row:pointer-events-auto group-hover/subagent-row:opacity-100",
             "has-[[data-subagent-action]:focus-visible]:pointer-events-auto has-[[data-subagent-action]:focus-visible]:opacity-100",
-            "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+            "pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:translate-y-0 pointer-coarse:gap-0 pointer-coarse:bg-transparent pointer-coarse:p-0 pointer-coarse:opacity-100 pointer-coarse:[mask-image:none]",
           )}
         >
-          <span aria-hidden className="absolute inset-0 bg-accent/60" />
+          <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
           {props.actions}
         </span>
       ) : null}
@@ -738,7 +738,7 @@ function SubagentRowItem(props: {
           workflowGroup !== null ? (
             <Button
               variant="ghost"
-              size="icon-micro"
+              size="icon-micro-touch"
               aria-expanded={workflowExpanded}
               aria-label={
                 workflowExpanded ? gt`Collapse ${{ label: title }}` : gt`Expand ${{ label: title }}`
@@ -806,7 +806,7 @@ function SubagentRowItem(props: {
                   aria-expanded={isOpen}
                   onClick={() => ctx.setPhaseOpen(row.key, phase.index, !isOpen)}
                   style={{ paddingLeft: `${0.5 + Math.min(depth + 1, 3) * 1.25}rem` }}
-                  className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                  className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground pointer-coarse:h-10"
                 >
                   <span aria-hidden className="-ml-2 h-5 w-px shrink-0 bg-border/70" />
                   <ChevronDownIcon

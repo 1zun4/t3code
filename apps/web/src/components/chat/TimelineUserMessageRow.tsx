@@ -1103,7 +1103,12 @@ function UserTimelineRow({
           m,
         )}
       </SharedTooltipTrigger>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+      <div
+        className={cn(
+          "flex items-center gap-0.5 pointer-coarse:gap-5",
+          floatActions && "flex-wrap justify-end",
+        )}
+      >
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
