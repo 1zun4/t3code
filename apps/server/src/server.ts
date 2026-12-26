@@ -28,6 +28,8 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -120,6 +122,7 @@ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import * as Cargo from "./peer/cargo/layer.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
@@ -226,11 +229,14 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import * as AuthSessions from "./persistence/AuthSessions.ts";
+import * as KeptHttp from "./peer/kept/http.ts";
+import * as Kept from "./peer/kept/layer.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
-import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
+import { markRestart, pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
@@ -798,7 +804,12 @@ const layerServerRestart = Layer.effect(
     const desktopLaunched = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
     if (!desktopLaunched && !launcher.managed) return null;
     // Stop as a SIGTERM would: runMain's listener interrupts the server, so its shutdown path runs.
-    return Effect.sync(() => void process.emit("SIGTERM"));
+    const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+    return markRestart.pipe(
+      Effect.provideContext(services),
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.andThen(Effect.sync(() => void process.emit("SIGTERM"))),
+    );
   }),
 );
 
@@ -810,6 +821,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(
+    Layer.provide(Cargo.layerNeighbours),
     Layer.provide(
       Layer.mergeAll(
         ProjectionStoreV2.layer,
@@ -1033,6 +1045,12 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerKept = Kept.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(AuthSessions.layer, ProjectionStoreV2.layer, RuntimeLayer.layerEventSink),
+  ),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1056,6 +1074,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    Cargo.layerHttp,
+    KeptHttp.layer.pipe(HttpRouter.provideRequest(layerKept)),
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -1099,13 +1119,18 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
+  Layer.provide(layerKept),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(
     Layer.merge(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
-    ).pipe(Layer.provideMerge(HandoffGit.layer)),
+    ).pipe(
+      Cargo.wrap,
+      Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+      Layer.provideMerge(HandoffGit.layer),
+    ),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),

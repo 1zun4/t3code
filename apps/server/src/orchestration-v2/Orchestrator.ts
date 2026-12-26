@@ -8749,6 +8749,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const takeBackHeldThread = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    held: OrchestrationV2ThreadProjection["thread"],
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ): Effect.fn.Return<OrchestrationV2ThreadProjection["thread"], OrchestratorV2Error> {
+    const { handoff, ...thread } = held;
+    if (handoff?.state !== "departing" || handoff.held !== true || command.createdBy !== "user") {
+      return held;
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...thread, updatedAt: now },
+    });
+    return thread;
+  });
+
   /** The run a restart continuation reports for: one that started the lost work its source awaited. */
   const lostWorkOwner = Effect.fnUntraced(function* (
     source: OrchestrationV2Run,
@@ -12467,8 +12490,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `This thread's move is ${current}, not ${command.expected ?? "absent"}.`,
         );
       }
-      const next = command.handoff?.state ?? null;
-      if (next === "departing" && projection.runs.length > 0) {
+      const { handoff: next } = command;
+      if (next?.state === "departing" && next.held !== true && projection.runs.length > 0) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
       const now = yield* DateTime.now;
@@ -17834,7 +17857,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Thread lineage and fork origin are immutable, so this
+   * Thread lineage and fork origin only ever go from none to a parent, so this
    * is safe to read without holding either thread's dispatch lock.
    */
   const appOwnedSubagentParentThreadId = Effect.fn("Orchestrator.appOwnedSubagentParentThreadId")(
@@ -19514,7 +19537,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
+        const thread = yield* takeBackHeldThread(
+          command,
+          yield* refuseNativeSubagentMessage(command),
+          events,
+        );
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined
@@ -19779,6 +19806,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.handoff.update":
         yield* dispatchThreadHandoffUpdate(command, events);
+        if (command.handoff?.state === "departed") {
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: "The thread continues on another machine.",
+          };
+        }
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
@@ -20261,12 +20294,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
-        command.expected === "pending" &&
-        (command.handoff === null || command.handoff.state === "failed"))
+        ((command.expected === "pending" &&
+          (command.handoff === null || command.handoff.state === "failed")) ||
+          (command.expected === "departing" && command.handoff === null)))
     ) {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
+      yield* effectOutbox.notifyAvailable(["turns"]);
     }
 
     // A read after a push releases the wakes held for it, as does a stopped or unlinked watch. The

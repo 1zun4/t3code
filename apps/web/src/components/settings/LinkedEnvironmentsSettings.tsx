@@ -66,6 +66,7 @@ import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
+import { MainServerMenu, UnlinkedMainServer, useCopying } from "./MainServerSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 
@@ -173,6 +174,12 @@ export function LinkedEnvironmentsSettings({
           />
         ))
       )}
+      {links.data ? (
+        <UnlinkedMainServer
+          environmentId={environmentId}
+          linkedIds={links.data.links.map((link) => link.environmentId)}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
@@ -187,7 +194,12 @@ function LinkedEnvironmentRow({
   const gt = useGT();
   const m = useMessages();
   const nowMinute = useNowMinute();
-  const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const copying = useCopying(environmentId, link);
+  const isCopied = copying?.text != null && !copying.failed;
+  const health = peerLinkHealth(
+    isCopied ? { ...link, status: "reachable", lastError: null } : link,
+    DateTime.makeUnsafe(nowMinute),
+  );
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
@@ -216,10 +228,19 @@ function LinkedEnvironmentRow({
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
+          {copying ? (
+            <p
+              className={
+                copying.failed ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+              }
+            >
+              {[gt`Main server`, copying.text].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+        <div className="flex w-full shrink-0 items-center gap-2 empty:hidden sm:w-auto sm:justify-end">
+          {canUnlink ? (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -228,8 +249,9 @@ function LinkedEnvironmentRow({
             >
               {busy ? gt`Forgetting…` : gt`Forget`}
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          <MainServerMenu environmentId={environmentId} link={link} />
+        </div>
       </div>
     </div>
   );

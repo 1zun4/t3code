@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { Allowance } from "../cargo/Allowance.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
@@ -1215,7 +1216,8 @@ const make = Effect.gen(function* () {
         }
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      const paths = [":/", ...(yield* (yield* Allowance).exclude(topLevel))];
+      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ...paths], { env });
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
@@ -1456,6 +1458,7 @@ const make = Effect.gen(function* () {
       asked.push(packed);
     }
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
+    const { bundleArgs = [], known, maxBytes = MAX_HANDOFF_BUNDLE_BYTES } = yield* Allowance;
     const bundle = Effect.fn("HandoffGit.bundle")(function* (extras: ReadonlyArray<HandoffExtra>) {
       const refs = [
         { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
@@ -1488,11 +1491,13 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           // Only what the base remote lacks: the peer fetches the rest from it.
           git(topLevel, [
+            ...bundleArgs,
             "bundle",
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            ...(known?.map((commit) => `^${commit}`) ??
+              (remote === null ? [] : ["--not", `--remotes=${remote}`])),
           ]),
         ),
         Effect.ensuring(
@@ -1522,7 +1527,7 @@ const make = Effect.gen(function* () {
     let extras = asked;
     let bundleBytes = yield* bundle(extras);
     // The thread's own work moves even when the subagents' work does not fit beside it.
-    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES && extras.some((extra) => extra.commit !== null)) {
+    if (bundleBytes > maxBytes && extras.some((extra) => extra.commit !== null)) {
       extras = extras.map((extra) =>
         extra.commit === null
           ? extra
@@ -1536,7 +1541,7 @@ const make = Effect.gen(function* () {
       );
       bundleBytes = yield* bundle(extras);
     }
-    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
+    if (bundleBytes > maxBytes) {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });
     }
@@ -1961,6 +1966,7 @@ const make = Effect.gen(function* () {
     const fetched = handoffRef(input.handoffId, "snapshot");
     const fetchedStaged = handoffRef(input.handoffId, "index");
     const fetchedBranches = handoffRef(input.handoffId, "branches");
+    const { sentAs = input.handoffId } = yield* Allowance;
     const extras = input.extras ?? [];
     const temporaryRefs = [fetched, fetchedStaged, ...(extras.length ? [fetchedBranches] : [])];
     const undo: Array<Effect.Effect<void>> = [];
@@ -2023,9 +2029,13 @@ const make = Effect.gen(function* () {
       }
       // Older senders bundle no index; their moves reset the index to the tip as before.
       const hasStaged =
-        (yield* git(repoRoot, ["bundle", "list-heads", input.bundlePath, fetchedStaged], {
-          allowNonZeroExit: true,
-        })).stdout.trim() !== "";
+        (yield* git(
+          repoRoot,
+          ["bundle", "list-heads", input.bundlePath, handoffRef(sentAs, "index")],
+          {
+            allowNonZeroExit: true,
+          },
+        )).stdout.trim() !== "";
       // Registered before fetch: a failing fetch can still leave the refs behind.
       undo.push(
         Effect.forEach(temporaryRefs, (ref) =>
@@ -2045,8 +2055,8 @@ const make = Effect.gen(function* () {
           input.bundlePath,
           // Forced: a try cut off mid-apply (a quit or crash) leaves this ref behind, and a
           // retry's new snapshot is not a fast-forward of it.
-          `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
-          ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+          `+${handoffRef(sentAs, "snapshot")}:${fetched}`,
+          ...(hasStaged ? [`+${handoffRef(sentAs, "index")}:${fetchedStaged}`] : []),
           ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
         ],
         { env: noHooksEnv },

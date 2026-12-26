@@ -116,31 +116,52 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation and its files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The copy here becomes read-only, with a way to open it there.
 
-You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
+You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. The thread moves when the agent's reply ends. Sending a message before then cancels the move. The card can also link a machine this app is connected to.
 
-If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
+Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine without the thread's agent continues it with the agent of its default model. A model it does not offer gives way to its default model, or to the agent's first one. The end of this section lists what applies otherwise.
 
-A **No project** thread continues in its own new folder under **No project** on the other machine. Update T3 Code on both machines first. The folder can contain up to 10,000 files and folders and must fit in a 50 MiB transfer. Files excluded by `.gitignore`, `.env` files and their variants, and `node_modules` stay behind. The move stops if the folder contains links, special files, nested Git repositories, or names with colons or backslashes. If the other machine treats two names as the same file, the move also stops. In both cases the original thread stays active.
+- **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. If the move fails, the reply goes on here, and the agent is told what else was stopped. On mobile, stop the reply first.
+- **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.
+- **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in. Pictures and files of earlier messages move too, the newest first, up to 100 MB.
+- **The session** of Claude and Codex moves too. Other agents continue with the most recent messages. Linked pull requests stay linked, and watched ones are watched there.
+- **These stay here**, and the agent is told: other ignored files, unpushed branches and stashes the thread does not use, subagent threads, side chats, and scheduled tasks. A scheduled task that sends to the thread turns off the next time it runs, so create it again there.
 
-A Git checkout continues in a new worktree of the project with the same repository. After either kind of move, the copy here becomes read-only with a way to open it there.
+If the other machine goes away or the link to it ends while the thread lands there, the move waits. After about a minute you can also send a message here, and the thread goes on here instead. A copy that did land there is stopped and archived when that machine is back. If the link ended, archive that copy there yourself.
 
-If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
+A Git thread continues in a new worktree. If its worktree here was cleaned up, it is checked out again before the move. If its branch is checked out there or has other commits, that branch is left alone and the worktree starts on the thread's commit without a branch. A thread that moves back continues in the folder it left, on its branch. If that folder changed in the meantime, it is left alone and the thread gets a new worktree. End a rebase or merge before you move.
 
-If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. Outside **No project**, the thread's folder must be a Git repository with at least one commit.
+Its work from other repositories and worktrees lands in worktrees of its own there. When the thread moves on, they let go of their branches. **Delete worktrees with deleted threads** in **Settings → Worktrees → Cleanup** also removes them, once everything in them arrived on the next machine or is on a remote.
 
-Update T3 Code on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
+A **No project** thread gets a new folder with its Git history, but without `node_modules` and Python environments. One without a folder of its own here starts there with an empty one. A project folder that is not a Git repository goes into the folder of the same name, with its repositories and up to 50 MB of other files. A file that was changed there stays, and the one from here goes into a `.moved-from-<machine>` folder. The home folder itself does not move, and `.ssh`, `.gnupg`, `.aws` and `.kube` folders always stay.
 
-Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
+**Subagents.** The conversation brings their tasks and last reports. Unpushed work from a subagent's own checkout arrives as a branch named `t3code/moved/…`, with uncommitted changes in its last commit. If that branch is checked out there at another commit, the move is refused. Switch that worktree to another branch, then try again.
 
-Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
+**Submodules.** Commit and push changes inside a submodule first. The other machine checks submodules out from their remotes. If its worktree submodule setting is **Skip**, a move that changes a submodule is refused. Run `git submodule init -- <path>` there before you use Git submodule commands in the new worktree.
 
-If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t3code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
+**Git LFS.** Commit and push new or changed LFS files first, and stage renames, copies and deletions. They arrive as pointers. To download them, the other machine needs Git LFS and an endpoint it trusts. LFS files inside a submodule cannot move.
 
-If the other machine has one of these subagent branches checked out at a different commit, the move is refused. Switch that worktree to another branch before you try again.
+**An older version there, or a link with less than full access.** Then these limits apply:
 
-Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
+- Stop the thread and its subagents first.
+- The project must exist there. **Add project and move** clones it when this app is connected to that machine.
+- The folder must be a Git repository with a commit and without other repositories or worktrees inside, or a **No project** folder without links, nested repositories, and names with colons or backslashes.
+- Up to 50 MB can move, and at most 10,000 files and folders for a **No project** thread. `.env` files and the agent's session stay here.
+- Uncommitted changes in the project's other repositories stop the move. So do commits on the branch there that this one lacks.
+
+With less than full access the thread also arrives limited. It runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open it there and choose **Make it a normal thread**.
+
+### Keep threads on a main server
+
+Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files. A thread whose agent or model is missing there continues with another one, as after a move.
+
+- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes, and so do threads that only wait for a subagent. Results reach them there. If this machine is back sooner, nothing moves.
+- **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
+- **It is back:** threads that continued elsewhere are marked as moved, and messages still queued in them do not run here again. Nothing here is overwritten: a thread whose last answers never reached the main server stays, and waits until you write in it.
+- **Files or a session over 2 GB** stay on this machine, and its link to the main server says so. The conversation is copied anyway.
+- **You revoke its access** on the main server: nothing is copied or continued any more. The copies stay and can be opened until you choose **Delete its copies** in the machine's row there.
+- **Windows:** closing the desktop app or shutting down counts as just gone.
 
 ## Manage or revoke access
 

@@ -92,6 +92,10 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     readonly reconcile: (
       trigger: "startup" | "shutdown",
     ) => Effect.Effect<ProviderRuntimeReconciliationSummary, ProviderRuntimeRecoveryError>;
+    readonly continuations: Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+      ProviderRuntimeRecoveryError
+    >;
     readonly prepareForShutdown: Effect.Effect<void, ProviderRuntimeRecoveryError>;
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
   }
@@ -1392,13 +1396,13 @@ export const make = Effect.gen(function* () {
     } satisfies ProviderRuntimeReconciliationSummary;
   });
 
-  const prepareForShutdown = Effect.gen(function* () {
+  const continuations = Effect.gen(function* () {
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-    if (!enabled) return;
+    if (!enabled) return [];
     const enabledProjects = Object.entries(enabled.projectSettingsOverrides)
       .filter(([, overrides]) => overrides.continueThreadsAfterServerUpdate === true)
       .map(([id]) => id);
-    if (!enabled.continueThreadsAfterServerUpdate && enabledProjects.length === 0) return;
+    if (!enabled.continueThreadsAfterServerUpdate && enabledProjects.length === 0) return [];
     const disabledProjects = Object.entries(enabled.projectSettingsOverrides)
       .filter(([, overrides]) => overrides.continueThreadsAfterServerUpdate === false)
       .map(([id]) => id);
@@ -1408,7 +1412,7 @@ export const make = Effect.gen(function* () {
         ? { exclude: disabledProjects }
         : { include: enabledProjects },
     );
-    yield* Effect.forEach(
+    const found = yield* Effect.forEach(
       threadIds,
       (threadId) =>
         Effect.gen(function* () {
@@ -1417,24 +1421,47 @@ export const make = Effect.gen(function* () {
             !resolveProjectSettings(enabled, projection.thread.projectId).settings
               .continueThreadsAfterServerUpdate
           )
-            return;
+            return [];
           const run = restartContinuationRun(
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,
           );
-          if (!run) return;
-          const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
+          return run ? [{ threadId, runId: run.id }] : [];
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Failed to look for a restart continuation", {
+                threadId,
+                cause,
+              }).pipe(Effect.as([])),
+          ),
+        ),
+      // Leave room in the four-reader pool for other shutdown reads.
+      { concurrency: 2 },
+    );
+    return found.flat();
+  }).pipe(
+    Effect.mapError((cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause })),
+  );
+
+  const prepareForShutdown = Effect.gen(function* () {
+    yield* Effect.forEach(
+      yield* continuations,
+      ({ threadId, runId }) =>
+        Effect.gen(function* () {
+          const commandId = CommandId.make(`command:restart-prepare:${runId}`);
           yield* eventSink.writeWithEffects({
             commandId,
             events: [],
             effects: [
               {
-                id: `effect:restart-continuation:${run.id}`,
+                id: `effect:restart-continuation:${runId}`,
                 commandId,
                 threadId,
                 request: {
                   type: "provider-runtime.continue",
-                  sourceRunId: run.id,
+                  sourceRunId: runId,
                   processLossCount: 0,
                 },
               },
@@ -1447,7 +1474,6 @@ export const make = Effect.gen(function* () {
               Effect.logWarning("Failed to prepare a restart continuation", { threadId, cause }),
           ),
         ),
-      // Leave room in the four-reader pool for other shutdown reads.
       { concurrency: 2, discard: true },
     );
   }).pipe(
@@ -1459,7 +1485,12 @@ export const make = Effect.gen(function* () {
     return (yield* reconcile("startup")) satisfies ProviderRuntimeRecoverySummary;
   });
 
-  return ProviderRuntimeRecoveryService.of({ reconcile, prepareForShutdown, recover });
+  return ProviderRuntimeRecoveryService.of({
+    reconcile,
+    continuations,
+    prepareForShutdown,
+    recover,
+  });
 });
 
 export const layer = Layer.effect(ProviderRuntimeRecoveryService, make);

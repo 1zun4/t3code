@@ -585,6 +585,14 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   return managed.applyLocks(settings);
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
+export const readServerSettingsFile = Effect.gen(function* () {
+  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
+  const { failure, settings } = decodeSettingsFile(yield* fs.readFileString(settingsPath), managed);
+  return failure === undefined ? managed.applyLocks(settings) : yield* Effect.failCause(failure);
+}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFile"));
+
 type ServerSettingsFileReport =
   | { readonly _tag: "Unreadable"; readonly settingsPath: string; readonly reason: string }
   | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }

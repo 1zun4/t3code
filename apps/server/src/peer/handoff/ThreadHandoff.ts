@@ -52,6 +52,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
+import { FILES_GONE } from "../cargo/Cargo.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -128,6 +129,9 @@ export class ThreadHandoff extends Context.Service<
     readonly start_: () => Effect.Effect<void, never, Scope.Scope>;
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly transcript: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<OrchestratorMcpImportedMessage>, ThreadHandoffError>;
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
 
@@ -179,7 +183,8 @@ const isLegacyWorkspaceRefusal = (message: string) =>
   ) ||
   message.endsWith(
     " here has commits the handed-off work lacks. Reconcile the branches, then hand off again.",
-  );
+  ) ||
+  message === FILES_GONE;
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
@@ -262,6 +267,21 @@ const make = Effect.gen(function* () {
     issuedAt: 0,
   });
 
+  const requireCurrent = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    handoff: OrchestrationV2ThreadHandoff | null,
+  ) {
+    const now = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.map(({ thread }) => thread.handoff),
+      Effect.orElseSucceed(() => handoff),
+    );
+    if (now?.handoffId === handoff?.handoffId) return;
+    return yield* new ThreadHandoffError({
+      reason: "refused",
+      message: "This move was given up in the meantime.",
+    });
+  });
+
   const setHandoff = (
     threadId: ThreadId,
     expected: HandoffState | null,
@@ -287,6 +307,10 @@ const make = Effect.gen(function* () {
         Effect.mapError(
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
+        (update) =>
+          expected === "departing"
+            ? Effect.andThen(requireCurrent(threadId, handoff), update)
+            : update,
       );
 
   /**
@@ -464,6 +488,7 @@ const make = Effect.gen(function* () {
   const subagentReports = (
     { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
+    heading = "Subagents this thread started before it moved stayed on the source machine. Their reports are in the imported conversation.",
   ) => {
     if (listed.length === 0 && extras.length === 0) return [];
     const work = new Map(extras.map((extra) => [extra.cwd, extra]));
@@ -507,7 +532,7 @@ const make = Effect.gen(function* () {
     );
     const names = branches.join(", ");
     const summary = [
-      "Subagents this thread started before it moved stayed on the source machine. Their reports are in the imported conversation.",
+      heading,
       ...(names
         ? [
             names.length <= 4_000
@@ -549,13 +574,21 @@ const make = Effect.gen(function* () {
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  message.delegatedCompletion !== undefined
                 )
                   continue;
+                const text = [
+                  message.text.slice(0, 200_000),
+                  ...message.attachments.map(
+                    ({ name }) => `(Attached on the other machine: ${name})`,
+                  ),
+                ]
+                  .filter((part) => part.trim() !== "")
+                  .join("\n\n");
+                if (text === "") continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
+                  text,
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
@@ -1021,7 +1054,13 @@ const make = Effect.gen(function* () {
       }
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
-    }).pipe(Effect.scoped, Effect.result);
+    }).pipe(
+      Effect.scoped,
+      Effect.result,
+      Effect.tap(() =>
+        requireCurrent(threadId, handoff).pipe(Effect.tapError(() => Effect.sync(stopRecovering))),
+      ),
+    );
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
     if (replaceBundle && handoff.confirmingImport) {
@@ -1077,7 +1116,10 @@ const make = Effect.gen(function* () {
       ),
     );
     const handoff = thread.handoff;
-    if (handoff?.state !== "departing") {
+    if (
+      handoff?.state !== "departing" ||
+      (handoff.held === true && handoff.confirmingImport !== true)
+    ) {
       recovering.delete(threadId);
       return handoff;
     }
@@ -1581,7 +1623,24 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
+  const transcript: ThreadHandoff["Service"]["transcript"] = Effect.fn("ThreadHandoff.transcript")(
+    function* (threadId) {
+      const subagents = yield* subagentsOf(threadId);
+      const heading = "Reports of the subagents of this thread at the time of the copy.";
+      return yield* conversation(threadId, subagentReports(subagents, [], heading));
+    },
+  );
+
+  return ThreadHandoff.of({
+    options,
+    propose,
+    start,
+    cancel,
+    adopt,
+    start_,
+    settle,
+    transcript,
+  });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

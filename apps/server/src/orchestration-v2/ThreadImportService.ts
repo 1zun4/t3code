@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
+  type OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -63,13 +64,14 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
 }
 
 export type ThreadImportError =
+  | OrchestratorMcpFailure
   | ThreadImportWriteError
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
 
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
-  readonly worktreePath: string;
+  readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly undo: Effect.Effect<void>;
   /** Spends resources (such as a pending upload) only after the thread is durably written. */
@@ -85,7 +87,8 @@ export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
     readonly importThread: <E = never>(
-      input: OrchestratorMcpThreadImportInput & {
+      input: Omit<OrchestratorMcpThreadImportInput, "messages"> & {
+        readonly messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>;
         readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
@@ -120,7 +123,7 @@ const make = Effect.gen(function* () {
 
   const historyEvents = (
     threadId: ThreadId,
-    messages: OrchestratorMcpThreadImportInput["messages"],
+    messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>,
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
