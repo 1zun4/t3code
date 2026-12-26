@@ -622,6 +622,158 @@ describe("device targeting across hosts", () => {
     },
   );
 
+  it.effect("hands over the tool a device brings along instead of agent-device", () => {
+    const guide = "Run vm help.";
+    const vm = { ...macIphone, os: "linux" as const, agentTool: { command: "vm", guide } };
+    const vmState = { ...multiHostState, devices: [vm] };
+    return run(
+      [session(vm.hostId, vm.id, vm.platform)],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const listed = yield* call("device_list", {});
+          expect(listed.structuredContent).toMatchObject({ devices: [{ id: vm.id, os: "linux" }] });
+          expect(text(listed)).not.toContain(guide);
+          const { structuredContent } = yield* call("device_open", { deviceId: vm.id });
+          expect(structuredContent).toMatchObject({
+            device: { id: vm.id },
+            agentDevice: { command: "vm", targetArgs: [vm.id] },
+            quickStart: `The user is watching ${vm.name} in the Device panel.\n${guide}`,
+          });
+          expect(structuredContent).not.toHaveProperty("device.agentTool");
+          const shot = yield* call("device_screenshot", {});
+          expect(shot.structuredContent).toMatchObject({ device: { id: vm.id, os: "linux" } });
+          expect(text(shot)).not.toContain(guide);
+        }),
+      {
+        state: Effect.succeed(vmState),
+        list: Effect.succeed(vmState),
+        locateDevice: () => Effect.succeedSome(vm),
+        agentTarget: () => Effect.die("A device with its own tool has no agent-device target"),
+        screenshot: () => Effect.succeed({ device: vm, png }),
+      },
+    );
+  });
+
+  it.effect("tells a thread that joins others on a hub's machine to wait, and no other one", () => {
+    const running = ThreadId.make("thread-running");
+    const idle = ThreadId.make("thread-idle");
+    const vm = { ...macIphone, agentTool: { command: "vm", guide: "Run vm help." } };
+    const on = (thread: ThreadId, deviceId: string) => ({
+      ...session(vm.hostId, deviceId, vm.platform),
+      threadId: thread,
+    });
+    const sessions = [on(running, vm.id), on(idle, vm.id), on(running, "other")];
+    const vmState = Effect.sync(() => ({
+      ...multiHostState,
+      devices: [vm],
+      sessions: [...sessions],
+    }));
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const joins of [true, false]) {
+            const { structuredContent } = yield* call("device_open", { deviceId: vm.id });
+            expect((structuredContent as { quickStart: string }).quickStart.split("\n")).toEqual([
+              `The user is watching ${vm.name} in the Device panel.`,
+              "Also open in 'Fix login' (thread-running, running), 'Night film' (thread-idle, idle): what you find open there may be theirs.",
+              ...(joins
+                ? [
+                    "Unless a running thread sent you here, call device_close without shutdown and wait until it is done, or open another device from device_list.",
+                  ]
+                : []),
+              "Run vm help.",
+            ]);
+          }
+        }),
+      {
+        state: vmState,
+        list: vmState,
+        locateDevice: () => Effect.succeedSome(vm),
+        open: () =>
+          Effect.sync(() => {
+            const opened = on(threadId, vm.id);
+            sessions.push(opened);
+            return opened;
+          }),
+      },
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* seedThread(projections, running, "Fix login", "running");
+        yield* seedThread(projections, idle, "Night film", "completed");
+      }),
+    );
+  });
+
+  it.effect("leaves turning off a personal machine to the user", () => {
+    const agentTool = { command: "vm", guide: "Run vm help.", mayShutDown: false };
+    const state = { ...multiHostState, devices: [device, { ...macIphone, agentTool }] };
+    return run(
+      [openSession, session(macIphone.hostId, macIphone.id, macIphone.platform)],
+      ({ closed, call }) =>
+        Effect.gen(function* () {
+          for (const target of [{ deviceId: macIphone.id }, { hostId: macIphone.hostId }, {}]) {
+            const refused = yield* call("device_close", { ...target, shutdown: true });
+            expect(refused.isError).toBe(true);
+            expect(text(refused)).toContain(`Only the user turns ${macIphone.name} off`);
+          }
+          expect(closed).toEqual([]);
+          yield* call("device_close", { deviceId: device.id, shutdown: true });
+          yield* call("device_close", { deviceId: macIphone.id });
+          expect(closed.map(({ deviceId }) => deviceId)).toEqual([device.id, macIphone.id]);
+        }),
+      { state: Effect.succeed(state) },
+    );
+  });
+
+  it.effect("turns off a machine it opened before a restart, and says so when it does not", () => {
+    const hub = { ...macHost, id: "vms", kind: "hub" as const, label: "Virtual machines" };
+    const agentTool = { command: "vm", guide: "Run vm help." };
+    const vm = { ...device, hostId: hub.id, id: "linux-1", agentTool };
+    const image = { ...vm, id: "new-linux", booted: false };
+    const personal = { ...vm, id: "own-pc", agentTool: { ...agentTool, mayShutDown: false } };
+    const shared = { ...vm, id: "linux-2" };
+    const listed = {
+      ...multiHostState,
+      hosts: [...multiHostState.hosts, hub],
+      devices: [device, vm, image, personal, shared],
+      sessions: [{ ...session(hub.id, shared.id, "ios"), threadId: ThreadId.make("other-thread") }],
+    };
+    const stopped: Array<unknown> = [];
+    return run(
+      [],
+      ({ closed, call }) =>
+        Effect.gen(function* () {
+          const done = yield* call("device_close", { deviceId: vm.id, shutdown: true });
+          expect(done.isError).toBe(false);
+          expect(stopped).toEqual([{ hostId: hub.id, deviceId: vm.id, platform: "ios" }]);
+          for (const [target, reason] of [
+            [{ deviceId: image.id }, "Device new-linux is not running."],
+            [{ deviceId: personal.id }, "Only the user turns"],
+            [{ deviceId: shared.id }, "Device linux-2 is open in another thread"],
+            [{ deviceId: device.id }, "Device UDID-1 is not open in this thread"],
+            [{ deviceId: "linux-9" }, "No device linux-9 on any host."],
+            [{}, "No device is open in this thread"],
+          ] as const) {
+            const refused = yield* call("device_close", { ...target, shutdown: true });
+            expect(refused.isError).toBe(true);
+            expect(text(refused)).toContain(reason);
+          }
+          expect(stopped).toHaveLength(1);
+          expect(closed).toEqual([]);
+        }),
+      {
+        state: Effect.succeed({ ...listed, devices: [], sessions: [] }),
+        list: Effect.succeed(listed),
+        locateDevice: ({ deviceId }) =>
+          Effect.succeed(
+            Option.fromUndefinedOr(listed.devices.find((candidate) => candidate.id === deviceId)),
+          ),
+        shutdown: (input) => Effect.sync(() => void stopped.push(input)),
+      },
+    );
+  });
+
   it.effect("writes a Windows launcher path as a PowerShell command", () =>
     run(
       [],

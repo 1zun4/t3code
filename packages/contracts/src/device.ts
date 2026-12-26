@@ -1,8 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
-import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 
 export const DevicePlatform = Schema.Literals(["ios", "android"]);
@@ -97,7 +103,23 @@ export const SimlockDeviceHostConfig = Schema.Struct({
 });
 export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 
-export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | SimlockDeviceHostConfig;
+export const HubDeviceHostConfig = Schema.Struct({
+  kind: Schema.Literal("hub"),
+  id: ConfiguredDeviceHostId,
+  label: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s/]+\/?$/)),
+  token: SettingsSecretValue.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+    Schema.annotateKey({ settingsSecret: true }),
+  ),
+});
+export type HubDeviceHostConfig = typeof HubDeviceHostConfig.Type;
+
+export type DeviceHostConfig =
+  | SshDeviceHostConfig
+  | EasDeviceHostConfig
+  | SimlockDeviceHostConfig
+  | HubDeviceHostConfig;
 
 const uniqueHostIds = Schema.makeFilter(
   (hosts: ReadonlyArray<{ readonly id: string }>) =>
@@ -116,6 +138,8 @@ export const EasDeviceHostConfigs = Schema.Array(EasDeviceHostConfig).check(uniq
 
 /** Kept apart from the other host lists for the same reason as Expo hosts. */
 export const SimlockDeviceHostConfigs = Schema.Array(SimlockDeviceHostConfig).check(uniqueHostIds);
+
+export const HubDeviceHostConfigs = Schema.Array(HubDeviceHostConfig).check(uniqueHostIds);
 
 export const DeviceEasAccountInput = Schema.Struct({
   /** A saved Expo host whose stored token is checked when no new token is given. */
@@ -172,16 +196,30 @@ export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountEr
 export const DeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type DeviceId = typeof DeviceId.Type;
 
+export const DeviceOs = Schema.Literals(["windows", "linux", "macos"]);
+export type DeviceOs = typeof DeviceOs.Type;
+
+export const DeviceAgentTool = Schema.Struct({
+  command: Schema.String,
+  guide: Schema.String,
+  mayShutDown: Schema.optional(Schema.Boolean),
+});
+export type DeviceAgentTool = typeof DeviceAgentTool.Type;
+
 export const DeviceSummary = Schema.Struct({
   hostId: DeviceHostId,
   id: DeviceId,
   platform: DevicePlatform,
+  os: ForwardCompatibleOptional(DeviceOs),
+  agentTool: Schema.optional(DeviceAgentTool),
   name: TrimmedNonEmptyString,
   version: Schema.String,
   booted: Schema.Boolean,
   physical: Schema.Boolean,
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
+
+const DeviceWithoutAgentTool = DeviceSummary.mapFields(Struct.omit(["agentTool"]));
 
 export const DevicePlatformAvailability = Schema.Struct({
   platform: DevicePlatform,
@@ -224,10 +262,15 @@ const SimlockDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("simlock"),
 });
+const HubDeviceHostSummary = Schema.Struct({
+  ...deviceHostSummaryFields,
+  kind: Schema.Literal("hub"),
+});
 export const DeviceHostSummary = Schema.Union([
   MachineDeviceHostSummary,
   EasDeviceHostSummary,
   SimlockDeviceHostSummary,
+  HubDeviceHostSummary,
 ]);
 export type DeviceHostSummary = typeof DeviceHostSummary.Type;
 
@@ -276,7 +319,7 @@ const deviceServiceStateFields = {
   devices: Schema.Array(DeviceSummary),
   sessions: Schema.Array(DeviceSession),
   bootingDevices: Schema.optional(
-    Schema.Array(Schema.Struct({ ...DeviceSummary.fields, threadId: ThreadId })),
+    Schema.Array(Schema.Struct({ ...DeviceWithoutAgentTool.fields, threadId: ThreadId })),
   ),
   onboardingCompleted: Schema.Boolean,
   agentAccessEnabled: Schema.Boolean,
@@ -291,9 +334,11 @@ const deviceServiceStateFields = {
  */
 const DeviceServiceStateWire = Schema.Struct({
   ...deviceServiceStateFields,
+  devices: Schema.Array(DeviceWithoutAgentTool),
   hosts: Schema.Array(MachineDeviceHostSummary),
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
   simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
+  hubHosts: Schema.optional(Schema.Array(HubDeviceHostSummary)),
 });
 const DeviceServiceStateDecoded = Schema.Struct({
   ...deviceServiceStateFields,
@@ -307,9 +352,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
       typeof DeviceServiceStateDecoded.Type,
       typeof DeviceServiceStateWire.Type
     >({
-      decode: ({ easHosts, simlockHosts, ...state }) => ({
+      decode: ({ easHosts, simlockHosts, hubHosts, ...state }) => ({
         ...state,
-        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? [])],
+        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? []), ...(hubHosts ?? [])],
       }),
       encode: (state) => ({
         ...state,
@@ -322,6 +367,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
         ),
         simlockHosts: state.hosts.filter(
           (host): host is typeof SimlockDeviceHostSummary.Type => host.kind === "simlock",
+        ),
+        hubHosts: state.hosts.filter(
+          (host): host is typeof HubDeviceHostSummary.Type => host.kind === "hub",
         ),
       }),
     }),
@@ -593,6 +641,7 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
+    diagnostics: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
     cause: Schema.Defect(),
   },
 ) {
@@ -606,7 +655,8 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       package_manager_missing:
         "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.",
     }[this.reason];
-    return `Device ${this.operation} failed: ${explanation}`;
+    const summary = `Device ${this.operation} failed: ${explanation}`;
+    return this.diagnostics ? `${summary}\n\n${this.diagnostics}` : summary;
   }
 }
 
@@ -638,7 +688,7 @@ export type DeviceError = typeof DeviceError.Type;
 export const DeviceToolListResult = Schema.Struct({
   hostStatuses: DeviceHostStatuses,
   hosts: Schema.Array(DeviceHostSummary),
-  devices: Schema.Array(DeviceSummary),
+  devices: Schema.Array(DeviceWithoutAgentTool),
   open: Schema.Array(Schema.Struct({ hostId: DeviceHostId, deviceId: DeviceId })),
 });
 export type DeviceToolListResult = typeof DeviceToolListResult.Type;
@@ -661,7 +711,7 @@ export const DeviceToolOpenInput = Schema.Struct({
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
 export const DeviceToolOpenResult = Schema.Struct({
-  device: DeviceSummary,
+  device: DeviceWithoutAgentTool,
   agentDevice: Schema.Struct({
     command: Schema.String,
     targetArgs: Schema.Array(Schema.String),
@@ -682,7 +732,7 @@ export const DeviceToolTargetInput = Schema.Struct({
 export type DeviceToolTargetInput = typeof DeviceToolTargetInput.Type;
 
 export const DeviceToolScreenshotResult = Schema.Struct({
-  device: DeviceSummary,
+  device: DeviceWithoutAgentTool,
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/png"),
     data: Schema.String,

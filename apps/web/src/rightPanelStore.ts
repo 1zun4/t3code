@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceOs } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -45,6 +46,7 @@ export interface DeviceTabTarget {
   hostId: string;
   deviceId: string;
   platform: "ios" | "android";
+  os?: DeviceOs | undefined;
   name: string;
 }
 

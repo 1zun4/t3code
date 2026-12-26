@@ -114,6 +114,7 @@ import {
 import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
+import { DEVICE_OS_NAMES, DeviceIcon } from "./device/DeviceIcon";
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
@@ -806,7 +807,9 @@ function SurfaceIcon({
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
-      return surface.target?.platform === "ios" ? (
+      return surface.target?.os ? (
+        <DeviceIcon os={surface.target.os} className="size-3 shrink-0" />
+      ) : surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
       ) : surface.target?.platform === "android" ? (
         <AndroidIcon className="size-3 shrink-0" />
@@ -2035,7 +2038,12 @@ function DeviceTabTooltip(props: {
       {target ? (
         <span className="text-muted-foreground">
           {host?.label ?? gt`Device host`} ·{" "}
-          {device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}
+          {device?.version ??
+            (target.os
+              ? DEVICE_OS_NAMES[target.os]
+              : target.platform === "ios"
+                ? "iOS"
+                : "Android")}
         </span>
       ) : null}
     </div>

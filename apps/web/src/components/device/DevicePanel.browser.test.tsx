@@ -3,11 +3,13 @@ import type { DeviceServiceState } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import type { RightPanelSurface } from "~/rightPanelStore";
 
 import { act, render } from "../../../test/render";
 
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
 
@@ -220,6 +222,8 @@ describe("DevicePanel stopping devices", () => {
     booted: true,
     physical: true,
   } as const;
+  const vm = { ...tablet, id: "vm", name: "Build VM", version: "Kept VM", os: "linux" } as const;
+  const ownPc = { ...vm, id: "own-pc", name: "Own PC", physical: true } as const;
   const shutdownOf = (device: { readonly id: string }) => [
     {
       environmentId: threadA.environmentId,
@@ -227,23 +231,40 @@ describe("DevicePanel stopping devices", () => {
     },
   ];
 
-  it("stops one running device, and stop all stops every running simulator", async () => {
+  it("stops one running device, and asks before it stops every running simulator and VM", async () => {
     setup();
     const runningPhone = { ...phone, booted: true };
-    currentState = { ...deviceState, devices: [runningPhone, tablet, usbPhone] };
+    currentState = { ...deviceState, devices: [runningPhone, tablet, usbPhone, vm, ownPc] };
     mocks.shutdown.mockResolvedValue(opened);
-    await using screen = await render(devicePanel(threadA), { container });
+    await using screen = await render(
+      <>
+        {devicePanel(threadA)}
+        <ConfirmDialogHost />
+      </>,
+      { container },
+    );
+    const dialog = page.getByRole("alertdialog");
 
-    await expect
-      .element(screen.getByRole("button", { name: "Stop USB Phone" }))
-      .not.toBeInTheDocument();
+    for (const name of ["Stop USB Phone", "Stop Own PC"])
+      await expect.element(screen.getByRole("button", { name })).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Stop Tablet" }).click();
     await vi.waitFor(() => expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(tablet)]));
 
     mocks.shutdown.mockClear();
     await screen.getByRole("button", { name: "Stop all devices" }).click();
+    await expect
+      .element(dialog)
+      .toHaveTextContent(
+        "Stop 3 devices?Phone · iOS 19 Tablet · iOS 19 Build VM · Kept VMCancelConfirm",
+      );
+    expect(mocks.shutdown).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Confirm" }).click();
     await vi.waitFor(() =>
-      expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
+      expect(mocks.shutdown.mock.calls).toEqual([
+        shutdownOf(runningPhone),
+        shutdownOf(tablet),
+        shutdownOf(vm),
+      ]),
     );
   });
 });

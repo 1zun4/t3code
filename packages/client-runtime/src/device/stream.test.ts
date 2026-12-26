@@ -150,7 +150,7 @@ describe("native device stream transport", () => {
 describe("iOS keypad protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("encodes keypad presses and releases as HID key packets", async () => {
+  it("encodes keys, scrolling and pasted text as input packets and reports lost text", async () => {
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -171,6 +171,7 @@ describe("iOS keypad protocol", () => {
     }
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("fetch", async () => new Response("frame"));
+    const onTextLost = vi.fn();
     const client = createDeviceStreamClient(
       {
         platform: "ios",
@@ -190,6 +191,7 @@ describe("iOS keypad protocol", () => {
         onUnauthorized() {},
         onMjpegFallback() {},
         onInputConnected() {},
+        onTextLost,
       },
     );
     try {
@@ -231,6 +233,33 @@ describe("iOS keypad protocol", () => {
           [0x06, { type: "up", usage }],
         ]),
       );
+      packets.length = 0;
+      client.sendScroll(0.5, 0.25, 0, -0.125);
+      const sideways = { width: 1206, height: 2622, orientation: "landscape_left" };
+      socket.onmessage?.({
+        data: Uint8Array.of(0x82, ...new TextEncoder().encode(JSON.stringify(sideways))).buffer,
+      });
+      client.sendScroll(0.5, 0.25, 0, -0.125);
+      client.sendKey({ code: "ControlLeft" } as KeyboardEvent, "down");
+      client.sendText("pasted");
+      client.releaseKeys();
+      client.releaseKeys();
+      expect(
+        packets.map((packet) => [packet[0], JSON.parse(decoder.decode(packet.subarray(1)))]),
+      ).toEqual([
+        [0x0b, { x: 0.5, y: 0.25, dx: 0, dy: -0.125 }],
+        [0x0b, { x: 0.25, y: 0.5, dx: -0.125, dy: 0 }],
+        [0x06, { type: "down", usage: 0xe0 }],
+        [0x06, { type: "up", usage: 0xe0 }],
+        [0x12, { requestId: 1, text: "pasted" }],
+        [0x06, { type: "down", usage: 0xe0 }],
+        [0x06, { type: "up", usage: 0xe0 }],
+      ]);
+      for (const ok of [true, false]) {
+        const answer = new TextEncoder().encode(JSON.stringify({ requestId: 1, ok }));
+        socket.onmessage?.({ data: Uint8Array.of(0x92, ...answer).buffer });
+        expect(onTextLost).toHaveBeenCalledTimes(ok ? 0 : 1);
+      }
     } finally {
       client.stop();
     }

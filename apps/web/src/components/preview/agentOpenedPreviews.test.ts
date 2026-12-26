@@ -95,8 +95,13 @@ describe("applyDeviceSnapshot", () => {
     expect(miniPlayerSource()).toBeUndefined();
 
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
-    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), floating);
-    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel" });
+    const machine = { ...device, os: "linux" };
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [session], devices: [machine] }),
+      floating,
+    );
+    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel", os: "linux" });
   });
 
   it("closes a floating device when its session ends, even before a baseline", () => {

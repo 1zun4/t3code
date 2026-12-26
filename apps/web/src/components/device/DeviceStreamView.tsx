@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { DeviceOs, DevicePlatform } from "@t3tools/contracts/device";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -21,6 +21,7 @@ import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
 import { deviceScreenKey } from "./deviceStreamScreen";
+import { usKeyOrText } from "./usKeyboard";
 import {
   deviceStreamSessionAtom,
   type DeviceStreamSession,
@@ -88,6 +89,7 @@ export interface DeviceStreamHandle {
 export function DeviceStreamView(props: {
   readonly environmentId: EnvironmentId;
   readonly platform: DevicePlatform;
+  readonly os?: DeviceOs | undefined;
   readonly deviceId: string;
   readonly deviceName?: string;
   readonly deviceDescription?: string;
@@ -232,6 +234,15 @@ export function DeviceStreamView(props: {
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   };
 
+  const sendKey = (event: KeyboardEvent, phase: "down" | "up") => {
+    if (!props.os) return client?.sendKey(event, phase);
+    const typed = usKeyOrText(event);
+    if (!typed) return;
+    if ("text" in typed && phase === "down") return client?.sendText(typed.text);
+    const code = "code" in typed ? typed.code : event.code;
+    client?.sendKey(new KeyboardEvent(event.type, { code }), phase);
+  };
+
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
     if (pointer?.pointerId !== event.pointerId) return;
@@ -339,7 +350,11 @@ export function DeviceStreamView(props: {
         tabIndex={0}
         role="application"
         aria-label={
-          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
+          props.os
+            ? props.deviceName
+            : props.platform === "ios"
+              ? gt`iOS Simulator screen`
+              : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
@@ -352,7 +367,7 @@ export function DeviceStreamView(props: {
             return;
           }
           event.preventDefault();
-          client.sendKey(event.nativeEvent, "down");
+          sendKey(event.nativeEvent, "down");
         }}
         onPaste={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -361,8 +376,9 @@ export function DeviceStreamView(props: {
         }}
         onKeyUp={(event) => {
           if (event.target !== event.currentTarget) return;
-          client?.sendKey(event.nativeEvent, "up");
+          sendKey(event.nativeEvent, "up");
         }}
+        onBlur={() => client?.releaseKeys()}
       >
         <div
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
@@ -391,6 +407,17 @@ export function DeviceStreamView(props: {
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
           onLostPointerCapture={endPointer}
+          onWheel={(event) => {
+            if (!inputState.connected) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            const unit = event.deltaMode === 1 ? 16 : 1;
+            client?.sendScroll(
+              (event.clientX - rect.left) / rect.width,
+              (event.clientY - rect.top) / rect.height,
+              (event.deltaX * unit) / rect.width,
+              (event.deltaY * unit) / rect.height,
+            );
+          }}
         >
           <div
             ref={mountCanvas}
@@ -502,6 +529,7 @@ export function DeviceStreamView(props: {
         {status !== "streaming" && !retainingCanvasFrame ? (
           <div className="absolute inset-0">
             <DeviceLoadingView
+              os={props.os}
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"

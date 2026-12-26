@@ -9,9 +9,10 @@ import {
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DevicePlatform } from "@t3tools/contracts/device";
-import type { M } from "gt-react";
+import { type M, msg } from "gt-react";
 import * as Atom from "effect/reactivity/Atom";
 
+import { toastManager } from "~/components/ui/toast";
 import { refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
@@ -109,6 +110,12 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         onCanvasVideo: () => update({ mjpegUrl: null }),
         onInputConnected: (connected, detail) =>
           update({ input: { connected, ...(detail ? { detail } : {}) } }),
+        onTextLost: () =>
+          toastManager.add({
+            id: "device-text-lost",
+            type: "warning",
+            title: key.resolve(msg("Some of the text did not reach the device.")),
+          }),
       },
       key.resolve,
     );

@@ -98,7 +98,7 @@ export function platformSetupStatus(
   platform: DevicePlatform,
   resolve: MessageResolver = mSource,
 ) {
-  const hasDevices = state.devices.some((device) => device.platform === platform);
+  const hasDevices = state.devices.some((device) => device.platform === platform && !device.os);
   if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
     return {
       ready: false,

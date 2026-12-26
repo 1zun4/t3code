@@ -1,6 +1,9 @@
+import { ForwardCompatibleOptional } from "@t3tools/contracts/baseSchemas";
 import {
+  DeviceAgentTool,
   DeviceBootError,
   DeviceOperationError,
+  DeviceOs,
   type DeviceHostId,
   type DevicePlatform,
 } from "@t3tools/contracts/device";
@@ -65,6 +68,8 @@ const HubDevice = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   platform: Schema.Literals(["ios", "android"]),
+  os: ForwardCompatibleOptional(DeviceOs),
+  agentTool: Schema.optional(DeviceAgentTool),
   booted: Schema.Boolean,
   physical: Schema.Boolean,
 });
@@ -118,6 +123,7 @@ export const makeDeviceHubOperations = (options: {
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
+  readonly bootTimeout?: Duration.Duration;
 }): DeviceOperations => {
   const { hostId, origin, run } = options;
   const { token } = options;
@@ -233,7 +239,12 @@ export const makeDeviceHubOperations = (options: {
       };
     }
     const hubList = listed.value;
-    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
+    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators].map(
+      (device) => ({
+        ...device,
+        physical: device.physical || device.agentTool?.mayShutDown === false,
+      }),
+    );
     const androidAvailable = yield* options.platformAvailable("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
@@ -505,28 +516,28 @@ export const makeDeviceHubOperations = (options: {
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
     const isIos = device.platform === "ios";
+    const bootTimeout =
+      options.bootTimeout ?? (isIos ? IOS_HUB_BOOT_REQUEST_TIMEOUT : HUB_BOOT_REQUEST_TIMEOUT);
     const result = yield* postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
     ).pipe(
-      Effect.flatMap((request) =>
-        hubJson(
-          request,
-          HubActionResult,
-          "boot",
-          isIos ? IOS_HUB_BOOT_REQUEST_TIMEOUT : HUB_BOOT_REQUEST_TIMEOUT,
-        ),
-      ),
+      Effect.map(HttpClientRequest.setHeader("prefer", `wait=${Duration.toSeconds(bootTimeout)}`)),
+      Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", bootTimeout)),
       Effect.catchIf(
-        (error) => isIos && error.operation === "boot" && Cause.isTimeoutError(error.cause),
+        (error) =>
+          isIos &&
+          options.bootTimeout === undefined &&
+          error.operation === "boot" &&
+          Cause.isTimeoutError(error.cause),
         (error) =>
           Effect.fail(
             new DeviceBootError({
               hostId,
               deviceId: device.id,
               reason: "timeout",
-              diagnostics: `The device hub did not respond within ${Duration.toSeconds(IOS_HUB_BOOT_REQUEST_TIMEOUT)} seconds while booting the iOS simulator. CoreSimulatorService may need restarting.`,
+              diagnostics: `The device hub did not respond within ${Duration.toSeconds(bootTimeout)} seconds while booting the iOS simulator. CoreSimulatorService may need restarting.`,
               cause: error.cause,
             }),
           ),
@@ -618,6 +629,7 @@ export const makeDeviceHubOperations = (options: {
                   new DeviceOperationError({
                     operation: "shutdown",
                     reason: "hub_rejected",
+                    diagnostics: boundDiagnostics(errorHead(result.error ?? "")),
                     cause: result,
                   }),
                 ),

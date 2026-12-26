@@ -5,6 +5,7 @@ import {
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   type DeviceSummary,
+  type HubDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
@@ -817,7 +818,9 @@ it.effect.each([
     expect(error._tag).toBe("DeviceBootError");
     expect(error.message).toContain(message);
     expect(error.message).toContain(diagnostic);
-    expect((yield* service.state).bootingDevices).toEqual([]);
+    const state = yield* service.state;
+    expect(state.bootingDevices).toEqual([]);
+    expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
   }),
 );
 
@@ -1278,7 +1281,7 @@ it.effect(
     }),
 );
 
-it.effect("reconciles SSH host settings without publishing no-op changes", () =>
+it.effect("reconciles host settings without publishing no-op changes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-reconcile-" });
@@ -1356,8 +1359,14 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
       ),
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
     );
-    const update = Effect.fnUntraced(function* (deviceHosts: ReadonlyArray<SshDeviceHostConfig>) {
-      const value = yield* settings.updateSettings({ deviceHosts: [...deviceHosts] });
+    const update = Effect.fnUntraced(function* (
+      deviceHosts: ReadonlyArray<SshDeviceHostConfig>,
+      hubDeviceHosts: ReadonlyArray<HubDeviceHostConfig> = [],
+    ) {
+      const value = yield* settings.updateSettings({
+        deviceHosts: [...deviceHosts],
+        hubDeviceHosts: [...hubDeviceHosts],
+      });
       const done = yield* Deferred.make<void>();
       yield* Queue.offer(changes, { value, done });
       yield* Deferred.await(done);
@@ -1382,6 +1391,16 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     expect(removed.hosts.map((entry) => entry.id)).toEqual([LOCAL_DEVICE_HOST_ID]);
     expect(removed.hostStatuses[host.id]).toBeUndefined();
     expect(removedFiles).toHaveLength(1);
+
+    const hub: HubDeviceHostConfig = {
+      kind: "hub",
+      id: "vms",
+      label: "Virtual machines",
+      url: "http://127.0.0.1:4717",
+      token: "hub-token",
+    };
+    expect((yield* update([], [hub])).hosts.map((entry) => entry.kind)).toEqual(["local", "hub"]);
+    expect((yield* update([])).hosts).toHaveLength(1);
   }).pipe(
     Effect.scoped,
     Effect.provide(

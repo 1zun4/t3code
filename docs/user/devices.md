@@ -59,6 +59,28 @@ The enrolled phones and tablets that are ready on a connected, undrained worker 
 - A leased phone has no stop button in the device list. Open it and choose **Return device to the pool**.
 - An iPhone's screen needs iOS 27 or later and a worker on Xcode 27 or later, and it takes no clicks or typing from the panel. Agents can still drive it.
 
+## Device hubs
+
+Any program that serves the device hub's API can add its devices, such as virtual machines running Windows, Linux or macOS. Add it to `<t3-home>/userdata/settings.json`:
+
+```json
+{
+  "hubDeviceHosts": [
+    {
+      "kind": "hub",
+      "id": "vms",
+      "label": "Virtual machines",
+      "url": "http://127.0.0.1:4717",
+      "token": "..."
+    }
+  ]
+}
+```
+
+- The token is sent as `Authorization: Bearer` and moves to the secret store the next time settings are saved. Treat it like shell access to the machines, and give a hub on another machine an HTTPS address.
+- Machines appear under **Machines** in the Device panel. Click, type, scroll and paste into them like any other device.
+- A hub tells agents which command drives its devices, and `device_open` returns that instead of `agent-device`. It can also keep the power button to you, for a machine that is not a test device: agents can only detach from it, and it has no stop button in the device list. Open it and choose **Power off device**. If the hub cannot do that, for example because the machine runs on another computer, the panel says why.
+
 ## Device tool updates
 
 The T3 server manages device hub and `agent-device` versions automatically on itself and SSH hosts. Check versions in **Settings → Devices → Check versions**; update the remote T3 server to receive newer device tools.

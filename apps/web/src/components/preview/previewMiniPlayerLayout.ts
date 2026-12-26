@@ -1,4 +1,4 @@
-import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { DeviceOs, DevicePlatform } from "@t3tools/contracts/device";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
@@ -38,12 +38,12 @@ export function resolvePreviewMiniPlayerSourceSize(
 }
 
 export function resolveDeviceMiniPlayerSourceSize(
-  platform: DevicePlatform,
+  { platform, os }: { readonly platform: DevicePlatform; readonly os?: DeviceOs | undefined },
   screen: DeviceScreenSize | null,
 ): PreviewMiniPlayerSize {
   if (!screen) {
     const width = 1_000;
-    return { width, height: width / (platform === "ios" ? 9 / 19.5 : 9 / 20) };
+    return { width, height: width / (os ? 16 / 10 : platform === "ios" ? 9 / 19.5 : 9 / 20) };
   }
   const landscape =
     screen.orientation === "landscape_left" || screen.orientation === "landscape_right";

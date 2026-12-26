@@ -1,10 +1,12 @@
+import type { DeviceOs } from "@t3tools/contracts/device";
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
-import { Smartphone } from "lucide-react";
 
 import { Spinner } from "~/components/ui/spinner";
+import { DeviceIcon } from "./DeviceIcon";
 
 export function DeviceLoadingView(props: {
+  readonly os: DeviceOs | undefined;
   readonly name: string;
   readonly description?: string;
   readonly stage: "opening" | "stream";
@@ -20,7 +22,7 @@ export function DeviceLoadingView(props: {
     >
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
         <div className="grid size-12 place-items-center rounded-xl border bg-muted/30">
-          <Smartphone className="size-6 text-muted-foreground" />
+          <DeviceIcon os={props.os} className="size-6 text-muted-foreground" />
         </div>
         <div className="space-y-1">
           <p className="text-sm font-medium">{props.name}</p>
