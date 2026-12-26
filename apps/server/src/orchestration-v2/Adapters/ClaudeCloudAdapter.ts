@@ -1,4 +1,4 @@
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,

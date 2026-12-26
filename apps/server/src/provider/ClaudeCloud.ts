@@ -1,8 +1,6 @@
-import type {
-  OrchestrationV2ProviderThread,
-  ProviderOptionDescriptor,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   ProviderAdapter,
   type ProviderAdapterEvent,
