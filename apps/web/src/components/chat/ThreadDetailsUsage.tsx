@@ -82,7 +82,7 @@ function limitTone(left: number, ahead: boolean): UsageTone {
   return null;
 }
 
-function openUsageLimits() {
+export function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
 }
 
