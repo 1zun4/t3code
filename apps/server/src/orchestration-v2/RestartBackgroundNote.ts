@@ -673,13 +673,24 @@ export function delegatedDeliveryStartRetry(
   return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
 }
 
+export function continuationOf(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run | undefined {
+  return runs.find(
+    (candidate) =>
+      candidate.restartContinuationOfRunId === run.id ||
+      (run.status === "failed" && candidate.manualContinuationOfRunId === run.id),
+  );
+}
+
 export function latestRestartContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = continuationOf(runs, current);
     if (next === undefined) break;
     current = next;
   }
@@ -696,7 +707,7 @@ export function answeringRestartContinuation(
   let current = run;
   while (current.id !== latest.id) {
     if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = continuationOf(runs, current);
     if (next === undefined) break;
     current = next;
   }
@@ -910,6 +921,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
+      !cancelledBeforeStart(candidate) &&
       (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||

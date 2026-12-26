@@ -1344,3 +1344,75 @@ export function collectProviderUsageLimits(
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
 }
+
+const limitingWindow = (
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  full: number,
+  windows = provider.usageLimits?.windows ?? [],
+) =>
+  exhaustedUsageWindow(
+    provider.usageLimits === undefined
+      ? provider
+      : {
+          ...provider,
+          usageLimits: {
+            ...provider.usageLimits,
+            windows: windows.map((window) => ({
+              ...window,
+              usedPercent: window.usedPercent >= full ? 100 : 0,
+            })),
+          },
+        },
+    now,
+    model,
+  );
+
+const renewsAt = (provider: ServerProvider, model: string, now: number) =>
+  Date.parse(
+    limitingWindow(
+      provider,
+      model,
+      now,
+      0,
+      provider.usageLimits?.windows.filter((window) => window.kind !== "session"),
+    )?.resetsAt ?? "",
+  ) || Number.MAX_SAFE_INTEGER;
+
+export function chooseAccount(
+  accounts: ReadonlyArray<ServerProvider>,
+  model: string,
+  now: number,
+  current?: ProviderInstanceId,
+): ProviderInstanceId | undefined {
+  const able = accounts.filter(
+    (account) =>
+      account.enabled &&
+      account.installed &&
+      account.auth.status !== "unauthenticated" &&
+      isProviderAvailable(account) &&
+      account.models.some((entry) => entry.slug === model || entry.aliases?.includes(model)),
+  );
+  for (const full of [98, 100]) {
+    const open = able.filter((account) => limitingWindow(account, model, now, full) === undefined);
+    const chosen =
+      open.find((account) => account.instanceId === current) ??
+      [...open].sort((a, b) => renewsAt(a, model, now) - renewsAt(b, model, now))[0];
+    if (chosen) return chosen.instanceId;
+  }
+  return undefined;
+}
+
+export function automaticAccount(
+  providers: ReadonlyArray<ServerProvider>,
+  instanceId: ProviderInstanceId,
+  model: string,
+  now: number,
+  current?: ProviderInstanceId,
+): ProviderInstanceId {
+  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  if (driver === undefined || driver === "acpRegistry") return instanceId;
+  const accounts = providers.filter((provider) => provider.driver === driver);
+  return chooseAccount(accounts, model, now, current) ?? instanceId;
+}

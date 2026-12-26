@@ -9,7 +9,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
@@ -78,6 +78,8 @@ function Picker(props: {
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
+  pick?: ProviderInstanceId;
+  automaticAccount?: boolean;
 }) {
   const { onProviderModelSelectStable } = useComposerSelection({
     environmentId,
@@ -103,8 +105,9 @@ function Picker(props: {
       type="button"
       onClick={() =>
         onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
+          props.pick ?? props.thread.modelSelection.instanceId,
           props.model ?? stored.model,
+          { automaticAccount: props.automaticAccount ?? false },
         )
       }
     >
@@ -202,4 +205,83 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+describe("two accounts of one provider", () => {
+  const [spent, open] = [ProviderInstanceId.make("codex"), ProviderInstanceId.make("codex_2")];
+  const model = "gpt-6-astra";
+  const accounts = [
+    { instanceId: spent, usedPercent: 99.6 },
+    { instanceId: open, usedPercent: 18 },
+  ].map(({ instanceId, usedPercent }): ServerProvider => ({
+    ...providers[0]!,
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    models: [{ slug: model, name: "Astra", isCustom: false, capabilities: {} }],
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [{ id: "secondary", kind: "weekly", label: "Weekly", usedPercent }],
+    },
+  }));
+  const pickModel = async (
+    id: string,
+    options: { pick: ProviderInstanceId; automaticAccount: boolean; runs?: ProviderInstanceId },
+  ) => {
+    setup();
+    const thread = {
+      environmentId,
+      id: ThreadId.make(id),
+      latestRun: null,
+      itemCount: options.runs ? 2 : 0,
+      runtime: null,
+      modelSelection: createModelSelection(options.runs ?? spent, model),
+    } as unknown as EnvironmentThreadShell;
+    await using _screen = await render(
+      <Picker
+        thread={thread}
+        runtime={null}
+        model={model}
+        providers={accounts}
+        pick={options.pick}
+        automaticAccount={options.automaticAccount}
+      />,
+    );
+    await page.getByRole("button", { name: "Pick the model" }).click();
+    const draft = useComposerDraftStore
+      .getState()
+      .getComposerDraft(scopeThreadRef(environmentId, thread.id));
+    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : undefined;
+  };
+
+  it("a favorite starts on the account with quota left", async () => {
+    expect(await pickModel("new-favorite", { pick: spent, automaticAccount: true })).toEqual({
+      instanceId: open,
+      model,
+    });
+  });
+
+  it("a favorite keeps a started thread on its account", async () => {
+    expect(
+      await pickModel("started-favorite", { pick: spent, automaticAccount: true, runs: open }),
+    ).toBeUndefined();
+  });
+
+  it.each([spent, open])("a pick under %s names that account", async (pick) => {
+    const picked = await pickModel(`new-${pick}`, { pick, automaticAccount: false });
+    expect(picked).toEqual({ instanceId: pick, model, accountChosen: true });
+  });
+
+  it("an effort change keeps the chosen account", async () => {
+    await pickModel("effort", { pick: open, automaticAccount: false });
+    const ref = scopeThreadRef(environmentId, ThreadId.make("effort"));
+    const store = useComposerDraftStore.getState();
+    const options = [{ id: "effort", value: "high" }];
+    store.setProviderModelOptions(ref, ProviderDriverKind.make("codex"), options, {
+      instanceId: open,
+      model,
+    });
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(ref)?.modelSelectionByProvider[open],
+    ).toEqual({ instanceId: open, model, options, accountChosen: true });
+  });
 });

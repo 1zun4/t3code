@@ -298,7 +298,7 @@ export function ComposerModelPicker({
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; automaticAccount?: boolean },
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
@@ -319,11 +319,14 @@ export function ComposerModelPicker({
       ? current.filter((selection) => !matchesModel(selection))
       : [
           ...current,
-          normalizeSelectionOptions(
-            createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
-            entry?.driverKind,
-            entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
-          ),
+          {
+            ...normalizeSelectionOptions(
+              createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
+              entry?.driverKind,
+              entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
+            ),
+            accountChosen: true,
+          },
         ];
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
@@ -346,9 +349,9 @@ export function ComposerModelPicker({
             onToggleModel: toggleModel,
           }
         : {})}
-      onInstanceModelChange={(instanceId, model) => {
+      onInstanceModelChange={(instanceId, model, options) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(instanceId, model);
+        onProviderModelSelect(instanceId, model, options);
       }}
     />
   );

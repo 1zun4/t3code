@@ -91,6 +91,7 @@ import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.
 import {
   answeringRestartContinuation,
   cancelledBeforeStart,
+  continuationOf,
   neverStarted,
   restartContinuedRunIds,
 } from "./RestartBackgroundNote.ts";
@@ -1334,7 +1335,13 @@ const make = Effect.gen(function* () {
         input,
         ["runs"],
         runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
-      ).pipe(Effect.map(({ runs }) => runs));
+      ).pipe(
+        Effect.filterOrElse(
+          ({ runs }) => runIds === undefined || runs.every((run) => run.status !== "failed"),
+          () => getProjectThreadRecords(input, ["runs"]),
+        ),
+        Effect.map(({ runs }) => runs),
+      );
     const messageRunId = (messageId: MessageId) =>
       getProjectThreadRecords(input, ["messages"], { messageIds: [messageId] }).pipe(
         Effect.map(({ messages }) => messages[0]?.runId),
@@ -1410,7 +1417,7 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       while (input.runId !== undefined && follows(latest)) {
-        const next = chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id);
+        const next = continuationOf(chain, latest);
         if (next === undefined || followed.has(next.id)) break;
         followed.add(next.id);
         latest = next;
@@ -1791,7 +1798,8 @@ const make = Effect.gen(function* () {
             (input.runId !== undefined &&
               stored.event.payload.userMessageId === selectedRun.userMessageId) ||
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
+            stored.event.payload.restartContinuationOfRunId !== undefined ||
+            stored.event.payload.manualContinuationOfRunId !== undefined,
         ),
       ),
       Stream.merge(
@@ -2018,6 +2026,19 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: result.run.id,
         });
+      }
+      if (
+        result.run.status === "failed" &&
+        (yield* orchestrator.restartContinuationPending(result.run))
+      ) {
+        const dispatch = yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: input.commandId,
+          threadId: input.threadId,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+        });
+        return { type: "interrupt_requested", run: result.run, dispatch } as const;
       }
       return {
         type: "already_terminal",

@@ -94,6 +94,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  agentAccountPick,
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
@@ -2343,7 +2344,12 @@ const make = Effect.gen(function* () {
       options = [...selections.values()];
     }
     return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      modelSelection: {
+        instanceId,
+        model,
+        ...(options === undefined ? {} : { options }),
+        ...agentAccountPick(requestedInstanceId, inheritedSelection.instanceId),
+      },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
@@ -3971,10 +3977,15 @@ const make = Effect.gen(function* () {
         !child.runs.some((run) => run.status === "queued" && isTaskRun(child, run))
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
-        return yield* failure(
-          "task_not_cancellable",
-          `Delegated task ${input.taskId} has no interruptible child run.`,
-        );
+        if (
+          !(yield* threadManagement
+            .delegatedTaskResultPending(childThreadId)
+            .pipe(Effect.mapError(threadManagementFailure)))
+        )
+          return yield* failure(
+            "task_not_cancellable",
+            `Delegated task ${input.taskId} has no interruptible child run.`,
+          );
       }
       yield* stopWithinLimit;
       yield* disposeCompletionDelivery.pipe(

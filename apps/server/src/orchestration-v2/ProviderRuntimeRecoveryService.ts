@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { MOVE_ID } from "./AccountPlacement.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -499,11 +500,12 @@ export const make = Effect.gen(function* () {
             return queuedMessages.some(
               (message) =>
                 message.id === run.userMessageId &&
-                message.notification === undefined &&
-                message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined ||
-                  message.creationSource === "mcp" ||
-                  systemMessageIds.has(message.id)),
+                (message.id.startsWith(MOVE_ID) ||
+                  (message.notification === undefined &&
+                    message.delegatedCompletion === undefined &&
+                    (message.scheduledTaskId !== undefined ||
+                      message.creationSource === "mcp" ||
+                      systemMessageIds.has(message.id)))),
             );
           })
         : [];

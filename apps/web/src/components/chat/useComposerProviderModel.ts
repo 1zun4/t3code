@@ -98,6 +98,8 @@ export function useComposerProviderModel(
     selectedProviderModels,
     composerModelOptions: modelState.modelOptions,
     selectedModel: modelState.selectedModel,
+    accountChosen:
+      draftModelState.modelSelectionByProvider[selectedInstanceId]?.accountChosen === true,
     composerProviderState,
   };
 }

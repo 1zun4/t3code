@@ -2543,6 +2543,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
               instanceId: museInstanceId,
               model,
+              accountChosen: true,
             });
           }
           assert.deepEqual(
@@ -4192,6 +4193,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: codexInstanceId, model: "other-model" },
           },
           {
+            name: "the parent's own provider picks no account",
+            target: { providerInstanceId: codexInstanceId },
+            expected: inherited,
+          },
+          {
             name: "change provider with override",
             target: { providerInstanceId: peerId, options: { reasoningEffort: "max" } },
             expected: { instanceId: peerId, model: inherited.model, options: override },
@@ -4424,7 +4430,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             });
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
-              testCase.expected,
+              {
+                ...testCase.expected,
+                ...(testCase.expected.instanceId === codexInstanceId
+                  ? {}
+                  : { accountChosen: true }),
+              },
               testCase.name,
             );
           }).pipe(

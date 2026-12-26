@@ -602,9 +602,8 @@ export function normalizeSelectionOptions(
     getProviderOptionDescriptors({ caps: capabilities, selections }),
     selections,
   );
-  return options
-    ? { ...selection, options }
-    : { instanceId: selection.instanceId, model: selection.model };
+  const { options: _, ...withoutOptions } = selection;
+  return options ? { ...selection, options } : withoutOptions;
 }
 
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
@@ -612,10 +611,30 @@ export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  account?: { readonly automaticAccount: boolean },
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  const picked =
+    current?.instanceId === instanceId && current.model === model
+      ? current
+      : createModelSelection(instanceId, model);
+  if (account === undefined || account.automaticAccount !== (picked.accountChosen === true))
+    return picked;
+  const { accountChosen: _, ...automatic } = picked;
+  return account.automaticAccount ? automatic : { ...automatic, accountChosen: true };
+}
+
+export function agentAccountPick(
+  named: ProviderInstanceId | undefined,
+  own: ProviderInstanceId | undefined,
+): { readonly accountChosen?: boolean } {
+  return named === undefined || named === own ? {} : { accountChosen: true };
+}
+
+export function replaceModelOptions(
+  { options: _, ...selection }: ModelSelection,
+  options: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): ModelSelection {
+  return { ...createModelSelection(selection.instanceId, selection.model, options), ...selection };
 }
 
 export function resolvePromptInjectedEffort(
