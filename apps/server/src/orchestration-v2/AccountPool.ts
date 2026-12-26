@@ -1,14 +1,11 @@
+import { CommandId, MessageId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { idleCompactionOf, type OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  CommandId,
-  idleCompactionOf,
-  MessageId,
-  type OrchestrationV2Command,
-  type ProjectId,
-  type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
-  type ServerProvider,
   type ServerSettings as Settings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
