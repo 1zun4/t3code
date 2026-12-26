@@ -218,7 +218,7 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
-// Usage reads only enabled instances the user allowed; most cases test reading, so they grant both.
+// Usage reads only instances the user allowed; most cases test reading, so they grant it.
 const grantUsageAccess = (
   settings: Parameters<typeof ServerSettings.layerTest>[0],
 ): Parameters<typeof ServerSettings.layerTest>[0] =>
@@ -519,7 +519,7 @@ describe("Codex usage history", () => {
 
 describe("UsageService", () => {
   it.effect(
-    "isolates sample receipts when another Codex instance is unasked, denied or disabled",
+    "isolates sample receipts when another Codex instance is unasked or denied, and keeps them once it is turned off",
     () =>
       Effect.gen(function* () {
         const { home, settings } = yield* setup;
@@ -574,7 +574,7 @@ describe("UsageService", () => {
           yield* setHidden({ ...hidden, usageAccess: "denied" });
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
           yield* setHidden({ ...hidden, enabled: false, usageAccess: "allowed" });
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
         }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
       }).pipe(Effect.scoped),
   );
@@ -1873,6 +1873,7 @@ describe("UsageService", () => {
                 [ProviderInstanceId.make("claude-work")]: {
                   driver: ProviderDriverKind.make("claudeAgent"),
                   enabled: false,
+                  usageAccess: "denied",
                   environment: [{ name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false }],
                 },
                 [ProviderInstanceId.make("codex-work")]: {
@@ -1906,7 +1907,7 @@ describe("UsageService", () => {
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
-      // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
+      // claude-work is denied, so its 7 tokens are neither read nor offered for access.
       assert.strictEqual(totalOutputTokens(summary), 52);
       assert.isFalse(
         summary.sources.some(
@@ -2009,10 +2010,10 @@ describe("UsageService", () => {
           config: { homePath: NodePath.join(home, "claude") },
           enabled: true,
         };
-        const disabledAllowed = {
+        const denied = {
           driver: ProviderDriverKind.make("codex"),
           enabled: false,
-          usageAccess: "allowed" as const,
+          usageAccess: "denied" as const,
         };
         const provisional = { ...WINDOW, provisional: true };
         const ratePayload = () =>
@@ -2027,7 +2028,7 @@ describe("UsageService", () => {
             settingsService.updateSettings({ providerInstances });
           yield* setInstances({
             [ProviderInstanceId.make("claudeAgent")]: claude,
-            [ProviderInstanceId.make("codex")]: disabledAllowed,
+            [ProviderInstanceId.make("codex")]: denied,
           });
           const service = yield* UsageService.make;
           const asked = yield* service.readSummary(provisional);
@@ -2040,7 +2041,7 @@ describe("UsageService", () => {
 
           yield* setInstances({
             [ProviderInstanceId.make("claudeAgent")]: { ...claude, usageAccess: "allowed" },
-            [ProviderInstanceId.make("codex")]: disabledAllowed,
+            [ProviderInstanceId.make("codex")]: denied,
           });
           const priced = yield* service.readSummary(provisional);
           assert.strictEqual(coldFetches, 1);
@@ -3669,6 +3670,7 @@ describe("UsageService", () => {
             [ProviderInstanceId.make("cursor")]: {
               driver: ProviderDriverKind.make("cursor"),
               enabled: false,
+              usageAccess: "denied" as const,
               environment: [{ name: "CURSOR_API_KEY", value: cursorSecret, sensitive: true }],
             },
           },
