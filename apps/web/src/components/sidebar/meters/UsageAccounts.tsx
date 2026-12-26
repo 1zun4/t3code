@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  formatRelativeElapsed,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import type { LimitAccount, LimitPoolWindow } from "@t3tools/shared/usageLimits";
 import { formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -8,7 +12,6 @@ import { Fragment, type ReactElement, type ReactNode } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
 import { environmentPresentations } from "../../../state/presentation";
-import { formatRelativeElapsed, formatRelativeTimeLabel } from "../../../timestampFormat";
 import { ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
 import { openUsageLimits } from "../../chat/ThreadDetailsUsage";
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
@@ -112,7 +115,7 @@ function LimitedAccountRow({
             ]
           : []),
         ...(stale
-          ? [gt`Checked ${{ time: formatRelativeTimeLabel(account.limits.checkedAt, now, m) }}`]
+          ? [gt`Checked ${{ time: formatRelativeTimeLabel(account.limits.checkedAt, m, now) }}`]
           : []),
       ]}
       action={gt`Open usage`}

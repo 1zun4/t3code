@@ -4,10 +4,11 @@ import {
   type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentMachineKind, HostResourcesSnapshot } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ClockAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
