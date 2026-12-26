@@ -11,6 +11,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import { withCodexAppServerClient } from "./CodexProvider.ts";
+import { makeDropLentCodexLogin } from "./loginFormats.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
@@ -31,6 +32,7 @@ type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 /**
  * Sign-in for a Codex instance that uses the user's own Codex CLI login. Each flow starts its own
  * short-lived `codex app-server` and drives `account/login/*`, so the CLI keeps owning auth.json.
+ * Signing out of a login that another machine lends only deletes the file here.
  */
 export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -46,6 +48,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const dropLentLogin = yield* makeDropLentCodexLogin(options.credentialKey);
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: options.instanceId,
@@ -195,6 +198,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
 
   const logout = Effect.scoped(
     Effect.gen(function* () {
+      if (yield* dropLentLogin) return;
       const client = yield* openClient("logout");
       yield* client
         .request("account/logout", undefined)

@@ -42,7 +42,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
   let changed = 0;
   const controller = yield* makeCodexCliAuth({
     instanceId,
-    credentialKey: "codex:test",
+    credentialKey: `codex:${dir}`,
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
@@ -67,7 +67,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
     ),
   );
   const pid = fileSystem.readFileString(`${log}.pid`).pipe(Effect.map(Number));
-  return { controller, phase, requests, pid, changed: () => changed };
+  return { controller, phase, requests, pid, changed: () => changed, dir };
 });
 
 const provide = Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer));
@@ -196,6 +196,27 @@ it.live("logs out through Codex after stopping sessions", () =>
       (yield* h.requests).map((request) => request.method),
       "account/logout",
     );
+    assert.strictEqual(h.changed(), 1);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("a sign-out here does not end the login another machine lends", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("complete");
+    const fileSystem = yield* FileSystem.FileSystem;
+    const auth = `${h.dir}/auth.json`;
+    yield* fileSystem.writeFileString(
+      auth,
+      JSON.stringify({
+        auth_mode: "chatgpt",
+        OPENAI_API_KEY: null,
+        tokens: { id_token: "a.b.c", access_token: "lent", refresh_token: "" },
+      }),
+    );
+    const state = yield* h.controller.logout(Effect.void);
+    assert.isFalse(yield* fileSystem.exists(`${h.dir}/requests.jsonl`));
+    assert.isFalse(yield* fileSystem.exists(auth));
+    assert.strictEqual(state.message, "Signed out of Codex.");
     assert.strictEqual(h.changed(), 1);
   }).pipe(Effect.scoped, provide),
 );
