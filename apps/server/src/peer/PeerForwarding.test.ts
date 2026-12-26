@@ -859,6 +859,27 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a launch in a linked environment keeps to an account other than the caller's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("full-access");
+      for (const instanceId of ["codex", "codex_work"]) {
+        yield* a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: { instanceId, model: "gpt-5" },
+          message: "Run the suite.",
+        });
+      }
+      expect((yield* Ref.get(seen)).launches.map((launch) => launch.modelSelection)).toEqual([
+        { instanceId: "codex", model: "gpt-5" },
+        { instanceId: "codex_work", model: "gpt-5", accountChosen: true },
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("brings a repository to a linked environment, only through full access", () =>
   Effect.scoped(
     Effect.gen(function* () {

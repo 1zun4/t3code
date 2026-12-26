@@ -1473,28 +1473,34 @@ it.effect("a task naming another driver there never runs its model on the parent
 it.effect.each([
   {
     name: "another account there keeps to it",
-    named: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
-    launched: { accountChosen: true },
+    target: { providerInstanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+    launched: {
+      instanceId: boxClaude.instanceId,
+      model: "claude-sonnet-4-6",
+      accountChosen: true,
+    },
   },
-  { name: "its parent's own account stays automatic", named: modelSelection, launched: {} },
-])("a task that names $name", ({ launched, named }) =>
+  {
+    name: "its parent's own account stays automatic",
+    target: { providerInstanceId: modelSelection.instanceId, model: modelSelection.model },
+    launched: modelSelection,
+  },
+  {
+    name: "only another driver there stays automatic",
+    target: { driverKind: "claudeAgent", model: "claude-sonnet-4-6" },
+    launched: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+  },
+])("a task that names $name", ({ launched, target }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, a } = yield* setupDelegation();
 
       const result = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
-        target: {
-          environmentId: box.environmentId,
-          providerInstanceId: named.instanceId,
-          model: named.model,
-        },
+        target: { environmentId: box.environmentId, ...target },
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
-        ...named,
-        ...launched,
-      });
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(launched);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
