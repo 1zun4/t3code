@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -59,6 +59,28 @@ it.live("a copy leaves nothing in the repository it is taken from", () =>
     expect(yield* read(`${there}/staged.md`)).toBe("and changed\n");
     expect(yield* git(there, "show", ":staged.md")).toBe("staged");
     expect(yield* read(`${there}/private.md`)).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a copy keeps the file modes of a repository that ignores those on the disk", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { repo, laptop, box } = yield* makePair();
+    vi.stubEnv("GIT_CONFIG_COUNT", "0");
+    yield* git(repo, "config", "core.filemode", "false");
+    yield* fileSystem.chmod(`${repo}/app.ts`, 0o755);
+    yield* write(`${repo}/run.sh`, "echo hi\n");
+    yield* git(repo, "add", "--chmod=+x", "run.sh");
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+    yield* copiedTo(box, laptop, ({ folder }) => folder !== null);
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const opened = yield* waking.open(laptop.environmentId, threadId);
+    const { thread } = yield* box.orchestrator.getThreadProjection(opened.threadId);
+    const there = thread.worktreePath!;
+    expect(yield* git(there, "status", "--porcelain")).toBe("A  run.sh");
+    expect(yield* git(there, "ls-files", "--stage", "run.sh")).toMatch(/^100755 /);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
