@@ -469,7 +469,7 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
-              render={<Badge variant="info" size="sm" />}
+              render={<Badge variant="info" size="sm" className="max-sm:hidden" />}
               label={
                 <>
                   <T>

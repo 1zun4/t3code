@@ -1345,7 +1345,7 @@ export default function DiffPanel({
     repositorySections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
   const headerRow = (
     <>
-      <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
+      <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 pointer-coarse:@max-[30rem]/diff-panel:min-h-10 [-webkit-app-region:no-drag]">
         <DropdownMenu
           onOpenChange={(open) => {
             setScopeMenuOpen(open);
@@ -1694,7 +1694,7 @@ export default function DiffPanel({
             >
               <ComboboxTrigger
                 render={<Button variant="ghost-muted" size="xs" />}
-                className="min-w-9 max-w-48 @max-[20rem]/diff-refs:shrink"
+                className="min-w-9 max-w-48 @max-[20rem]/diff-refs:shrink pointer-coarse:@max-[30rem]/diff-panel:h-10"
                 aria-label={gt`Change comparison target. Currently ${{ base: comparisonBaseRef }}`}
               >
                 <span dir="ltr" className="min-w-0 truncate">
@@ -1801,22 +1801,28 @@ export default function DiffPanel({
           </div>
         )}
       </div>
+      {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
+        <span
+          className={cn(
+            "flex shrink-0 [-webkit-app-region:no-drag]",
+            headerCommitSha !== null && "-mr-1",
+            narrowHeaderHidden,
+          )}
+        >
+          <DiffStatLabel
+            additions={diffLineStat.additions}
+            deletions={diffLineStat.deletions}
+            className="text-2xs"
+            layout="inline"
+          />
+        </span>
+      ) : null}
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+          "flex shrink-0 items-center gap-1 pointer-coarse:@max-[30rem]/diff-panel:basis-full pointer-coarse:@max-[30rem]/diff-panel:justify-between [-webkit-app-region:no-drag]",
           headerCommitSha !== null && "gap-0",
         )}
       >
-        {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
-          <span className={cn("contents", narrowHeaderHidden)}>
-            <DiffStatLabel
-              additions={diffLineStat.additions}
-              deletions={diffLineStat.deletions}
-              className="mr-1 text-2xs"
-              layout="inline"
-            />
-          </span>
-        ) : null}
         {canRefreshGitDiff && (
           <SharedTooltipTrigger
             render={
@@ -1866,10 +1872,14 @@ export default function DiffPanel({
               }
             }}
           >
-            <Toggle aria-label={gt`Stacked diff view`} value="stacked">
+            <Toggle
+              aria-label={gt`Stacked diff view`}
+              value="stacked"
+              className="pointer-coarse:w-10"
+            >
               <Rows3Icon className="size-3.5" />
             </Toggle>
-            <Toggle aria-label={gt`Split diff view`} value="split">
+            <Toggle aria-label={gt`Split diff view`} value="split" className="pointer-coarse:w-10">
               <Columns2Icon className="size-3.5" />
             </Toggle>
           </ToggleGroup>

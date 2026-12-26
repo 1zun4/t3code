@@ -99,7 +99,9 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { copyActiveReference } from "~/lib/copyThreadReference";
+import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
@@ -457,6 +459,8 @@ export function IssuesPage() {
     rightPanelRef?.threadId ?? null,
     durationMs,
   );
+  const isPhone = useMediaQuery({ max: "sm", pointer: "coarse" });
+  const rightPanelMaximized = isPhone && rightPanelState.isOpen && panelSurface !== null;
   const renderedSurface = presence.value?.activeSurface ?? null;
   const panelEnvironmentId =
     (renderedSurface?.environmentId as EnvironmentId | undefined) ??
@@ -780,7 +784,13 @@ export function IssuesPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="relative flex min-h-0 flex-1">
-        <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <div
+          className={cn(
+            "@container/issue-list flex min-h-0 min-w-0 flex-col overflow-x-hidden bg-background",
+            rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          )}
+          inert={rightPanelMaximized}
+        >
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={!rightPanelState.isOpen}
@@ -909,6 +919,7 @@ export function IssuesPage() {
             ref={rightPanelTabsRef}
             mode="inline"
             open={rightPanelState.isOpen}
+            maximized={rightPanelMaximized}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"
