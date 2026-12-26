@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -869,6 +870,9 @@ it.live("a lost import reply still ends with one copy, even with the checkout go
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+const isHeld = ({ thread }: OrchestrationV2ThreadProjection) =>
+  thread.handoff?.state === "departing" && thread.handoff.held === true;
+
 const takenBack = Effect.fnUntraced(function* (
   there: Parameters<typeof makeMachine>[2] = {},
   goAway: (box: Machine) => Effect.Effect<unknown> = (box) => box.stop,
@@ -890,11 +894,7 @@ const takenBack = Effect.fnUntraced(function* (
   const [copy] = yield* threadsOn(box);
   yield* goAway(box);
   yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
-  yield* until(
-    laptop,
-    threadId,
-    ({ thread }) => thread.handoff?.state === "departing" && thread.handoff.held === true,
-  );
+  yield* until(laptop, threadId, isHeld);
   yield* send(laptop, "HERE: go on without it");
   yield* started;
   const left = yield* until(laptop, threadId, ({ runs }) =>
@@ -1254,6 +1254,63 @@ it.live("a move that was given up does not send its upload again over the next o
     const left = yield* laptop.orchestrator.getThreadProjection(threadId);
     expect(left.thread.handoff).toMatchObject({ state: "departed", threadId: id });
     expect(yield* threadsOn(box)).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move can be taken back after its upload was sent again", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const imports = yield* Ref.make(0);
+    const uploads = yield* Ref.make(0);
+    const sent = yield* Deferred.make<void>();
+    const sentAgain = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<void>();
+    const landing = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+      confirmEvery: "50 millis",
+      onImport: Effect.gen(function* () {
+        const count = yield* Ref.updateAndGet(imports, (before) => before + 1);
+        if (count === 2) return;
+        yield* Deferred.succeed(count === 1 ? sent : landing, undefined);
+        return yield* Effect.never;
+      }),
+      onRequest: ({ method, url }) =>
+        Effect.gen(function* () {
+          if (method !== "POST" || !url.includes("attachment")) return;
+          if ((yield* Ref.updateAndGet(uploads, (before) => before + 1)) !== 2) return;
+          yield* Deferred.succeed(sentAgain, undefined);
+          yield* Deferred.await(answered);
+        }),
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const handoff = yield* laptop.handoff;
+    yield* Effect.forkChild(handoff.start({ threadId, environmentId: box.environmentId }));
+    yield* Deferred.await(sent);
+    yield* fileSystem.remove(`${box.state}/attachments`, { recursive: true });
+    yield* fileSystem.makeDirectory(`${box.state}/attachments`);
+    yield* laptop.restart;
+    yield* Effect.flatMap(laptop.handoff, (restarted) => restarted.start_());
+
+    yield* Deferred.await(sentAgain);
+    yield* box.stop;
+    yield* until(laptop, threadId, isHeld);
+    yield* box.restart;
+    yield* Deferred.succeed(answered, undefined);
+    yield* Deferred.await(landing);
+    yield* box.stop;
+    yield* until(laptop, threadId, isHeld);
+    yield* send(laptop, "HERE: go on without it");
+    const { thread } = yield* idle(laptop, threadId);
+    expect(thread.handoff).toBeUndefined();
+    expect(yield* promptTo(laptop)).toContain("HERE: go on without it");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
