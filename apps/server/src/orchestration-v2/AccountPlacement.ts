@@ -1,17 +1,17 @@
+import type { ProjectId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
-  type ServerProvider,
   type ServerSettings as Settings,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {

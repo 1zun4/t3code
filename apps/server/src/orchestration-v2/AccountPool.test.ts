@@ -5,21 +5,22 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
   RunAttemptId,
   ScheduledTaskId,
-  type ServerProvider,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { chooseAccount } from "@t3tools/shared/usageLimits";
@@ -930,6 +931,32 @@ it.effect("an account whose readings keep proving wrong is left alone until its 
 );
 
 it.effect.each([
+  { name: "waits for the next try", otherPercent: 100, soon: [], later: [first] },
+  { name: "goes on with the open account", otherPercent: 10, soon: [second], later: [second] },
+])(
+  "a resume that its account refuses right after the reset $name",
+  ({ later, otherPercent, soon }) =>
+    Effect.gen(function* () {
+      const { accounts, create, end, send, startedBy, state, sweep } = yield* startPool();
+      const threadId = yield* create("thread:refused");
+      state.usedPercent = [100, 100];
+      yield* end(yield* startedBy(send(threadId, "Refactor the parser")), { limitedForHours: 1 });
+      yield* Effect.repeat(sweep, { times: 1 });
+      yield* TestClock.adjust("1 hour");
+      state.readAt = DateTime.toEpochMillis(yield* DateTime.now);
+      state.usedPercent = [0, 100];
+      const resumed = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      state.usedPercent = [0, otherPercent];
+      yield* end(resumed, { limitedForHours: 0 });
+      yield* Effect.repeat(sweep, { times: 2 });
+      assert.deepEqual(yield* accounts(threadId), [first, first, ...soon]);
+      yield* TestClock.adjust("2 minutes");
+      yield* Effect.repeat(sweep, { times: 1 });
+      assert.deepEqual(yield* accounts(threadId), [first, first, ...later]);
+    }),
+);
+
+it.effect.each([
   { name: "was read before the refusal", usedPercent: 40, resetsInHours: 1, readAfter: 0 },
   { name: "is all but used up", usedPercent: 99, resetsInHours: 1, readAfter: 1 },
   { name: "is another limit's", usedPercent: 40, resetsInHours: 5, readAfter: 1 },
@@ -1716,23 +1743,32 @@ it.effect("a move that a server restart cut short is made after it", () =>
   }),
 );
 
-it.effect("a workflow step cancelled before its thread moves stays cancelled", () =>
+it.effect.each([
+  { name: "before its thread moves", isMoved: false, runsOn: [first] },
+  { name: "after its thread moved", isMoved: true, runsOn: [first, second] },
+])("a workflow step cancelled $name stays cancelled", ({ isMoved, runsOn }) =>
   Effect.gen(function* () {
-    const { accounts, create, end, send, startedBy, sweep, threads } = yield* startPool();
+    const { accounts, create, end, moves, send, startedBy, sweep, threads, turns } =
+      yield* startPool();
     const threadId = yield* create("thread:step");
     const step = yield* startedBy(send(threadId, "Review the change"));
     yield* end(step, { limitedForHours: 1 });
     yield* sweep;
-    const { type } = yield* threads.interruptThread({
+    if (isMoved) {
+      yield* startedBy(sweep);
+      yield* TestClock.adjust("1 minute");
+    }
+    const cancelled = yield* threads.interruptThread({
       projectId: ProjectId.make("project:account-pool"),
       threadId,
       runId: step.turn.runId,
       commandId: CommandId.make("workflow:interrupt"),
       followRestart: true,
     });
-    assert.equal(type, "interrupt_requested");
-    yield* Effect.repeat(sweep, { times: 2 });
-    assert.deepEqual(yield* accounts(threadId), [first]);
+    assert.equal(cancelled.type, "interrupt_requested");
+    assert.equal("run" in cancelled && cancelled.run.id, turns.at(-1)!.turn.runId);
+    assert.deepEqual(yield* moves, []);
+    assert.deepEqual(yield* accounts(threadId), runsOn);
   }),
 );
 

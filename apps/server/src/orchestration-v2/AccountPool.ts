@@ -1,17 +1,19 @@
 import {
   CommandId,
+  MessageId,
+  type ProjectId,
+  type ProviderSessionId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   idleCompactionOf,
   isCompactionCommandMessage,
-  MessageId,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderSession,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ProviderSessionId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { chooseAccount, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -397,6 +399,11 @@ const make = Effect.gen(function* () {
     )
       return null;
     const isSpent = (account: ServerProvider) => {
+      if (
+        limited.refusedContinuationOfRunId !== undefined &&
+        account.instanceId === limited.providerInstanceId
+      )
+        return true;
       const refusals = turnItems.flatMap((item) => {
         const run = runs.find((candidate) => candidate.id === item.runId);
         return item.type === "error" &&

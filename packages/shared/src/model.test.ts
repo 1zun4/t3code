@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   applyClaudePromptEffortPrefix,
@@ -9,6 +10,7 @@ import {
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
+  normalizeSelectionOptions,
   pickModelSelection,
   replaceModelOptions,
   withImplicitFastModeDefault,
@@ -135,11 +137,16 @@ describe("descriptor helpers", () => {
       model: "sonnet",
       accountChosen: true,
     });
-    expect(replaceModelOptions(picked, [])).toEqual({
-      instanceId: "claude_work",
-      model: "opus",
-      accountChosen: true,
-    });
+    for (const withoutOptions of [
+      replaceModelOptions(picked, []),
+      normalizeSelectionOptions(picked, "claudeAgent", { optionDescriptors: [] }),
+    ]) {
+      expect(withoutOptions).toEqual({
+        instanceId: "claude_work",
+        model: "opus",
+        accountChosen: true,
+      });
+    }
   });
 });
 
