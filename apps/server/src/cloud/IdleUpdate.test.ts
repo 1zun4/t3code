@@ -132,6 +132,41 @@ it.effect("installs a release after 15 minutes without work, and never a second 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  {
+    name: "a subagent",
+    begin: `INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json)
+      VALUES ('work', 'thread-1', 'node-1', 'claudeAgent', 'provider_native', 'running', '1970-01-01T00:30:00.000Z', '{}')`,
+    end: "UPDATE orchestration_v2_projection_subagents SET status = 'completed'",
+  },
+  {
+    name: "a background command",
+    begin: `INSERT INTO orchestration_v2_projection_provider_threads
+      (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
+      VALUES ('work', 'thread-1', 'claudeAgent', 'active', '1970-01-01T00:30:00.000Z', '{"pendingBackgroundTasks":[{"taskId":"build","kind":"command"}]}')`,
+    end: "DELETE FROM orchestration_v2_projection_provider_threads",
+  },
+])(
+  "waits for $name whose thread has ended its turn, for two silent hours at most",
+  ({ begin, end }) =>
+    Effect.gen(function* () {
+      const { calls, start, passMinutes } = yield* makeHarness();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe(begin);
+      const fiber = yield* start;
+      yield* passMinutes(60);
+      yield* sql.unsafe(end);
+      yield* passMinutes(14);
+      yield* sql.unsafe(begin.replace("'work'", "'silent'"));
+      yield* passMinutes(89);
+      expect(calls).toEqual([]);
+      yield* passMinutes(1);
+      yield* Fiber.join(fiber);
+      expect(calls).toEqual([`stage ${NEXT}`, `install ${NEXT}`]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves a release alone that was rolled back, and says so once", () =>
   Effect.gen(function* () {
     const { steps, calls, sweep } = yield* makeHarness();

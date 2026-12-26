@@ -1,8 +1,11 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -41,13 +44,37 @@ const triedBefore = Effect.fn("IdleUpdate.triedBefore")(function* (version: stri
   );
 });
 
+const hasBackgroundWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const since = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { hours: 2 }));
+  const [row] = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_subagents
+        WHERE origin = 'provider_native'
+          AND status IN ('pending', 'running', 'waiting')
+          AND updated_at > ${since}
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+        WHERE CASE WHEN json_valid(payload_json)
+          THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+          ELSE 0 END
+          AND updated_at > ${since}
+      )
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return row?.active === 1;
+});
+
 const hasWork = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const policy = yield* BackgroundPolicy.BackgroundPolicy;
   const terminals = yield* TerminalManager.TerminalManager;
   const desktopSettings = yield* readText(path.join(stateDir, "desktop-settings.json"));
-  const providerWork = yield* KeepAwake.hasProviderWork;
+  const providerWork = (yield* KeepAwake.hasProviderWork) || (yield* hasBackgroundWork);
   const { leases } = yield* policy.snapshot;
   const sessions = yield* terminals.listMetadata;
   return (
