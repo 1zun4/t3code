@@ -1,4 +1,4 @@
-import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -41,8 +41,8 @@ export const follow = Effect.fnUntraced(function* <R>(
     if (handoff?.state !== "departing" || handoff.confirmingImport !== true || handoff.held) return;
     const { environmentId, handoffId } = handoff;
     const isSilent = yield* links.resolve(environmentId).pipe(
-      Effect.as(false),
-      Effect.catch(({ reason }) => Effect.succeed(reason === "unreachable")),
+      Effect.map(({ link }) => link.lastError !== null),
+      Effect.orElseSucceed(() => true),
     );
     if (isSilent && miss(handoffId) < 3) return;
     misses.delete(handoffId);

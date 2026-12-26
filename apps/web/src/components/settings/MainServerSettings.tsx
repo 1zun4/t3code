@@ -1,9 +1,8 @@
-import {
-  AuthAccessWriteScope,
-  type EnvironmentId,
-  type KeptThreadsOverview,
-  type PeerLinkSummary,
-} from "@t3tools/contracts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeptThreadsOverview } from "@t3tools/contracts/keptThread";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
@@ -16,7 +15,6 @@ import { useEnvironment } from "~/state/environments";
 import { keepsThreads, keptThreadEnvironment } from "~/state/keptThreads";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SettingsRow } from "./settingsLayout";
@@ -53,7 +51,7 @@ function copyingText(
   return copying.copiedAt === null
     ? gt`Nothing copied yet`
     : gt`Everything copied ${{
-        time: formatRelativeTimeLabel(DateTime.formatIso(copying.copiedAt), nowMs, m),
+        time: formatRelativeTimeLabel(DateTime.formatIso(copying.copiedAt), m, nowMs),
       }}`;
 }
 

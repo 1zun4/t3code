@@ -2,12 +2,14 @@ import {
   CommandId,
   ContextHandoffId,
   EventId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
   ProviderThreadId,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as HostProcess from "@t3tools/shared/HostProcess";

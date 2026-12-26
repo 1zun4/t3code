@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -84,6 +84,7 @@ it.live("a thread that comes back lands in the folder it left, on its branch", (
     expect(yield* read(path.join(repo, ".env"))).toBe("TOKEN=2\n");
     expect(yield* read(path.join(repo, "build", "out.js"))).toBe("built here\n");
     expect((yield* git(repo, "worktree", "list")).split("\n")).toHaveLength(1);
+    expect(yield* fileSystem.readDirectory(path.join(laptop.state, "attachments"))).toEqual([]);
     expect(yield* noteOn(laptop)).not.toContain("without a branch");
 
     yield* commit(repo, "laptop 2");

@@ -2,7 +2,8 @@ import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection
 import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import { createKeptThreadEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";

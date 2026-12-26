@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, MessageId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

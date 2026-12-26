@@ -2,7 +2,9 @@
 import * as NodeHttp from "node:http";
 
 import { expect, it, vi } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, type ServerProvider, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,11 +1,10 @@
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeptThreadsOverview } from "@t3tools/contracts/keptThread";
 import {
-  EnvironmentId,
   isProviderNativeSubagentThread,
-  type KeptThreadsOverview,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Clock from "effect/Clock";

@@ -1,4 +1,5 @@
-import type { EnvironmentId, StorageCleanupReportEntry, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { StorageCleanupReportEntry } from "@t3tools/contracts/settings";
 import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

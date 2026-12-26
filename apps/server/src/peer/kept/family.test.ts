@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, EventId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -56,8 +56,8 @@ it.live("a thread that waits for a task on its main server goes on there and get
       ({ runs }) => runs.length === 2 && runs[1]?.status === "completed",
     );
     expect(subagents).toMatchObject([{ childThreadId: task, status: "completed" }]);
-    expect(yield* noteOn(box)).toContain(
-      "(Read the logs) in child thread thread:task [completed]:\nBox replied.",
+    expect(yield* noteOn(box)).toMatch(
+      /"Read the logs" \[completed\] in child thread thread:task \(.+\):\nBox replied\./,
     );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
@@ -89,9 +89,9 @@ it.live("a task that went on on the machine that gave it reports to the thread t
     expect(runs).toHaveLength(2);
     expect(subagents).toMatchObject([{ childThreadId: there, status: "completed" }]);
     expect(subagents[0]?.remoteChild).toBeUndefined();
-    expect(yield* noteOn(box)).toContain(
-      `(Fix the login test) in child thread ${there} [completed]:\nBox replied.`,
-    );
+    const note = yield* noteOn(box);
+    expect(note).toContain(`"Fix the login test" [completed] in child thread ${there} (`);
+    expect(note).toContain("):\nBox replied.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

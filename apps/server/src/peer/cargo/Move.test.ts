@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -36,6 +36,7 @@ import {
 } from "./Cargo.testkit.ts";
 
 const RUNNING = ["preparing", "starting", "running", "waiting", "queued"];
+const MOVED_BRANCH = "t3code/moved/bisect";
 
 const expectOneCopy = Effect.fnUntraced(function* (from: Machine, to: Machine) {
   const left = yield* until(from, threadId, ({ thread }) => thread.handoff?.state === "departed");
@@ -868,7 +869,10 @@ it.live("a lost import reply still ends with one copy, even with the checkout go
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-const takenBack = Effect.fnUntraced(function* (there: Parameters<typeof makeMachine>[2] = {}) {
+const takenBack = Effect.fnUntraced(function* (
+  there: Parameters<typeof makeMachine>[2] = {},
+  goAway: (box: Machine) => Effect.Effect<unknown> = (box) => box.stop,
+) {
   const { root, projects } = yield* makeUnpushed;
   const { holdTurn, started } = yield* heldTurns;
   const lostImportReplies = yield* Ref.make(2);
@@ -884,7 +888,7 @@ const takenBack = Effect.fnUntraced(function* (there: Parameters<typeof makeMach
   yield* send(laptop, "NEXT: then fix the logout", true);
   yield* refusal(laptop, box);
   const [copy] = yield* threadsOn(box);
-  yield* box.stop;
+  yield* goAway(box);
   yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
   yield* until(
     laptop,
@@ -911,6 +915,21 @@ it.live("a machine that goes away while a thread lands leaves the thread usable 
     yield* box.restart;
     const there = yield* archived;
     expect(there.runs.filter(({ status }) => RUNNING.includes(status))).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a link that ends while a thread lands leaves the thread usable here", () =>
+  Effect.gen(function* () {
+    const { laptop, left } = yield* takenBack({}, ({ auth }) =>
+      auth
+        .listSessions()
+        .pipe(
+          Effect.flatMap(Effect.forEach(({ sessionId }) => auth.revokeSession(sessionId))),
+          Effect.orDie,
+        ),
+    );
+    expect(left.thread.handoff).toBeUndefined();
+    expect(yield* promptTo(laptop)).toContain("HERE: go on without it");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -972,6 +991,20 @@ it.live.each(["in plan mode", "deleted"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+const takeBack = Effect.fnUntraced(function* (machine: Machine) {
+  const { thread } = yield* machine.orchestrator.getThreadProjection(threadId);
+  if (thread.handoff?.state !== "departing") return yield* Effect.die("the move did not start");
+  yield* machine.orchestrator.dispatch({
+    type: "thread.handoff.update",
+    commandId: CommandId.make("command:hold"),
+    threadId,
+    expected: "departing",
+    handoff: { ...thread.handoff, held: true },
+  });
+  yield* send(machine, "HERE: go on without it");
+  yield* idle(machine, threadId);
+});
+
 it.live("a move that was given up does not end the one after it", () =>
   Effect.gen(function* () {
     const { root, projects } = yield* makeUnpushed;
@@ -996,17 +1029,7 @@ it.live("a move that was given up does not end the one after it", () =>
       handoff.start({ threadId, environmentId: box.environmentId }),
     ).pipe(Effect.ensuring(Deferred.succeed(over, undefined)), Effect.forkChild);
     yield* Deferred.await(sent);
-    const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
-    if (thread.handoff?.state !== "departing") return yield* Effect.die("the move did not start");
-    yield* laptop.orchestrator.dispatch({
-      type: "thread.handoff.update",
-      commandId: CommandId.make("command:hold"),
-      threadId,
-      expected: "departing",
-      handoff: { ...thread.handoff, held: true },
-    });
-    yield* send(laptop, "HERE: go on without it");
-    yield* idle(laptop, threadId);
+    yield* takeBack(laptop);
 
     const { there, id } = yield* move(laptop, box);
     expect((yield* Fiber.join(first)).message).toBe("This move was given up in the meantime.");
@@ -1105,6 +1128,132 @@ it.live("the target restarting between upload and import loses nothing", () =>
     yield* Fiber.join(moving);
     const there = yield* expectOneCopy(laptop, box);
     yield* expectWork(box, there.thread.worktreePath);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const restartedBeforeTheImport = Effect.fnUntraced(function* (
+  meanwhile: (laptop: Machine, box: Machine) => Effect.Effect<unknown>,
+) {
+  const world = yield* makeUnpushed;
+  const { root, projects, repo } = world;
+  const reached = yield* Deferred.make<void>();
+  const stuck = yield* Ref.make(true);
+  const laptop = yield* makeMachine("Laptop", root, {
+    projects,
+    onImport: Effect.gen(function* () {
+      if (!(yield* Ref.get(stuck))) return;
+      yield* Deferred.succeed(reached, undefined);
+      return yield* Effect.never;
+    }),
+  });
+  const box = yield* makeMachine("Box", root);
+  yield* laptop.linkTo(box);
+  yield* asked(laptop, "project:shop");
+  yield* git(repo, "checkout", "--quiet", "-b", MOVED_BRANCH);
+  yield* git(repo, "commit", "--quiet", "--allow-empty", "-m", "first bad commit");
+  yield* git(repo, "checkout", "--quiet", "main");
+  const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make("event:subagent:branch"),
+        type: "thread.metadata-updated",
+        threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: thread.updatedAt,
+        payload: { ...thread, movedSubagentBranches: [MOVED_BRANCH] },
+      },
+    ],
+  });
+  const handoff = yield* laptop.handoff;
+  yield* Effect.forkChild(handoff.start({ threadId, environmentId: box.environmentId }));
+  yield* Deferred.await(reached);
+  yield* meanwhile(laptop, box);
+  yield* Ref.set(stuck, false);
+  yield* laptop.restart;
+  yield* Effect.flatMap(laptop.handoff, (restarted) => restarted.start_());
+  return { ...world, laptop, box };
+});
+
+it.live("a restart before the import does not lose the branches of subagents", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { laptop, box, expectWork } = yield* restartedBeforeTheImport(() => Effect.void);
+    const there = yield* expectOneCopy(laptop, box);
+    yield* expectWork(box, there.thread.worktreePath);
+    expect(
+      yield* git(path.join(box.projects, "shop"), "log", "-1", "--format=%s", MOVED_BRANCH),
+    ).toBe("first bad commit");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  ["lost the files", "The files sent with this move are no longer here. Move the thread again."],
+  ["was linked anew", "The files of this move were sent over another link. Move the thread again."],
+] as const)(
+  "a thread that did not land goes on here when the other machine %s",
+  ([change, reason]) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { laptop, box } = yield* restartedBeforeTheImport((from, to) =>
+        change === "was linked anew"
+          ? from.linkTo(to).pipe(Effect.orDie)
+          : fileSystem.remove(`${to.state}/moves`, { recursive: true }).pipe(Effect.orDie),
+      );
+      const left = yield* until(
+        laptop,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "failed",
+      );
+      expect(left.thread.handoff).toMatchObject({ lastError: reason });
+      expect(yield* threadsOn(box)).toEqual([]);
+      yield* send(laptop, "HERE: go on without it");
+      yield* idle(laptop, threadId);
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move that was given up does not send its upload again over the next one", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const imports = yield* Ref.make(0);
+    const sent = yield* Deferred.make<void>();
+    const confirming = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<void>();
+    const over = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+      onImport: Effect.gen(function* () {
+        const count = yield* Ref.getAndUpdate(imports, (before) => before + 1);
+        yield* Deferred.succeed([sent, confirming, answered][count] ?? over, undefined);
+        yield* count === 0 ? Effect.never : Deferred.await(count === 1 ? answered : over);
+      }),
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const handoff = yield* laptop.handoff;
+    yield* Effect.forkChild(handoff.start({ threadId, environmentId: box.environmentId }));
+    yield* Deferred.await(sent);
+    yield* fileSystem.remove(`${box.state}/attachments`, { recursive: true });
+    yield* fileSystem.makeDirectory(`${box.state}/attachments`);
+    yield* laptop.restart;
+    const restarted = yield* laptop.handoff;
+    yield* restarted
+      .settle(threadId)
+      .pipe(Effect.ensuring(Deferred.succeed(over, undefined)), Effect.forkChild);
+    yield* Deferred.await(confirming);
+    yield* takeBack(laptop);
+
+    const { there, id } = yield* move(laptop, box);
+    expect(there.messages.map(({ text }) => text)).toContain("HERE: go on without it");
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff).toMatchObject({ state: "departed", threadId: id });
+    expect(yield* threadsOn(box)).toHaveLength(1);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

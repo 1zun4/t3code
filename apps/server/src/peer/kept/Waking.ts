@@ -1,13 +1,11 @@
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  type EnvironmentId,
   KeptThreadError,
   type KeptMachine,
   type KeptThread,
   type KeptThreadOpenResult,
-  type OrchestratorMcpImportedMessage,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keptThread";
+import type { OrchestratorMcpImportedMessage } from "@t3tools/contracts/orchestratorMcp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
@@ -775,7 +773,7 @@ const make = Effect.gen(function* () {
   );
 
   yield* forkParked(
-    threads.streamDomainEvents.pipe(
+    threads.streamReactorEvents("lifecycle").pipe(
       Stream.filter(({ type }) => type === "run.created"),
       Stream.runForEach(({ threadId }) => noteWork(threadId)),
       Effect.ignoreCause({ log: true }),

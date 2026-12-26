@@ -12,7 +12,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -33,7 +33,6 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
-  makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
@@ -44,6 +43,7 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
@@ -435,6 +435,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
   it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
       const workerId = "deleted-cleanup-worker";
       const deletedThreadId = ThreadId.make("thread:outbox-deleted-cleanup:deleted");
       const deleteCommandId = CommandId.make("command:outbox-deleted-cleanup:delete");
@@ -467,8 +468,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       ]);
 
       const claimed: Array<string> = [];
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
       while (true) {
-        const next = yield* outbox.claimNext({ workerId });
+        const next = yield* outbox.claimNext({ workerId }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
         if (Option.isNone(next)) break;
         claimed.push(next.value.id);
         yield* outbox.succeed({ effectId: next.value.id, workerId });
@@ -480,6 +487,15 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         "effect:outbox-deleted-cleanup:a-1-terminal.cleanup",
         "effect:outbox-deleted-cleanup:a-2-thread-content.purge",
       ]);
+      // Without this index every claim reads the whole backlog of a large deletion.
+      const [claimQuery, claimParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${claimQuery}`,
+        claimParams,
+      );
+      assert.isTrue(
+        plan.some((row) => row.detail.includes("orchestration_v2_effect_outbox_claim_live_idx")),
+      );
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

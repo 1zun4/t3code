@@ -1,5 +1,5 @@
-import type { OrchestrationV2AppThread } from "@t3tools/contracts";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

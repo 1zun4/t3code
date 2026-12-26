@@ -1,10 +1,10 @@
 import {
   AuthSessionId,
-  type EnvironmentId,
   IsoDateTime,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";

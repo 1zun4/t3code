@@ -6,11 +6,13 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderCapabilities,
-  ProviderDriverKind,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

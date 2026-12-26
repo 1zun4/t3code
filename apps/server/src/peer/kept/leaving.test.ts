@@ -1,11 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import {
-  AuthSessionId,
-  CommandId,
-  DESKTOP_UPDATE_RESTART_MARKER_FILE,
-  type RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthSessionId, CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";

@@ -1,11 +1,13 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, KeptMachine, KeptThread, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeptMachine, KeptThread } from "@t3tools/contracts/keptThread";
 import * as DateTime from "effect/DateTime";
 import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { part, plural, useGT, useMessages } from "gt-react";
@@ -26,7 +28,7 @@ import { keepsThreads, keptThreadEnvironment } from "~/state/keptThreads";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
-import { formatDayAwareTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
@@ -337,7 +339,7 @@ function KeptThreadRow({
   const gt = useGT();
   const m = useMessages();
   const nowMs = Date.parse(useNowMinute());
-  const ago = (at: DateTime.Utc) => formatRelativeTimeLabel(DateTime.formatIso(at), nowMs, m);
+  const ago = (at: DateTime.Utc) => formatRelativeTimeLabel(DateTime.formatIso(at), m, nowMs);
   const { copiedAt, folderCopiedAt } = thread;
   return (
     <button

@@ -6,19 +6,20 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import {
-  ChatAttachment,
   EnvironmentId,
-  OrchestrationMessageContext,
-  OrchestrationV2ProviderThreadNativeMetadata,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  PullRequestWatchUntil,
   ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PullRequestWatchUntil,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -30,6 +31,8 @@ export const MAX_BYTES = 2 * 1024 ** 3;
 export const PART_BYTES = 16 * 1024 ** 2;
 
 export const ASIDE = ".moved-from-";
+export const FILES_GONE =
+  "The files sent with this move are no longer here. Move the thread again.";
 
 export const ENV_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 

@@ -1,15 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hashes strings without copying them.
 import * as NodeCrypto from "node:crypto";
 
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  type EnvironmentId,
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
-  OrchestratorMcpImportedMessage,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpImportedMessage } from "@t3tools/contracts/orchestratorMcp";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Clock from "effect/Clock";
