@@ -51,6 +51,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -156,9 +157,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
   readonly adapters?: ReadonlyArray<ProviderInstanceId>;
   readonly snoozeLimitedThreads?: boolean;
   readonly databaseLayer?: Layer.Layer<SqlClient.SqlClient>;
+  readonly cwd?: string;
 }) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
-  const cwd = yield* checkpointWorkspace("account-pool");
+  const cwd = options?.cwd ?? (yield* checkpointWorkspace("account-pool"));
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
   const state = {
     usedPercent: [40, 10],
@@ -498,6 +500,9 @@ const startPool = Effect.fnUntraced(function* (options?: {
       mcp,
       notice,
       orchestrator,
+      recover: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
+        ({ recover }) => recover,
+      ).pipe(Effect.provideContext(context)),
       send,
       sessions,
       startedBy,
@@ -1678,6 +1683,38 @@ describe("the parent of a limited subagent", () => {
     }),
   );
 });
+
+it.effect("a move that a server restart cut short is made after it", () =>
+  Effect.gen(function* () {
+    const databaseLayer = Layer.succeedContext(
+      yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+    );
+    const options = {
+      sharesSessions: true,
+      databaseLayer,
+      cwd: yield* checkpointWorkspace("account-pool"),
+    };
+    const before = yield* Scope.make();
+    const threadId = yield* Effect.gen(function* () {
+      const { create, end, moves, orchestrator, send, startedBy, sweep } =
+        yield* startPool(options);
+      const threadId = yield* create("thread:restart");
+      yield* end(yield* startedBy(send(threadId, "Refactor the parser")), { limitedForHours: 1 });
+      yield* sweep;
+      const [move] = yield* moves;
+      yield* orchestrator.dispatch(move!);
+      return threadId;
+    }).pipe(Scope.provide(before));
+    yield* Scope.close(before, Exit.void);
+    const { accounts, drain, orchestrator, recover, turns } = yield* startPool(options);
+    yield* recover;
+    yield* drain;
+    assert.deepEqual(yield* accounts(threadId), [first, second]);
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.notEqual(runs[1]!.status, "cancelled");
+    assert.equal(turns.length, 1);
+  }),
+);
 
 it.effect("a workflow step cancelled before its thread moves stays cancelled", () =>
   Effect.gen(function* () {

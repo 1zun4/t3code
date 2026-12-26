@@ -36,6 +36,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 export type DispatchCommand = Parameters<Orchestrator.OrchestratorV2Shape["dispatch"]>[0];
 
+export const MOVE_ID = "account-move:";
+
 export const OwnAccountCommand = Context.Reference<DispatchCommand | undefined>(
   "t3/orchestration-v2/OwnAccountCommand",
   { defaultValue: () => undefined },

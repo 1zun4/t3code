@@ -28,6 +28,7 @@ import {
   type DispatchCommand,
   EndedBackgroundWork,
   hasQuotaAgain,
+  MOVE_ID,
   OwnAccountCommand,
   sleepsUntilReset,
 } from "./AccountPlacement.ts";
@@ -44,8 +45,6 @@ import {
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
-
-const MOVE_ID = "account-move:";
 
 interface Placement {
   readonly command: DispatchCommand;
