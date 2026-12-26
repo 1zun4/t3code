@@ -1,17 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  McpServerName,
-  SecretProviderId,
-  type SecretReference,
-} from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 import { materializeMcpServerSecrets, planMcpServerSecrets } from "../mcpServerSecrets.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 
 const settingsWith = (url: string, authorization: string, secret?: SecretReference) => ({
   ...DEFAULT_SERVER_SETTINGS,
-  mcpGatewayEnabled: true,
   mcpServers: {
     [McpServerName.make("notes")]: {
       enabled: true,
