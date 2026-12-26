@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -10,6 +11,7 @@ import { resolveNewestVersion } from "../cli/update.ts";
 import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { PinnedRuntimePreflightBlockedError } from "./pinnedRuntime.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
@@ -19,6 +21,7 @@ import {
 } from "./serviceProtocol.ts";
 
 const ATTEMPT_FILE = "idle-update";
+const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 
 const runtimePath = Effect.fnUntraced(function* (name: string) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -57,9 +60,8 @@ const hasWork = Effect.gen(function* () {
 
 export const sweep = Effect.fnUntraced(function* (refused: Set<string>) {
   const found = yield* resolveNewestVersion("stable");
-  if (compareExactServiceVersions(found, packageJson.version) <= 0) return;
+  if (compareExactServiceVersions(found, packageJson.version) <= 0 || refused.has(found)) return;
   if (yield* triedBefore(found)) {
-    if (refused.has(found)) return;
     refused.add(found);
     return yield* Effect.logWarning("Not installing an update that failed here before.", {
       targetVersion: found,
@@ -75,7 +77,13 @@ export const sweep = Effect.fnUntraced(function* (refused: Set<string>) {
 
   const targetVersion = yield* resolveNewestVersion("stable");
   const updates = yield* ServerSelfUpdate.ServerSelfUpdate;
-  const prepared = yield* updates.update({ targetVersion, stageOnly: true });
+  const prepared = yield* updates.update({ targetVersion, stageOnly: true }).pipe(
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        if (isPreflightBlocked(error.cause)) refused.add(targetVersion);
+      }),
+    ),
+  );
   if (yield* hasWork) return;
 
   const fs = yield* FileSystem.FileSystem;
