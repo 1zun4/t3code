@@ -1,5 +1,6 @@
 import { CommandId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -28,6 +29,7 @@ export const follow = Effect.fnUntraced(function* <R>(
   const logbook = yield* Logbook.Logbook;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const random = yield* SecureRandom.SecureRandom;
   const own = yield* environment.getEnvironmentId;
   const misses = new Map<string, number>();
   const miss = (move: string) => {
@@ -53,7 +55,7 @@ export const follow = Effect.fnUntraced(function* <R>(
     }));
     yield* threads.dispatch({
       type: "thread.handoff.update",
-      commandId: CommandId.make(`command:peer-cargo:${handoffId}:hold`),
+      commandId: CommandId.make(`command:peer-cargo:${handoffId}:hold:${yield* random.uuidV4()}`),
       threadId,
       expected: "departing",
       handoff: { ...handoff, held: true },
