@@ -4,24 +4,23 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
-  type AuthMcpClientAccess,
   CommandId,
-  EnvironmentHttpApi,
   EventId,
-  type ManagedPolicySummary,
   MessageId,
-  type ModelSelection,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadProjection,
-  type Project,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { vi } from "@effect/vitest";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";

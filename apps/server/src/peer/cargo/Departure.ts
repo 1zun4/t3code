@@ -1,14 +1,13 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type EnvironmentId,
   isOrchestrationV2WorkActive,
-  type ModelSelection,
   type OrchestrationV2AppThread,
-  type Project,
-  ProviderDriverKind,
-  repositoryGroupingKeyOf,
-  ThreadHandoffError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
@@ -460,7 +459,7 @@ export const layer = Layer.effect(
 
     const start_: ThreadHandoff.ThreadHandoff["Service"]["start_"] = () =>
       forkParked(
-        threads.streamDomainEvents.pipe(
+        threads.streamReactorEvents("lifecycle").pipe(
           Stream.filter(
             (event) =>
               event.type === "thread.metadata-updated" &&

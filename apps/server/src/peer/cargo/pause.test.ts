@@ -1,14 +1,16 @@
 import { expect, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
   MessageId,
-  type OrchestrationV2Notification,
-  type OrchestrationV2ThreadProjection,
   RuntimeRequestId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -245,8 +247,12 @@ it.live("a move that fails lets the stopped turn go on and watches again", () =>
     yield* say(laptop, "NEXT: then fix the logout");
     for (const turns of [2, 3]) {
       expect(yield* refusal(laptop, box)).toContain("There is not enough disk space there");
-      const left = yield* until(laptop, threadId, ({ runs }) =>
-        runs.some(({ ordinal, status }) => ordinal > turns && status === "queued"),
+      const left = yield* until(
+        laptop,
+        threadId,
+        ({ runs }) =>
+          runs.some(({ ordinal, status }) => ordinal > turns && status === "queued") &&
+          runs.some(({ status }) => status === "running"),
       );
       expect(left.runs.filter(({ status }) => status === "running")).toHaveLength(1);
       expect(watchedOn(left)).toEqual([[7, "merged"]]);

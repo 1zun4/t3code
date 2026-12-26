@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  OrchestrationV2LimitRecovery,
-  RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2LimitRecovery } from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

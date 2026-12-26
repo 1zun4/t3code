@@ -1,10 +1,10 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   linkOriginIsFenced,
-  OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -50,6 +50,7 @@ import {
 import { branchOf, checkoutOf } from "./workingTree.ts";
 
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+const LOST_UPLOAD = / pending upload |^The upload was not found\./;
 
 const refused = (message: string) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
@@ -129,6 +130,7 @@ const layerImport = Layer.effect(
         Effect.orElseSucceed(() => input.repoRoot),
       );
       return {
+        ...made,
         worktreePath: folder === projectFolder ? null : folder,
         branch: yield* branchOf(folder),
         undo: Effect.void,
@@ -150,7 +152,7 @@ const layerImport = Layer.effect(
       if (thread !== null) return { projectId: thread.projectId };
       const cargo = yield* staging.staged(handoffId);
       return cargo === null
-        ? yield* refused("The files sent with this move are no longer here. Move the thread again.")
+        ? yield* refused(Cargo.FILES_GONE)
         : { projectId: cargo.move.projectId };
     });
 
@@ -304,9 +306,9 @@ const layerLanding = Layer.effect(
               : yield* stock.importThread(input);
           }
           if (landed === null && linkOrigin?.sessionId !== cargo.move.sessionId) {
-            return yield* new ThreadImportService.ThreadImportOtherLinkError({
-              threadId: input.source.threadId,
-            });
+            return yield* refused(
+              "The files of this move were sent over another link. Move the thread again.",
+            );
           }
           const modelSelection = yield* destination.selection(
             input.modelSelection,
@@ -323,7 +325,9 @@ const layerLanding = Layer.effect(
             .importThread(arriving)
             .pipe(
               Effect.tapError((error) =>
-                isMcpFailure(error) && error.code !== "orchestration_error"
+                isMcpFailure(error) &&
+                error.code !== "orchestration_error" &&
+                !LOST_UPLOAD.test(error.message)
                   ? staging.discard(move)
                   : Effect.void,
               ),
