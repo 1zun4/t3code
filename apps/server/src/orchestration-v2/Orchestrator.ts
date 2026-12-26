@@ -8712,6 +8712,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const endedWork = yield* EndedBackgroundWork;
+    if (
+      endedWork.size > 0 &&
+      projection.runs.some(
+        (run) => isActiveRun(run) && run.providerInstanceId !== modelSelection.instanceId,
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A run still uses the account that this message would leave.",
+      });
+    }
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -9756,7 +9769,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
-    const endedWork = yield* EndedBackgroundWork;
     for (const detaching of releasableSessions) {
       const ended = endedWork.get(detaching.id);
       if (ended !== undefined) {

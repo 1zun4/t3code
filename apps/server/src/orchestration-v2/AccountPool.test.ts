@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderSessionId,
   RunAttemptId,
   ScheduledTaskId,
   type ServerProvider,
@@ -165,7 +166,8 @@ const startPool = Effect.fnUntraced(function* (options?: {
     resetsInHours: [1, 90],
     readAt: now,
     signedOut: undefined as ProviderInstanceId | undefined,
-    worksInBackground: false,
+    working: new Set<ProviderSessionId | null>(),
+    whilePlacing: Effect.void as Effect.Effect<unknown>,
   };
   const adapters = (options?.adapters ?? [first, second]).map((instanceId) => {
     const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
@@ -182,7 +184,11 @@ const startPool = Effect.fnUntraced(function* (options?: {
         Effect.map(adapter.openSession(input), (session) => ({
           ...session,
           backgroundTasksEndWithProcess: true,
-          hasPendingBackgroundWork: Effect.sync(() => state.worksInBackground),
+          hasPendingBackgroundWork: Effect.suspend(() => {
+            const { whilePlacing } = state;
+            state.whilePlacing = Effect.void;
+            return Effect.map(whilePlacing, () => state.working.has(input.providerSessionId));
+          }),
           resumeTurn: (turn) => session.startTurn(ProviderAdapter.resumeTurnInput(turn)),
           compactThread: session.startTurn,
         })),
@@ -346,6 +352,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
         readonly limitedForHours?: number;
         readonly leaves?: string;
         readonly reports?: ReadonlyArray<Reported>;
+        readonly beforeCapture?: Effect.Effect<unknown, Orchestrator.OrchestratorV2Error>;
       },
     ) {
       const { providerThreads, providerTurns } = yield* orchestrator.getThreadProjection(
@@ -409,10 +416,10 @@ const startPool = Effect.fnUntraced(function* (options?: {
           });
       }
       if (outcome?.leaves !== undefined) {
-        state.worksInBackground = true;
         const providerThread = providerThreads.find(
           (row) => row.id === providerTurn.providerThreadId,
         )!;
+        state.working.add(providerThread.providerSessionId);
         yield* Queue.offer(events, {
           type: "provider_thread.updated",
           driver,
@@ -464,6 +471,7 @@ const startPool = Effect.fnUntraced(function* (options?: {
             },
       );
       yield* Fiber.join(ended);
+      if (outcome?.beforeCapture !== undefined) yield* outcome.beforeCapture;
       yield* drain;
     });
     const accounts = (threadId: ThreadId) =>
@@ -1089,6 +1097,43 @@ describe("a session that still works in the background", () => {
       });
       yield* drain;
       assert.isTrue(Option.isNone(yield* sessions.get(working!.id)));
+    }),
+  );
+
+  it.effect("does not strand a message that a wake overtakes", () =>
+    Effect.gen(function* () {
+      const { accounts, end, send, startedBy, startNext, state, sweep, threadId } =
+        yield* startWorking(true);
+      state.usedPercent = [100, 10];
+      state.whilePlacing = Effect.orDie(
+        send(threadId, "Lint passed", {
+          notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "provider",
+        }),
+      );
+      const wake = yield* startedBy(send(threadId, "Is it done?"));
+      assert.equal(wake.turn.message.text, "Lint passed");
+      assert.deepEqual(yield* accounts(threadId), [first, first, first]);
+      yield* end(wake, { limitedForHours: 1 });
+      const { turn } = yield* startNext(yield* startedBy(Effect.repeat(sweep, { times: 1 })));
+      assert.include(turn.message.text, "Is it done?");
+      assert.equal(turn.modelSelection.instanceId, second);
+    }),
+  );
+
+  it.effect("does not strand a message sent before the last turn is captured", () =>
+    Effect.gen(function* () {
+      const { end, send, startedBy, startNext, state, sweep, threadId } = yield* startWorking(true);
+      const log = yield* startedBy(send(threadId, "Read the log"));
+      state.usedPercent = [100, 10];
+      const refused = yield* startNext(log, { beforeCapture: send(threadId, "Is it done?") });
+      assert.include(refused.turn.message.text, "Is it done?");
+      yield* end(refused, { limitedForHours: 1 });
+      const { turn } = yield* startedBy(Effect.repeat(sweep, { times: 1 }));
+      assert.equal(turn.modelSelection.instanceId, second);
+      assert.match(turn.message.text, endedWork);
     }),
   );
 
