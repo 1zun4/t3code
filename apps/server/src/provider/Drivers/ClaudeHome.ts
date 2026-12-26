@@ -155,19 +155,32 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
   }
 });
 
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
+  // Two instances that reach one Claude home through a symlink share a login.
+  // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
+  const canonicalHomePath = yield* fileSystem
+    .realPath(resolvedHomePath)
+    .pipe(Effect.orElseSucceed(() => resolvedHomePath));
+  return `claude:home:${canonicalHomePath}`;
+});
+
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    const path = yield* Path.Path;
+    const homePath = yield* resolveClaudeHomePath(config, environment);
+    return yield* fileSystem.realPath(path.join(homePath, "projects")).pipe(
+      Effect.map((projects) => `claude:home:${path.dirname(projects)}`),
+      Effect.catch(() => makeClaudeCredentialKey(config, environment)),
+    );
   },
 );
 

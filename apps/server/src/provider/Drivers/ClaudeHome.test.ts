@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -46,6 +47,28 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(yield* resolveClaudeHomePath({ homePath: "~/.claude-work" }, environment)).toBe(
           explicit,
         );
+      }),
+    );
+
+    it.effect("groups accounts that share a projects folder and keeps their logins apart", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-accounts-" });
+        const homes = ["first", "second", "third"].map((name) => path.join(root, name));
+        const [first, second, third] = homes.map((homePath) => ({ homePath }));
+        yield* Effect.forEach(homes, (home) => fileSystem.makeDirectory(home));
+        yield* fileSystem.makeDirectory(path.join(first!.homePath, "projects"));
+        yield* fileSystem.symlink(
+          path.join(first!.homePath, "projects"),
+          path.join(second!.homePath, "projects"),
+        );
+
+        const sessions = yield* makeClaudeContinuationGroupKey(first!);
+        expect(yield* makeClaudeContinuationGroupKey(second!)).toBe(sessions);
+        expect(yield* makeClaudeContinuationGroupKey(third!)).not.toBe(sessions);
+        expect(yield* makeClaudeCredentialKey(first!)).toBe(sessions);
+        expect(yield* makeClaudeCredentialKey(second!)).not.toBe(sessions);
       }),
     );
   });
