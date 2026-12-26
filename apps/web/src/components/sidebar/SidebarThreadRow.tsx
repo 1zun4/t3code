@@ -1,4 +1,4 @@
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName, runsInClaudeCloud } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -50,6 +50,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  CloudIcon,
   FolderGit2Icon,
   GitBranchIcon,
   PinIcon,
@@ -291,11 +292,20 @@ export function SidebarProviderStack(props: {
       iconClassName="opacity-60"
     />
   );
+  const cloud = runsInClaudeCloud(props.thread.modelSelection) ? (
+    <CloudIcon aria-hidden className="mr-1 size-3 shrink-0 stroke-muted-foreground" />
+  ) : null;
   if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+    return (
+      <span className="inline-flex shrink-0 items-center">
+        {cloud}
+        {current}
+      </span>
+    );
   }
   return (
     <span className="inline-flex shrink-0 items-center">
+      {cloud}
       {stack.slice(0, -1).map((instanceId) => {
         const entry = props.providerEntryByInstanceId.get(instanceId);
         if (entry === undefined) return null;

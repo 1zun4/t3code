@@ -81,6 +81,10 @@ export function getModelSelectionBooleanOptionValue(
   return getProviderOptionBooleanSelectionValue(modelSelection?.options, id);
 }
 
+export function runsInClaudeCloud(modelSelection: ModelSelection): boolean {
+  return getModelSelectionBooleanOptionValue(modelSelection, "cloud") === true;
+}
+
 function canonicalModelSelectionOptions(
   modelSelection: ModelSelection,
 ): ReadonlyArray<readonly [id: string, value: string | boolean]> {

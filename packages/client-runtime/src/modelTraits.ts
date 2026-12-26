@@ -119,11 +119,13 @@ export function buildTraitsTriggerDisplay(
   label: string;
   speedIcon: "fast" | "ultrafast" | null;
   ultracode: boolean;
+  cloud: boolean;
 } {
   let speedIcon: "fast" | "ultrafast" | null = null;
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
+  let cloud = false;
   const labels: Array<string> = [];
   for (const descriptor of input.descriptors) {
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
@@ -136,6 +138,11 @@ export function buildTraitsTriggerDisplay(
         ultracodeLabelIndex = labels.length;
         labels.push(descriptor.label);
       }
+      continue;
+    }
+    if (descriptor.id === "cloud" && descriptor.type === "boolean") {
+      cloud = descriptor.currentValue === true;
+      if (cloud) labels.push(descriptor.label);
       continue;
     }
     if (descriptor.id === "serviceTier" && descriptor.type === "select") {
@@ -170,7 +177,7 @@ export function buildTraitsTriggerDisplay(
 
   const ultracode = ultracodeLabelIndex >= 0;
   if (labels.length === 0 && speedLabel !== null) {
-    return { label: speedLabel, speedIcon, ultracode };
+    return { label: speedLabel, speedIcon, ultracode, cloud };
   }
   if (speedIcon && speedLabel) {
     if (reasoningLabelIndex >= 0) {
@@ -179,5 +186,5 @@ export function buildTraitsTriggerDisplay(
       labels.push(speedLabel);
     }
   }
-  return { label: labels.join(" · "), speedIcon, ultracode };
+  return { label: labels.join(" · "), speedIcon, ultracode, cloud };
 }
