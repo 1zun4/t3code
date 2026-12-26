@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { atomCommandFailureMessage, settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -7,12 +7,7 @@ import { useState } from "react";
 import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { webPushEnvironment } from "../../state/webPush";
-import {
-  hasDesktopNotifications,
-  hasNotificationSound,
-  NOTIFICATION_MODE_LABELS,
-  unlockNotificationAudio,
-} from "../../threadNotifications";
+import { hasDesktopNotifications, NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
 import { isWebPushSupported, webPushAllowedAtom, webPushStatesAtom } from "../../webPush";
 import { mobileClientNotificationDetail } from "../clerk/MobileClientsUserProfilePage.logic";
 import { Button } from "../ui/button";
@@ -21,29 +16,14 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { useNotificationMode } from "./useNotificationMode";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-
-async function notificationRefusal(gt: ReturnType<typeof useGT>): Promise<string | null> {
-  if (typeof Notification === "undefined" || !window.isSecureContext) {
-    return gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`;
-  }
-  const permission = await settlePromise(() => Notification.requestPermission());
-  if (permission._tag === "Failure") {
-    return gt`Notifications are unavailable in this browser. Sound only is still available.`;
-  }
-  return permission.value === "granted"
-    ? null
-    : gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`;
-}
 
 export function NotificationSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const mode = useScopedSettings((settings) => settings.notificationMode);
-  const updateSettings = useUpdateScopedSettings();
-  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
-  const [requesting, setRequesting] = useState(false);
+  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
 
   return (
     <SettingsRow
@@ -64,18 +44,7 @@ export function NotificationSettings() {
               value !== "notifications-and-sound"
             )
               return;
-            setPermissionMessage(null);
-            if (hasNotificationSound(value)) unlockNotificationAudio();
-            if (hasDesktopNotifications(value)) {
-              setRequesting(true);
-              const refusal = await notificationRefusal(gt);
-              setRequesting(false);
-              if (refusal !== null) {
-                setPermissionMessage(refusal);
-                return;
-              }
-            }
-            updateSettings({ notificationMode: value });
+            await setMode(value);
           }}
         >
           <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>
@@ -98,7 +67,7 @@ export function PushNotificationSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const mode = useScopedSettings((settings) => settings.notificationMode);
+  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
   const onlyWhenNeeded = useScopedSettings((settings) => settings.notificationsOnlyWhenNeeded);
   const enabled = useScopedSettings((settings) => settings.pushNotificationsEnabled);
   const updateSettings = useUpdateScopedSettings();
@@ -106,7 +75,6 @@ export function PushNotificationSettings() {
   const states = useAtomValue(webPushStatesAtom);
   const { environments } = useEnvironments();
   const sendTest = useAtomCommand(webPushEnvironment.sendTest, { reportFailure: false });
-  const [refusal, setRefusal] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   if (window.desktopBridge !== undefined) return null;
 
@@ -133,7 +101,7 @@ export function PushNotificationSettings() {
   ));
   const description = !supported
     ? gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`
-    : (refusal ??
+    : (permissionMessage ??
       (refused
         ? gt`Notifications are unavailable in this browser. Sound only is still available.`
         : reached.length === 0 && missed.length > 0
@@ -167,17 +135,11 @@ export function PushNotificationSettings() {
         <div className="flex items-center gap-2 @min-[32rem]/settings-row:flex-row-reverse">
           <Switch
             checked={on}
-            disabled={!supported}
+            disabled={!supported || requesting}
             onCheckedChange={async (checked) => {
-              const next = checked ? await notificationRefusal(gt) : null;
-              setRefusal(next);
-              if (next !== null) return;
-              updateSettings({
-                pushNotificationsEnabled: checked,
-                ...(checked && !hasDesktopNotifications(mode)
-                  ? { notificationMode: "notifications-and-sound" }
-                  : {}),
-              });
+              const nextMode = hasDesktopNotifications(mode) ? mode : "notifications-and-sound";
+              if (checked && !(await setMode(nextMode))) return;
+              updateSettings({ pushNotificationsEnabled: checked });
             }}
             aria-label={gt`Push notifications`}
           />
