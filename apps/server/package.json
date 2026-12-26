@@ -99,6 +99,8 @@
     "@t3tools/audio-cpp": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-testing": "workspace:*",
+    "@t3tools/secret-provider-bitwarden": "workspace:*",
+    "@t3tools/secret-provider-bitwarden-secrets-manager": "workspace:*",
     "@t3tools/secret-provider-core": "workspace:*",
     "@t3tools/secret-provider-definitions": "workspace:*",
     "@t3tools/secret-provider-onepassword": "workspace:*",

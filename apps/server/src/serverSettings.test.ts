@@ -1328,6 +1328,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("keeps a secret provider's own token to the server and to the address it is for", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = SecretProviderId.make("work");
+      const token = "access-token-fixture";
+      const kind = "bitwarden_secrets_manager";
+      yield* fs.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          secretProviders: { [work]: { kind, label: "Work", config: { accessToken: token } } },
+        }),
+      );
+      const save = (label: string, config: object) =>
+        decodeServerSettingsPatch({ secretProviders: { [work]: { kind, label, config } } }).pipe(
+          Effect.flatMap(service.updateSettings),
+          Effect.map(({ secretProviders }) => secretProviders[work]?.config),
+        );
+
+      const saved = yield* service.getSettings;
+      assert.deepEqual(saved.secretProviders[work]?.config, { accessToken: token });
+      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+      }).secretProviders[work];
+      assert.notInclude(JSON.stringify(client), token);
+      const echoed = { ...(client?.config as object), serverUrl: "" };
+      assert.deepEqual(yield* save("Renamed", echoed), { accessToken: token, serverUrl: "" });
+      assert.notInclude(yield* fs.readFileString(serverConfig.settingsPath), token);
+
+      const elsewhere = "https://elsewhere.test";
+      assert.deepEqual(yield* save("Work", { ...echoed, serverUrl: elsewhere }), {
+        accessToken: "",
+        serverUrl: elsewhere,
+      });
+      const { secretsDir, secretProvidersDir } = serverConfig;
+      const folder = path.join(secretProvidersDir, `${work}.${kind}`);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.makeDirectory(path.join(secretProvidersDir, `${work}.one_password`));
+      yield* save("Work", { accessToken: token, serverUrl: elsewhere });
+      assert.deepEqual(yield* fs.readDirectory(secretProvidersDir), [`${work}.${kind}`]);
+      yield* service.updateSettings({ secretProviders: { [work]: null } });
+      const stored = yield* fs.readDirectory(secretsDir);
+      assert.deepEqual(
+        stored.filter((name) => name.startsWith("secret-provider-")),
+        [],
+      );
+      assert.deepEqual(yield* fs.readDirectory(secretProvidersDir), []);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

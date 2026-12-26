@@ -1,14 +1,18 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { SecretProviderConfig } from "@t3tools/contracts/settings";
+import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { EnvironmentPresentation } from "../../state/environments";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionState } from "../../state/session";
-import { OnePasswordIcon, type Icon } from "../Icons";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -18,9 +22,10 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { SecretProviderDialog } from "./SecretProviderDialog";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import { draftFromSecretProvider, supportedSecretProvider } from "./SecretProviderDialog.logic";
+import { secretProviderIcon } from "./secretProviderIcon";
 import { secretProviderUses } from "./SecretsSettings.logic";
 import {
   classifyProviderEnvironmentAccess,
@@ -35,12 +40,6 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-
-const SECRET_PROVIDER_KINDS: Readonly<
-  Record<string, { readonly name: string; readonly icon: Icon }>
-> = {
-  one_password: { name: "1Password", icon: OnePasswordIcon },
-};
 
 export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
@@ -106,6 +105,12 @@ function EnvironmentSecretProviders({
     }),
   });
   const readOnly = access.kind !== "editable" || projectScoped;
+  const serverKinds = environment.serverConfig?.secretProviderKinds;
+  const definitions = builtInSecretProviderDefinitions.definitions.filter(({ kind }) =>
+    serverKinds === undefined
+      ? kind === "one_password"
+      : serverKinds.some((supported) => supported.kind === kind),
+  );
   const providers = useEnvironmentSettings(environmentId, (settings) => settings.secretProviders);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [dialog, setDialog] = useState<
@@ -138,32 +143,30 @@ function EnvironmentSecretProviders({
         {entries.length === 0 ? (
           <SettingsRow
             title={gt`No secret providers configured.`}
-            description={gt`Add a 1Password account, then pick it as the source of a provider variable.`}
+            description={gt`Add a password manager, then pick it as the source of a credential.`}
           />
         ) : (
           entries.map(([id, config]) => {
-            const classified = classifySecretProvider(config);
-            const kind =
-              classified.kind === "unsupported"
-                ? undefined
-                : SECRET_PROVIDER_KINDS[classified.kind];
+            const definition = supportedSecretProvider(config)?.definition;
+            const account = Object.values(draftFromSecretProvider(config).values).find(Boolean);
+            const KindIcon = secretProviderIcon(config.kind);
             return (
               <SettingsRow
                 key={id}
                 title={
                   <span className="flex min-w-0 items-center gap-2">
-                    {kind ? (
-                      <kind.icon className="size-4.5 shrink-0 text-foreground/80" aria-hidden />
+                    {definition ? (
+                      <KindIcon className="size-4.5 shrink-0 text-foreground/80" aria-hidden />
                     ) : null}
                     <span className="min-w-0 wrap-anywhere">{config.label}</span>
                   </span>
                 }
                 description={
-                  classified.kind === "one_password" && kind ? (
+                  definition && account ? (
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="shrink-0">{kind.name} ·</span>
+                      <span className="shrink-0">{definition.label} ·</span>
                       <RedactedSensitiveText
-                        value={classified.account}
+                        value={account}
                         ariaLabel={gt`Toggle account visibility`}
                         revealTooltip={gt`Click to reveal account`}
                         hideTooltip={gt`Click to hide account`}
@@ -171,13 +174,19 @@ function EnvironmentSecretProviders({
                       />
                     </span>
                   ) : (
-                    gt`Unsupported provider (${{ kind: config.kind }})`
+                    (definition?.label ?? gt`Unsupported provider (${{ kind: config.kind }})`)
                   )
+                }
+                status={
+                  access.kind === "editable" &&
+                  serverKinds?.some(({ kind, checkable }) => checkable && kind === config.kind) ? (
+                    <SecretProviderStatus environmentId={environmentId} provider={id} />
+                  ) : null
                 }
                 control={
                   !readOnly ? (
                     <div className="flex items-center gap-1">
-                      {kind ? (
+                      {definition ? (
                         <Button
                           size="xs"
                           variant="ghost"
@@ -203,13 +212,61 @@ function EnvironmentSecretProviders({
       {dialog !== null && !readOnly && (dialog.mode === "add" || editing !== undefined) ? (
         <SecretProviderDialog
           onClose={() => setDialog(null)}
+          onSaved={(provider) =>
+            appAtomRegistry.refresh(
+              serverEnvironment.secretProviderCheck({ environmentId, input: { provider } }),
+            )
+          }
           environmentId={environmentId}
           environmentLabel={environment.label}
+          definitions={definitions}
           existingIds={new Set(Object.keys(providers))}
           {...(editing === undefined ? {} : { existing: editing })}
         />
       ) : null}
     </>
+  );
+}
+
+function SecretProviderStatus({
+  environmentId,
+  provider,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly provider: SecretProviderId;
+}) {
+  const gt = useGT();
+  const { data, dataUpdatedAt, error, isPending, refresh } = useEnvironmentQuery(
+    serverEnvironment.secretProviderCheck({ environmentId, input: { provider } }),
+  );
+  const checkSecretProvider = useAtomCommand(serverEnvironment.checkSecretProvider);
+  const [prompting, setPrompting] = useState(false);
+  const [checkedAgain, setCheckedAgain] = useState<{
+    readonly dataUpdatedAt: number;
+    readonly problem: string;
+  } | null>(null);
+  const checkAgain = async () => {
+    setPrompting(true);
+    const response = await checkSecretProvider({
+      environmentId,
+      input: { provider, prompt: true },
+    });
+    setPrompting(false);
+    if (response._tag === "Success" && response.value._tag === "Failed") {
+      setCheckedAgain({ dataUpdatedAt, problem: response.value.detail });
+    } else {
+      refresh();
+    }
+  };
+
+  if (prompting || isPending) return gt`Checking…`;
+  const checked = data?._tag === "Failed" ? data.detail : error;
+  const problem = checkedAgain?.dataUpdatedAt === dataUpdatedAt ? checkedAgain.problem : checked;
+  if (problem === null) return gt`Ready`;
+  return (
+    <span role="alert" className="text-destructive-foreground">
+      {problem} <InlineButton onClick={() => void checkAgain()}>{gt`Check again`}</InlineButton>
+    </span>
   );
 }
 

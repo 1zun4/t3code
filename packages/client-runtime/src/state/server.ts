@@ -2335,6 +2335,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,
     }),
+    checkSecretProvider: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-secret-provider",
+      tag: WS_METHODS.serverCheckSecretProvider,
+    }),
+    secretProviderCheck: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:secret-provider-check",
+      tag: WS_METHODS.serverCheckSecretProvider,
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,

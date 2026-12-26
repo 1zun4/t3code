@@ -1,13 +1,12 @@
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  SecretProviderKind,
+  isSecretSetting,
   SecretProviderLabel,
   type SecretProviderConfig,
+  type SecretProviderKind,
 } from "@t3tools/contracts/settings";
-import {
-  OnePasswordSecretProviderConfig,
-  type OnePasswordAccount,
-} from "@t3tools/secret-provider-onepassword/shared/definition";
+import { packageFieldText } from "@t3tools/client-runtime/provider-settings-form";
+import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -16,19 +15,24 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
-const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
 
-export type ClassifiedSecretProvider =
-  | { readonly kind: "one_password"; readonly account: OnePasswordAccount }
-  | { readonly kind: "unsupported" };
+const kinds = new Map(
+  builtInSecretProviderDefinitions.definitions.map((definition) => [
+    definition.kind,
+    { definition, decodeConfig: Schema.decodeUnknownOption(definition.configSchema) },
+  ]),
+);
 
 /** Unknown kinds and configs that no longer decode are shown read-only; removal stays available. */
-export function classifySecretProvider(provider: SecretProviderConfig): ClassifiedSecretProvider {
-  if (provider.kind !== "one_password") return { kind: "unsupported" };
-  const decoded = decodeOnePasswordConfig(provider.config);
-  return decoded._tag === "Some"
-    ? { kind: "one_password", account: decoded.value.account }
-    : { kind: "unsupported" };
+export function supportedSecretProvider({ kind, config }: SecretProviderConfig) {
+  const supported = kinds.get(kind);
+  const values = supported?.decodeConfig(config);
+  return supported === undefined || values === undefined || Option.isNone(values)
+    ? undefined
+    : {
+        definition: supported.definition,
+        values: values.value as Readonly<Record<string, string>>,
+      };
 }
 
 /** Stable and readable in settings.json, so re-adding a provider under the same name restores its variables. */
@@ -43,43 +47,73 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
 }
 
 /** Names with no Latin letter or digit (Cyrillic, CJK) have no slug, so they take the first free generic id. */
-function fallbackSecretProviderId(existingIds: ReadonlySet<string>): SecretProviderId {
+function fallbackSecretProviderId(
+  kind: SecretProviderKind,
+  existingIds: ReadonlySet<string>,
+): SecretProviderId {
+  const base = kind.replaceAll("_", "-");
   for (let n = 1; ; n += 1) {
-    const id = SecretProviderId.make(n === 1 ? "one-password" : `one-password-${n}`);
+    const id = SecretProviderId.make(n === 1 ? base : `${base}-${n}`);
     if (!existingIds.has(id)) return id;
   }
 }
 
 export interface SecretProviderDraft {
+  readonly kind: SecretProviderKind;
   readonly name: string;
-  readonly account: string;
-}
-
-export function draftFromSecretProvider(provider: SecretProviderConfig): SecretProviderDraft {
-  const classified = classifySecretProvider(provider);
-  return {
-    name: provider.label,
-    account: classified.kind === "one_password" ? classified.account : "",
-  };
+  readonly values: Readonly<Record<string, string | undefined>>;
 }
 
 export type SecretProviderTarget =
   | { readonly mode: "add" }
-  | { readonly mode: "edit"; readonly id: SecretProviderId };
+  | {
+      readonly mode: "edit";
+      readonly id: SecretProviderId;
+      readonly config: SecretProviderConfig;
+    };
 
-export type SecretProviderDraftIssues = {
-  readonly [Field in keyof SecretProviderDraft]?: string;
-};
+const decodeField = (schema: Schema.Top, value: string) =>
+  Schema.decodeResult(schema as Schema.Codec<unknown, string>)(
+    isSecretSetting(schema) ? value : value.trim(),
+  );
 
-function decodeField<S extends Schema.ConstraintDecoder<unknown>>(
-  schema: S,
-  value: string,
-  emptyMessage: string,
-): Result.Result<S["Type"], string> {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return Result.fail(emptyMessage);
-  return Result.mapError(Schema.decodeResult(schema)(trimmed), (error) => error.message);
+export function draftFromSecretProvider(provider: SecretProviderConfig): SecretProviderDraft {
+  const supported = supportedSecretProvider(provider);
+  return {
+    kind: provider.kind,
+    name: provider.label,
+    values: Object.fromEntries(
+      Object.entries(supported?.values ?? {}).filter(
+        ([field]) => !isSecretSetting(supported!.definition.configSchema.fields[field]!),
+      ),
+    ),
+  };
 }
+
+export function keptSecrets(
+  draft: SecretProviderDraft,
+  target: SecretProviderTarget,
+): ReadonlyMap<string, string> {
+  const saved = target.mode === "edit" ? supportedSecretProvider(target.config) : undefined;
+  if (saved === undefined) return new Map();
+  const entries = Object.entries(saved.definition.configSchema.fields).map(
+    ([field, schema]) => [field, schema, saved.values[field] ?? ""] as const,
+  );
+  const sameAccount = entries.every(
+    ([field, schema, value]) =>
+      isSecretSetting(schema) ||
+      Option.contains(Result.getSuccess(decodeField(schema, draft.values[field] ?? "")), value),
+  );
+  return new Map(
+    entries.flatMap(([field, schema, value]) =>
+      sameAccount && isSecretSetting(schema) && value !== "" && draft.values[field] === undefined
+        ? [[field, value]]
+        : [],
+    ),
+  );
+}
+
+export type SecretProviderDraftIssues = Readonly<Record<string, string>>;
 
 /** The settings entry a draft adds or replaces, or every field that blocks it, one message each. */
 export function secretProviderFromDraft(
@@ -91,41 +125,34 @@ export function secretProviderFromDraft(
   { readonly id: SecretProviderId; readonly config: SecretProviderConfig },
   SecretProviderDraftIssues
 > {
-  const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
-  const account = decodeField(
-    OnePasswordSecretProviderConfig.fields.account,
-    draft.account,
-    resolve(msg("Enter the 1Password account.")),
+  const issues: Record<string, string> = {};
+  const read = (field: string, schema: Schema.Top, value: string, emptyMessage: string) => {
+    const decoded = decodeField(schema, value);
+    if (Result.isSuccess(decoded)) return decoded.success;
+    issues[field] =
+      value.trim() === "" ? emptyMessage : packageFieldText(decoded.failure.message, resolve);
+    return undefined;
+  };
+
+  const label = read("name", SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
+  const id =
+    target.mode === "edit"
+      ? target.id
+      : (secretProviderIdFromName(draft.name) ?? fallbackSecretProviderId(draft.kind, existingIds));
+  if (target.mode === "add" && label !== undefined && existingIds.has(id)) {
+    issues.name = resolve(msg("A secret provider with this name exists."));
+  }
+
+  const kept = keptSecrets(draft, target);
+  const fields = builtInSecretProviderDefinitions.find(draft.kind)?.configSchema.fields ?? {};
+  const config = Object.fromEntries(
+    Object.entries(fields).map(([field, schema]) => [
+      field,
+      kept.get(field) ??
+        read(field, schema, draft.values[field] ?? "", resolve(msg("This field is required."))),
+    ]),
   );
-
-  let id: SecretProviderId | null = null;
-  let nameIssue: string | undefined;
-  if (Result.isFailure(label)) {
-    nameIssue = label.failure;
-  } else if (target.mode === "edit") {
-    id = target.id;
-  } else {
-    id = secretProviderIdFromName(label.success) ?? fallbackSecretProviderId(existingIds);
-    if (existingIds.has(id)) nameIssue = resolve(msg("A secret provider with this name exists."));
-  }
-
-  if (
-    id === null ||
-    nameIssue !== undefined ||
-    Result.isFailure(label) ||
-    Result.isFailure(account)
-  ) {
-    return Result.fail({
-      ...(nameIssue === undefined ? {} : { name: nameIssue }),
-      ...(Result.isFailure(account) ? { account: account.failure } : {}),
-    });
-  }
-  return Result.succeed({
-    id,
-    config: {
-      kind: SecretProviderKind.make("one_password"),
-      label: label.success,
-      config: { account: account.success },
-    },
-  });
+  return Object.keys(issues).length > 0
+    ? Result.fail(issues)
+    : Result.succeed({ id, config: { kind: draft.kind, label: label as string, config } });
 }

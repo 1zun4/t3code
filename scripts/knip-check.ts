@@ -41,6 +41,8 @@ const EXPORT_WORKSPACES = [
   "packages/provider-cursor",
   "packages/provider-fx",
   "packages/provider-kiro",
+  "packages/secret-provider-bitwarden",
+  "packages/secret-provider-bitwarden-secrets-manager",
   "packages/secret-provider-core",
   "packages/secret-provider-definitions",
   "packages/secret-provider-onepassword",

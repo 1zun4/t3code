@@ -64,7 +64,10 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import {
+  secretProviderDefinitions,
+  secretProviderFolder,
+} from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -1178,7 +1181,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, secretProvidersDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -1321,6 +1324,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const removeUnusedSecretProviderFolders = Effect.fn(
+    "serverSettings.removeUnusedSecretProviderFolders",
+  )(
+    function* (settings: ServerSettings) {
+      if (!(yield* fs.exists(secretProvidersDir))) return;
+      const used = Object.entries(toEffective(settings).secretProviders).map(([id, { kind }]) =>
+        secretProviderFolder(id, kind),
+      );
+      for (const folder of yield* fs.readDirectory(secretProvidersDir)) {
+        if (used.includes(folder)) continue;
+        yield* fs.remove(pathService.join(secretProvidersDir, folder), { recursive: true });
+      }
+    },
+    Effect.ignore({ log: "Warn" }),
+  );
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1459,6 +1478,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
+    if (settingsFileTrusted) yield* removeUnusedSecretProviderFolders(migrated);
     return { settings: migrated, parseFailure, skippedProviderInstances };
   });
 
@@ -1850,6 +1870,7 @@ const make = Effect.gen(function* () {
             return materialized.value;
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
         );
+        yield* removeUnusedSecretProviderFolders(next);
         yield* emitChange(resolved);
         return resolved;
       }),

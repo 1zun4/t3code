@@ -4,6 +4,7 @@ import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contract
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   invalidSecretReferenceText,
+  type SecretRequestSource,
   supportsSecretReferences,
 } from "@t3tools/client-runtime/secret-request";
 import { useAtomValue } from "@effect/atom-react";
@@ -14,7 +15,6 @@ import { AlertTriangleIcon, CheckIcon, KeyRoundIcon, RefreshCwIcon, TypeIcon } f
 import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { OnePasswordIcon } from "../Icons";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -22,7 +22,8 @@ import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { SecretInput } from "./SecretInput";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import { supportedSecretProvider } from "./SecretProviderDialog.logic";
+import { secretProviderIcon } from "./secretProviderIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SecretSource {
@@ -44,7 +45,7 @@ export function useSecretSources(environmentId: EnvironmentId): ReadonlyArray<Se
   );
   if (!supported) return NO_SECRET_SOURCES;
   return (Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>)
-    .filter(([, config]) => classifySecretProvider(config).kind !== "unsupported")
+    .filter(([, config]) => supportedSecretProvider(config) !== undefined)
     .map(([id, config]) => ({ id, kind: config.kind, label: config.label }));
 }
 
@@ -52,7 +53,7 @@ function SourceIcon(props: { readonly icon: ComponentType<{ readonly className?:
   return <props.icon className="size-3.5 shrink-0" />;
 }
 
-function SourceLabel(props: {
+export function SourceLabel(props: {
   readonly icon: ComponentType<{ readonly className?: string }>;
   readonly label: string;
 }) {
@@ -67,15 +68,16 @@ function SourceLabel(props: {
 /** Picks Value (`null`) or one of `sources`; a `value` no longer among them stays listed. */
 export function SecretSourceSelect(props: {
   readonly value: SecretProviderId | null;
-  readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
+  readonly sources: ReadonlyArray<Pick<SecretRequestSource, "id" | "kind" | "label">>;
   readonly label: string;
   readonly disabled?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
 }) {
   const gt = useGT();
   const { value, sources } = props;
-  const known = value === null || sources.some((source) => source.id === value);
-  const title = sources.find((source) => source.id === value)?.label ?? value;
+  const selected = sources.find((source) => source.id === value);
+  const known = value === null || selected !== undefined;
+  const title = selected?.label ?? value;
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -94,9 +96,7 @@ export function SecretSourceSelect(props: {
             aria-label={gt`${{ label: props.label }} source`}
           >
             <SelectValue>
-              <SourceIcon
-                icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon}
-              />
+              <SourceIcon icon={value === null ? TypeIcon : secretProviderIcon(selected?.kind)} />
             </SelectValue>
           </SelectTrigger>
         }
@@ -115,7 +115,7 @@ export function SecretSourceSelect(props: {
         </SelectItem>
         {sources.map((source) => (
           <SelectItem key={source.id} value={source.id}>
-            <SourceLabel icon={OnePasswordIcon} label={source.label} />
+            <SourceLabel icon={secretProviderIcon(source.kind)} label={source.label} />
           </SelectItem>
         ))}
         {known ? null : (
