@@ -145,6 +145,25 @@ The code runs in one window and the nodes live in another, so:
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.
 
+## Installed web app
+
+Only a page that runs as an installed app registers the service worker,
+[`app-worker.js`](../../apps/web/public/app-worker.js). It hands out the app's own files and nothing else:
+answers from the paths in `DEV_PROXIED_PATH_PREFIXES` hold threads and credentials, so they never
+pass through it.
+
+- Pages are asked from the server first, so a new release shows on the next start. The stored app
+  opens when no answer comes within a few seconds. A later answer is still stored, or a slow
+  connection would keep a phone on an old release for good.
+- Files are stored per release: the app's own code, plus what the page reports it has used and what
+  the previous release had, such as a language or a highlighter. The previous release goes only
+  after the next one is complete, so a start never mixes the two.
+- A page the worker controls asks the server about its sign-in first, but opens on the last sign-in
+  and environment when that takes longer than a moment. Waiting for the answer would leave the
+  splash screen up while offline.
+- Content shared from another app is posted to `/share`, which only the worker answers. It keeps the
+  content for the one page that sharing opened, until that page has put it into its draft.
+
 ## React Compiler
 
 The compiler memoizes a component or hook only when it can prove the code follows React's rules.

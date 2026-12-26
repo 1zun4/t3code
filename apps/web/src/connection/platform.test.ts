@@ -8,21 +8,25 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
+import { PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
   isRejectedSecondaryBootstrap,
+  layerPlatformConnectionSource,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
@@ -30,6 +34,7 @@ import {
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import { rememberPrimaryEnvironment, rememberSignIn } from "../environments/primary/remembered.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -419,6 +424,64 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("remembered primary environment", () => {
+  it.effect("opens on it at once, and reloads when its address now leads to another", () =>
+    Effect.gen(function* () {
+      const stored = new Map<string, string>();
+      const reloaded = Promise.withResolvers<void>();
+      vi.stubGlobal("window", {
+        location: Object.assign(new URL("https://machine.example.com/"), {
+          reload: reloaded.resolve,
+        }),
+        dispatchEvent: () => true,
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => void stored.set(key, value),
+          removeItem: (key: string) => void stored.delete(key),
+        },
+      });
+      vi.stubGlobal("navigator", { serviceWorker: { controller: {} } });
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          environmentId: "another-machine",
+          label: "Another machine",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: true },
+        }),
+      );
+      rememberSignIn({
+        authenticated: true,
+        auth: {
+          policy: "remote-reachable",
+          bootstrapMethods: ["one-time-token"],
+          sessionMethods: ["browser-session-cookie"],
+          sessionCookieName: "t3_session",
+        },
+        expiresAt: DateTime.makeUnsafe("9999-12-31T00:00:00.000Z"),
+      });
+      rememberPrimaryEnvironment({
+        environmentId: EnvironmentId.make("last-machine"),
+        label: "Last machine",
+      });
+
+      const opened: Array<string> = [];
+      const source = yield* PlatformConnectionSource.PlatformConnectionSource;
+      yield* source.registrations.pipe(
+        Stream.runForEach((registrations) =>
+          Effect.sync(() => {
+            opened.push(...registrations.map(({ target }) => target.environmentId));
+          }),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("3 seconds");
+      yield* Effect.promise(() => reloaded.promise);
+      expect(opened).toEqual(["last-machine"]);
+    }).pipe(Effect.provide(layerPlatformConnectionSource)),
+  );
 });
 
 describe("desktop primary bearer refresh", () => {

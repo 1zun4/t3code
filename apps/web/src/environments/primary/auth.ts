@@ -20,6 +20,7 @@ import {
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { readDesktopPrimaryBearerToken } from "./desktopAuth";
+import { readRememberedPrimaryEnvironment, rememberSignIn } from "./remembered";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { getMessages, msg } from "gt-react";
 
@@ -187,20 +188,29 @@ export const requestSessionStateEffect = Effect.gen(function* () {
 });
 
 async function requestSessionState(): Promise<AuthSessionState> {
-  return runPrimaryHttp(requestSessionStateEffect);
+  try {
+    const session = await runPrimaryHttp(requestSessionStateEffect);
+    rememberSignIn(session);
+    return session;
+  } catch (error) {
+    throw PrimaryEnvironmentRequestError.fromCause({
+      operation: "fetch-session-state",
+      cause: error,
+    });
+  }
 }
 
 export async function fetchSessionState(): Promise<AuthSessionState> {
-  return retryTransientBootstrap(async () => {
-    try {
-      return await requestSessionState();
-    } catch (error) {
-      throw PrimaryEnvironmentRequestError.fromCause({
-        operation: "fetch-session-state",
-        cause: error,
-      });
-    }
-  });
+  return retryTransientBootstrap(requestSessionState);
+}
+
+async function confirmRememberedSignIn(answer: Promise<AuthSessionState | null>): Promise<void> {
+  let session = await answer;
+  while (session === null) {
+    await waitForBootstrapRetry(5_000);
+    session = await requestSessionState().catch(() => null);
+  }
+  if (!session.authenticated) window.location.reload();
 }
 
 function readHttpApiStatus(error: unknown): number | null {
@@ -323,6 +333,19 @@ function isTransportError(error: unknown): boolean {
 }
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
+  if (!urlCredential && readRememberedPrimaryEnvironment() !== null) {
+    const answer = requestSessionState().catch(() => null);
+    const patience = "stored" in document.documentElement.dataset ? 0 : 2_000;
+    const session = await Promise.race([answer, waitForBootstrapRetry(patience)]);
+    if (!session) {
+      void confirmRememberedSignIn(answer);
+      return { status: "authenticated" };
+    }
+    return session.authenticated
+      ? { status: "authenticated" }
+      : { status: "requires-auth", auth: session.auth };
+  }
+
   const currentSession = await fetchSessionState();
   if (currentSession.authenticated && !urlCredential) {
     return { status: "authenticated" };

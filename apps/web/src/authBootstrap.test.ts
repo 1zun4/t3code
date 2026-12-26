@@ -3,6 +3,7 @@ import type {
   AuthCreatePairingCredentialInput,
   AuthSessionState,
 } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { createBrowserHistory } from "@tanstack/react-router";
@@ -132,6 +133,7 @@ describe("resolveInitialServerAuthGateState", () => {
     __resetServerAuthBootstrapForTests();
     __setPrimaryHttpRunnerForTests();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -215,6 +217,94 @@ describe("resolveInitialServerAuthGateState", () => {
       vi.advanceTimersByTimeAsync(1_000),
     ]);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
+  });
+
+  describe("in an installed app that was signed in before", () => {
+    const reload = vi.fn();
+    const stored = new Map<string, string>();
+
+    beforeEach(async () => {
+      stored.clear();
+      const testWindow = installTestBrowser("http://localhost/");
+      Object.assign(testWindow.location, { reload });
+      Object.assign(testWindow, {
+        dispatchEvent: () => true,
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => void stored.set(key, value),
+          removeItem: (key: string) => void stored.delete(key),
+        },
+      });
+      vi.stubGlobal("document", { documentElement: { dataset: {} } });
+      vi.stubGlobal("navigator", { serviceWorker: { controller: {} } });
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      const { rememberPrimaryEnvironment, rememberSignIn } =
+        await import("./environments/primary/remembered");
+      rememberSignIn({
+        ...authenticatedSession(LOOPBACK_AUTH),
+        expiresAt: DateTime.makeUnsafe("9999-12-31T00:00:00.000Z"),
+      });
+      rememberPrimaryEnvironment({
+        environmentId: EnvironmentId.make("machine"),
+        label: "Machine",
+      });
+    });
+
+    it("opens while the server is unreachable, and leaves once the server refuses it", async () => {
+      const testApi = await installAuthApi({
+        session: () => unauthenticatedSession(LOOPBACK_AUTH),
+      });
+      __setPrimaryHttpRunnerForTests(() => Promise.reject(new TypeError("Failed to fetch")));
+      const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+      const { readRememberedPrimaryEnvironment, rememberSignIn } =
+        await import("./environments/primary/remembered");
+
+      await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "authenticated",
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reload).not.toHaveBeenCalled();
+
+      __setPrimaryHttpRunnerForTests(testApi.run);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      rememberSignIn({
+        ...authenticatedSession(LOOPBACK_AUTH),
+        expiresAt: DateTime.makeUnsafe("9999-12-31T00:00:00.000Z"),
+      });
+      expect(readRememberedPrimaryEnvironment()).toBeNull();
+    });
+
+    it("shows nothing when the server refuses it at once", async () => {
+      await installAuthApi({ session: () => unauthenticatedSession(LOOPBACK_AUTH) });
+      const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+      await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "requires-auth",
+        auth: LOOPBACK_AUTH,
+      });
+    });
+
+    it.each([
+      { start: "a page the worker had stored", dataset: { stored: "" }, opens: [1, 1] },
+      { start: "a page the server sent", dataset: {}, opens: [0, 1] },
+      { start: "an ended sign-in", dataset: { stored: "" }, ended: true, opens: [0, 0] },
+      { start: "a tab without the worker", dataset: {}, controller: null, opens: [0, 0] },
+    ])("waits for a silent server according to $start", async (sample) => {
+      const { dataset, ended, controller = {}, opens } = sample;
+      vi.stubGlobal("document", { documentElement: { dataset } });
+      vi.stubGlobal("navigator", { serviceWorker: { controller } });
+      if (ended) stored.set("t3code:signed-in-until:v1", '"2001-01-01T00:00:00.000Z"');
+      __setPrimaryHttpRunnerForTests(() => new Promise(() => {}));
+      const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+      const opened = vi.fn();
+      void resolveInitialServerAuthGateState().then(opened);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(opened).toHaveBeenCalledTimes(opens[0]!);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(opened).toHaveBeenCalledTimes(opens[1]!);
+    });
   });
 
   it("takes a pairing token from the location hash and strips it immediately", async () => {

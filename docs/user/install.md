@@ -80,6 +80,14 @@ Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude
 - Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/t3code/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
+## Web app on a phone
+
+Open your server's HTTPS address in the browser, then choose **Install app** in Chrome or **Share → Add to Home Screen** in Safari.
+
+- **Offline**: The installed app opens without a connection, shows the threads it loaded before, and reconnects by itself.
+- **Lost phone**: Revoke it in **Settings → Sharing & access**. Until it is online again, it can still show the threads it loaded before.
+- **Android**: Hold the icon to start a new thread, or share text, a link, or images to T3 Code from another app to start one with them.
+
 ## Providers
 
 Open **Settings → Providers**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when T3 Code can't update that installation.

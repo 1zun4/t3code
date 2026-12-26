@@ -52,6 +52,10 @@ import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAu
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
+  readRememberedPrimaryEnvironment,
+  rememberPrimaryEnvironment,
+} from "../environments/primary/remembered";
+import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
@@ -550,6 +554,14 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
+const primaryConnectionRegistration = (
+  { environmentId, label }: { readonly environmentId: EnvironmentId; readonly label: string },
+  { target }: PrimaryEnvironmentTarget,
+) =>
+  new PrimaryConnectionRegistration({
+    target: new PrimaryConnectionTarget({ environmentId, label, ...target }),
+  });
+
 const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
@@ -559,14 +571,8 @@ const loadPrimaryConnectionRegistration = Effect.fn(
     Effect.provide(PrimaryEnvironmentHttpLayer.layer),
     Effect.mapError(mapRemoteEnvironmentError),
   );
-  return new PrimaryConnectionRegistration({
-    target: new PrimaryConnectionTarget({
-      environmentId: descriptor.environmentId,
-      label: descriptor.label,
-      httpBaseUrl: resolved.target.httpBaseUrl,
-      wsBaseUrl: resolved.target.wsBaseUrl,
-    }),
-  });
+  rememberPrimaryEnvironment(descriptor);
+  return primaryConnectionRegistration(descriptor, resolved);
 });
 
 const loadSecondaryConnectionRegistration = Effect.fn(
@@ -647,6 +653,21 @@ interface CachedPlatformRegistration {
   readonly expiresAtEpochMs?: number;
   readonly refreshAtEpochMs?: number;
   readonly bootstrapToken?: string;
+}
+
+function rememberedPrimaryRegistration(
+  primaryTarget: PrimaryEnvironmentTarget,
+  signature: string,
+  nowEpochMs: number,
+): CachedPlatformRegistration | undefined {
+  const remembered = readRememberedPrimaryEnvironment();
+  if (remembered === null) return undefined;
+  return {
+    signature,
+    registration: primaryConnectionRegistration(remembered, primaryTarget),
+    refreshAtEpochMs: nowEpochMs + 1,
+    expiresAtEpochMs: Number.POSITIVE_INFINITY,
+  };
 }
 
 export type PrimaryEnvironmentTargetRead =
@@ -753,7 +774,7 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
-const layerPlatformConnectionSource = Layer.effect(
+export const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
     if (isHostedStaticApp() || isLocalEnvironmentDisabled()) {
@@ -788,7 +809,9 @@ const layerPlatformConnectionSource = Layer.effect(
       } else if (primaryTopologyRead.target !== null) {
         const primaryTarget = primaryTopologyRead.target;
         const signature = `primary|${primaryTarget.target.httpBaseUrl}|${primaryTarget.target.wsBaseUrl}`;
-        const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+        const cached =
+          previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID) ??
+          rememberedPrimaryRegistration(primaryTarget, signature, nowEpochMs);
         if (
           cached !== undefined &&
           canReuseCachedPlatformRegistration(cached, signature, nowEpochMs)
@@ -803,9 +826,22 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.option,
           );
           if (Option.isSome(built)) {
+            if (
+              cached?.refreshAtEpochMs !== undefined &&
+              cached.registration.target.environmentId !== built.value.target.environmentId
+            ) {
+              window.location.reload();
+              return yield* Effect.never;
+            }
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else if (
+            cached !== undefined &&
+            canRetainCachedPlatformRegistrationAfterRefreshFailure(cached, signature, nowEpochMs)
+          ) {
+            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
+            registrations.push(cached.registration);
           }
         }
       }
