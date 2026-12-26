@@ -65,6 +65,7 @@ import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementSer
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
+import { Neighbours } from "./peer/cargo/neighbours.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
@@ -391,6 +392,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const neighbours = yield* Neighbours;
   const orphanSizes = new Map<string, number | null>();
 
   const platform = yield* HostProcess.Platform;
@@ -745,6 +747,7 @@ const make = Effect.gen(function* () {
       }),
       { concurrency: 8, discard: true },
     );
+    for (const folder of yield* neighbours.used) referenced.add(pathKey(folder));
     const referencedAncestors = new Set<string>();
     for (let ancestor of referenced) {
       while (roots.some((root) => inside(root, ancestor))) {
@@ -2848,13 +2851,32 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    yield* reportOrphanWorktrees(
-      roots,
-      yield* projectStore.list({ includeDeleted: true }),
-      entries,
-      scratchRoot,
-      trigger,
-    );
+    const allProjects = yield* projectStore.list({ includeDeleted: true });
+    if (serverSettings.storageCleanup.worktreeOnDelete) {
+      const isTaken = (folder: string) =>
+        Effect.zipWith(
+          hasTerminal([folder]),
+          containsProjectRoot([folder], allProjects),
+          (open, project) => open || project,
+        );
+      const hidesWork = Effect.fnUntraced(
+        function* (folder: string) {
+          const gitlinks: Gitlink[] = [];
+          const reason =
+            (yield* hiddenTrackedChange(folder, gitlinks)) ??
+            (yield* measureWorktreeBounded(folder, true)).reason ??
+            (yield* submoduleRemoval(
+              folder,
+              { ...serverSettings.storageCleanup, worktreeKeepWhen: "any-local-files" },
+              gitlinks,
+            )).reason;
+          return reason !== null;
+        },
+        Effect.orElseSucceed(() => true),
+      );
+      entries.push(...(yield* neighbours.sweep(isTaken, hidesWork)));
+    }
+    yield* reportOrphanWorktrees(roots, allProjects, entries, scratchRoot, trigger);
     return { waiting, kept };
   });
 

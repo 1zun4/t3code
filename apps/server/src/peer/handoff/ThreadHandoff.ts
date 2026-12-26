@@ -52,6 +52,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
+import { FILES_GONE } from "../cargo/Cargo.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -179,7 +180,8 @@ const isLegacyWorkspaceRefusal = (message: string) =>
   ) ||
   message.endsWith(
     " here has commits the handed-off work lacks. Reconcile the branches, then hand off again.",
-  );
+  ) ||
+  message === FILES_GONE;
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
@@ -262,6 +264,21 @@ const make = Effect.gen(function* () {
     issuedAt: 0,
   });
 
+  const requireCurrent = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    handoff: OrchestrationV2ThreadHandoff | null,
+  ) {
+    const now = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.map(({ thread }) => thread.handoff),
+      Effect.orElseSucceed(() => handoff),
+    );
+    if (now?.handoffId === handoff?.handoffId) return;
+    return yield* new ThreadHandoffError({
+      reason: "refused",
+      message: "This move was given up in the meantime.",
+    });
+  });
+
   const setHandoff = (
     threadId: ThreadId,
     expected: HandoffState | null,
@@ -287,6 +304,10 @@ const make = Effect.gen(function* () {
         Effect.mapError(
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
+        (update) =>
+          expected === "departing"
+            ? Effect.andThen(requireCurrent(threadId, handoff), update)
+            : update,
       );
 
   /**
@@ -549,13 +570,21 @@ const make = Effect.gen(function* () {
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  message.delegatedCompletion !== undefined
                 )
                   continue;
+                const text = [
+                  message.text.slice(0, 200_000),
+                  ...message.attachments.map(
+                    ({ name }) => `(Attached on the other machine: ${name})`,
+                  ),
+                ]
+                  .filter((part) => part.trim() !== "")
+                  .join("\n\n");
+                if (text === "") continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
+                  text,
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
@@ -1021,7 +1050,13 @@ const make = Effect.gen(function* () {
       }
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
-    }).pipe(Effect.scoped, Effect.result);
+    }).pipe(
+      Effect.scoped,
+      Effect.result,
+      Effect.tap(() =>
+        requireCurrent(threadId, handoff).pipe(Effect.tapError(() => Effect.sync(stopRecovering))),
+      ),
+    );
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
     if (replaceBundle && handoff.confirmingImport) {

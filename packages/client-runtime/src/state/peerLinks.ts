@@ -351,7 +351,7 @@ export const defaultHandoffTarget = <
 export const threadHandoffClosesComposer = (
   handoff: ThreadHandoff | null | undefined,
 ): handoff is Extract<ThreadHandoff, { state: "departing" | "departed" }> =>
-  handoff?.state === "departing" || handoff?.state === "departed";
+  (handoff?.state === "departing" && handoff.held !== true) || handoff?.state === "departed";
 
 const EXPIRY_WARNING_DAYS = 5;
 

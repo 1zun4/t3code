@@ -8749,6 +8749,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const takeBackHeldThread = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    held: OrchestrationV2ThreadProjection["thread"],
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ): Effect.fn.Return<OrchestrationV2ThreadProjection["thread"], OrchestratorV2Error> {
+    const { handoff, ...thread } = held;
+    if (handoff?.state !== "departing" || handoff.held !== true || command.createdBy !== "user") {
+      return held;
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...thread, updatedAt: now },
+    });
+    return thread;
+  });
+
   /** The run a restart continuation reports for: one that started the lost work its source awaited. */
   const lostWorkOwner = Effect.fnUntraced(function* (
     source: OrchestrationV2Run,
@@ -19514,7 +19537,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
+        const thread = yield* takeBackHeldThread(
+          command,
+          yield* refuseNativeSubagentMessage(command),
+          events,
+        );
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined
