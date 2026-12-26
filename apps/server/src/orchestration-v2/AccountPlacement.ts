@@ -54,6 +54,7 @@ export const planOrKeepAccount = <A, E, R>(
       Effect.flatMap(OwnAccountCommand, (own) =>
         own?.commandId === command.commandId
           ? plan(own).pipe(
+              Effect.provideService(EndedBackgroundWork, new Map()),
               Effect.tap(() =>
                 Effect.logWarning("Kept a thread's account; the chosen one could not take over", {
                   commandId: command.commandId,

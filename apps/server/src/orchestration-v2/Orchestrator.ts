@@ -9762,7 +9762,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const releasableSessions = uniqueSessions([
       ...projection.providerSessions.filter(
         (session) =>
-          providerSwitchPlan?.releaseProviderSessionIds.includes(session.id) &&
+          (providerSwitchPlan?.releaseProviderSessionIds.includes(session.id) ||
+            endedWork.has(session.id)) &&
           session.status !== "stopped" &&
           session.status !== "error",
       ),

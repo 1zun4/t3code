@@ -1137,6 +1137,27 @@ describe("a session that still works in the background", () => {
     }),
   );
 
+  it.effect("is ended although a scheduled run in a fresh session came after it", () =>
+    Effect.gen(function* () {
+      const { end, orchestrator, send, sessions, startedBy, state, threadId } =
+        yield* startWorking(true);
+      const [working] = (yield* orchestrator.getThreadProjection(threadId)).providerSessions;
+      yield* TestClock.adjust("1 minute");
+      const report = yield* startedBy(
+        send(threadId, "Write the report", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("report"),
+        }),
+      );
+      yield* end(report);
+      state.usedPercent = [100, 10];
+      const { turn } = yield* startedBy(send(threadId, "Is it done?"));
+      assert.equal(turn.modelSelection.instanceId, second);
+      assert.match(turn.message.text, endedWork);
+      assert.isTrue(Option.isNone(yield* sessions.get(working!.id)));
+    }),
+  );
+
   it.effect("is left alone by a scheduled run in a fresh session", () =>
     Effect.gen(function* () {
       const { orchestrator, send, startedBy, state, threadId } = yield* startWorking(true);
@@ -1791,17 +1812,23 @@ it.effect.each<{
   }),
 );
 
-it.effect("a message goes out on the thread's own account when the chosen one cannot take it", () =>
-  Effect.gen(function* () {
-    const { accounts, create, end, send, startedBy, state } = yield* startPool({
-      adapters: [first],
-    });
-    const threadId = yield* create("thread:own-account");
-    yield* end(yield* startedBy(send(threadId, "Refactor the parser")));
-    state.usedPercent = [98.4, 10];
-    yield* startedBy(
-      send(threadId, "Now the tests", { modelSelection: { instanceId: first, model } }),
-    );
-    assert.deepEqual(yield* accounts(threadId), [first, first]);
-  }),
+it.effect.each([
+  { name: "all but used up", usedPercent: [98.4, 10], leaves: {} },
+  { name: "used up, with work open", usedPercent: [100, 10], leaves: { leaves: "Build the app" } },
+])(
+  "a message goes out on the thread's own account when the chosen one cannot take it: $name",
+  ({ leaves, usedPercent }) =>
+    Effect.gen(function* () {
+      const { accounts, create, end, send, startedBy, state } = yield* startPool({
+        adapters: [first],
+      });
+      const threadId = yield* create("thread:own-account");
+      yield* end(yield* startedBy(send(threadId, "Refactor the parser")), leaves);
+      state.usedPercent = usedPercent;
+      const { turn } = yield* startedBy(
+        send(threadId, "Now the tests", { modelSelection: { instanceId: first, model } }),
+      );
+      assert.deepEqual(yield* accounts(threadId), [first, first]);
+      assert.equal(turn.message.text, "Now the tests");
+    }),
 );
