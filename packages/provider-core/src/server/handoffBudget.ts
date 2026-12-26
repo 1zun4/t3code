@@ -14,10 +14,10 @@ import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntim
 import * as Config from "effect/Config";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
-const HANDOFF_BYTE_CAP = 64_000;
+const MAX_HANDOFF_TOKEN_CAP = 64_000;
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
-  Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
+  Config.map((value) => Math.max(1_024, Math.min(MAX_HANDOFF_TOKEN_CAP, value))),
 );
 
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
@@ -108,7 +108,7 @@ export function estimateTextTokens(text: string): number {
 }
 
 export function handoffByteCap(tokenCap: number): number {
-  return Math.min(HANDOFF_BYTE_CAP, tokenCap * 4);
+  return Math.min(MAX_HANDOFF_TOKEN_CAP, tokenCap) * 4;
 }
 
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
