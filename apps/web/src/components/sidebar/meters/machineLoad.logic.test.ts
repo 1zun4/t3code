@@ -1,4 +1,7 @@
-import { CALM_HOST_PRESSURE, type HostResourcesSnapshot } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  type HostResourcesSnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { machineLoad } from "./machineLoad.logic";

@@ -1,14 +1,10 @@
-import {
-  CommandId,
-  isProviderAvailable,
-  type Project,
-  ProjectId,
-  PROVIDER_DISPLAY_NAMES,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  repositoryGroupingKeyOf,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { Project } from "@t3tools/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -34,6 +30,7 @@ import * as SourceControlRepositoryService from "../../sourceControl/SourceContr
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as Cargo from "./Cargo.ts";
 import { git, gitLine, lines } from "./git.ts";
+import { selectionOn } from "./modelSelection.ts";
 
 type Order = typeof Cargo.Order.Type;
 type Repository = typeof Cargo.Repository.Type;
@@ -63,6 +60,11 @@ export interface Prepared {
 export class Destination extends Context.Service<
   Destination,
   {
+    readonly selection: (
+      wanted: ModelSelection,
+      instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind | undefined,
+    ) => Effect.Effect<ModelSelection>;
     readonly provider: (
       driver: ProviderDriverKind,
       instanceId: ProviderInstanceId,
@@ -95,12 +97,24 @@ const make = Effect.gen(function* () {
   const run = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args).pipe(Effect.provideService(VcsProcess.VcsProcess, processes));
 
+  const defaultSelection = settings.getSettings.pipe(
+    Effect.map(({ defaultModelSelection }) => defaultModelSelection),
+    Effect.orElseSucceed(() => null),
+  );
+
   const provider: Destination["Service"]["provider"] = Effect.fn("Destination.provider")(
     function* (driver, instanceId, options) {
-      const usable = (providers: ReadonlyArray<ServerProvider>) => {
+      const preferred = yield* defaultSelection;
+      const candidates = (providers: ReadonlyArray<ServerProvider>) => {
         const enabled = providers.filter((candidate) => candidate.enabled);
         const own = enabled.filter((candidate) => candidate.driver === driver);
-        const ready = (own.length === 0 && enabled.length === 1 ? enabled : own).filter(
+        if (own.length > 0) return own;
+        return enabled.length === 1
+          ? enabled
+          : enabled.filter((candidate) => candidate.instanceId === preferred?.instanceId);
+      };
+      const usable = (providers: ReadonlyArray<ServerProvider>) => {
+        const ready = candidates(providers).filter(
           (candidate) =>
             candidate.installed &&
             isProviderAvailable(candidate) &&
@@ -109,9 +123,13 @@ const make = Effect.gen(function* () {
         );
         return ready.find((candidate) => candidate.instanceId === instanceId) ?? ready[0];
       };
-      const cached = options?.fresh === true ? undefined : usable(yield* registry.getProviders);
+      const known = yield* registry.getProviders;
+      const cached = options?.fresh === true ? undefined : usable(known);
       if (cached !== undefined) return cached.instanceId;
-      const checked = yield* registry.refresh(driver);
+      const [candidate] = candidates(known);
+      const checked = yield* candidate === undefined || candidate.driver === driver
+        ? registry.refresh(driver)
+        : registry.refreshInstance(candidate.instanceId);
       const found = usable(checked);
       if (found !== undefined) return found.instanceId;
       const installed = checked.some(
@@ -120,6 +138,15 @@ const make = Effect.gen(function* () {
       return yield* new DestinationError({
         detail: `${PROVIDER_DISPLAY_NAMES[driver] ?? driver} is not ${installed ? "signed in" : "installed"} on ${yield* here}.`,
       });
+    },
+  );
+
+  const selection: Destination["Service"]["selection"] = Effect.fn("Destination.selection")(
+    function* (wanted, instanceId, driver) {
+      const found = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
+      return found === undefined
+        ? { ...wanted, instanceId }
+        : selectionOn(found, wanted, yield* defaultSelection, driver);
     },
   );
 
@@ -372,7 +399,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return Destination.of({ provider, prepare });
+  return Destination.of({ selection, provider, prepare });
 });
 
 export const layer = Layer.effect(Destination, make);

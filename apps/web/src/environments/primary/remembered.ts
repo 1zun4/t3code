@@ -1,4 +1,5 @@
-import { type AuthSessionState, EnvironmentId } from "@t3tools/contracts";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

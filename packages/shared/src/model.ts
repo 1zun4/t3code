@@ -1,13 +1,12 @@
 import {
   type CustomModelSetting,
-  MODEL_SLUG_ALIASES_BY_PROVIDER,
-  ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-} from "@t3tools/contracts";
+  MODEL_SLUG_ALIASES_BY_PROVIDER,
+  ModelCapabilities,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -169,6 +168,16 @@ function resolveDescriptorChoiceValue(
     return trimmed;
   }
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+}
+
+// Prompt-injected levels such as Ultrathink still work when typed, but pickers and agents' option
+// lists do not offer them.
+export function selectableProviderOptionChoices(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+) {
+  return descriptor.options.filter(
+    (option) => !descriptor.promptInjectedValues?.includes(option.id),
+  );
 }
 
 function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
@@ -597,9 +606,8 @@ export function normalizeSelectionOptions(
     getProviderOptionDescriptors({ caps: capabilities, selections }),
     selections,
   );
-  return options
-    ? { ...selection, options }
-    : { instanceId: selection.instanceId, model: selection.model };
+  const { options: _, ...withoutOptions } = selection;
+  return options ? { ...selection, options } : withoutOptions;
 }
 
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
@@ -607,10 +615,30 @@ export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  account?: { readonly automaticAccount: boolean },
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  const picked =
+    current?.instanceId === instanceId && current.model === model
+      ? current
+      : createModelSelection(instanceId, model);
+  if (account === undefined || account.automaticAccount !== (picked.accountChosen === true))
+    return picked;
+  const { accountChosen: _, ...automatic } = picked;
+  return account.automaticAccount ? automatic : { ...automatic, accountChosen: true };
+}
+
+export function agentAccountPick(
+  named: ProviderInstanceId | undefined,
+  own: ProviderInstanceId | undefined,
+): { readonly accountChosen?: boolean } {
+  return named === undefined || named === own ? {} : { accountChosen: true };
+}
+
+export function replaceModelOptions(
+  { options: _, ...selection }: ModelSelection,
+  options: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): ModelSelection {
+  return { ...createModelSelection(selection.instanceId, selection.model, options), ...selection };
 }
 
 export function resolvePromptInjectedEffort(
@@ -629,7 +657,7 @@ export function resolvePromptInjectedEffort(
 }
 
 // Command names allow any token without a second slash.
-const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
 
 /**
  * Before further lines, the first line's indentation belongs to the code or outline they form, so

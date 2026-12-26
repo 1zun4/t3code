@@ -2,19 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -543,6 +536,40 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    }),
+  ),
+);
+
+it.effect("a thread's launch keeps to an account only when it names another than its own", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: {
+          ...liveThreadShell(ThreadId.make("thread:bot"), {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeRunId: RunId.make("run:bot"),
+          }),
+          projectId: ProjectId.make("project:client-target"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+        },
+      });
+      const other = { ...modelSelection, instanceId: "claude_work" };
+      yield* call("t3_thread_launch", { projectId, title: "Named", modelSelection: other });
+      yield* call("t3_thread_launch", { projectId, title: "Repeated", modelSelection });
+      yield* call("t3_thread_launch", { projectId, title: "Inherited" });
+      expect(launched.map((launch) => launch.modelSelection)).toEqual([
+        { ...other, accountChosen: true },
+        modelSelection,
+        modelSelection,
+      ]);
     }),
   ),
 );

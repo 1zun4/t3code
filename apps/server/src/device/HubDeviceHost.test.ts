@@ -1,16 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  DeviceOperationError,
-  type HubDeviceHostConfig,
-  SecretProviderId,
-} from "@t3tools/contracts";
+import { DeviceOperationError, type HubDeviceHostConfig } from "@t3tools/contracts/device";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as HubDeviceHost from "./HubDeviceHost.ts";
 
@@ -99,6 +97,7 @@ describe("HubDeviceHost", () => {
       expect(stopped).toEqual(image);
       expect(personal).toEqual({ ...ownPc, physical: true });
       expect(yield* devices.boot(stopped!)).toBe("win-1");
+      expect(devices.fixedIdPlatforms).toEqual([]);
       expect((yield* devices.list).devices.map((device) => device.id)).toContain("win-1");
       yield* devices.shutdown({ id: "win-1", platform: "ios" });
       expect((yield* devices.list).devices.map((device) => device.id)).not.toContain("win-1");

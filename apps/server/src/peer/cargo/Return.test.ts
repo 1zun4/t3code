@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -84,6 +84,7 @@ it.live("a thread that comes back lands in the folder it left, on its branch", (
     expect(yield* read(path.join(repo, ".env"))).toBe("TOKEN=2\n");
     expect(yield* read(path.join(repo, "build", "out.js"))).toBe("built here\n");
     expect((yield* git(repo, "worktree", "list")).split("\n")).toHaveLength(1);
+    expect(yield* fileSystem.readDirectory(path.join(laptop.state, "attachments"))).toEqual([]);
     expect(yield* noteOn(laptop)).not.toContain("without a branch");
 
     yield* commit(repo, "laptop 2");
@@ -228,7 +229,11 @@ it.live("a neighbour's work returns to its own folder and goes on to a third mac
     yield* commit(apiThere, "api from the box");
     yield* write(path.join(apiThere, "more.ts"), "box\n");
 
+    yield* Effect.flatMap(box.handoff, (one) => one.start_());
     const back = yield* move(box, laptop, away.id);
+    yield* git(apiThere, "branch", "--show-current").pipe(
+      Effect.repeat({ while: (branch) => branch !== "" }),
+    );
     const note = yield* noteOn(laptop);
     expect(treeOf(note, "api")).toBe(api);
     expect(note).not.toContain("Stayed on Box");
@@ -238,6 +243,7 @@ it.live("a neighbour's work returns to its own folder and goes on to a third mac
 
     const again = yield* move(laptop, box, back.id);
     expect(treeOf(yield* noteOn(box), "api")).toBe(apiThere);
+    expect(yield* git(apiThere, "branch", "--show-current")).toBe("fix/api");
     yield* write(path.join(apiThere, "more.ts"), "box, finished\n");
     yield* move(box, desk, again.id);
     const apiOnDesk = treeOf(yield* noteOn(desk), "api");

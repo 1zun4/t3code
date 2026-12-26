@@ -1,15 +1,18 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as Cargo from "./Cargo.ts";
 import * as Destination from "./Destination.ts";
+import * as Logbook from "./Logbook.ts";
 import * as Staging from "./Staging.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -19,6 +22,7 @@ export const answer = (status: number, body: unknown) =>
 export const refusal = (status: number, error: string) => answer(status, { error });
 
 const decodeOrder = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Order));
+const decodeSource = Schema.decodeUnknownEffect(Cargo.Order.fields.source);
 const encodeAnswer = Schema.encodeEffect(Schema.toCodecJson(Cargo.Answer));
 const decodeSeal = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sha256: Schema.String })),
@@ -82,7 +86,7 @@ const probeRoute = HttpRouter.add(
 );
 
 const moveRoute = <E, R>(
-  method: "POST" | "PUT",
+  method: "GET" | "POST" | "PUT",
   step: string,
   handle: (
     move: string,
@@ -118,6 +122,22 @@ const prepareRoute = moveRoute("POST", "/prepare", (move, sessionId) =>
   }),
 );
 
+const arrivedRoute = moveRoute("GET", "", (move) =>
+  Effect.gen(function* () {
+    const source = yield* query.pipe(Effect.flatMap(decodeSource));
+    const logbook = yield* Logbook.Logbook;
+    const { neighbours } = yield* logbook.thread(yield* Staging.threadIdOf(source, move));
+    const folders = yield* logbook.folders;
+    const arrived = Object.entries(neighbours).flatMap(([there, { path }]) => {
+      const one = path === null ? undefined : folders[path]?.counterparts[source.environmentId];
+      return one?.path === there ? [[there, one.files] as const] : [];
+    });
+    return answer(200, {
+      arrived: Object.fromEntries(arrived),
+    } satisfies typeof Cargo.Arrived.Type);
+  }),
+);
+
 const partRoute = moveRoute("PUT", "", (move, sessionId) =>
   Effect.gen(function* () {
     const { offset, total } = yield* query.pipe(Effect.flatMap(decodePart));
@@ -141,4 +161,4 @@ const sealRoute = moveRoute("POST", "/seal", (move, sessionId) =>
   }),
 );
 
-export const layer = Layer.mergeAll(probeRoute, prepareRoute, partRoute, sealRoute);
+export const layer = Layer.mergeAll(probeRoute, prepareRoute, arrivedRoute, partRoute, sealRoute);

@@ -1,19 +1,17 @@
 import { RegistryContext } from "@effect/atom-react";
+import { AuthAccessWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthAccessWriteScope,
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
   KeptThreadError,
   type KeptMachine,
   type KeptThread,
   type KeptThreadsOverview,
-  type PeerLinkSummary,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keptThread";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -145,6 +143,9 @@ async function show(ui: ReactNode, state: State) {
   const open = stack.use(
     vi.spyOn(keptThreadEnvironment.open, "run").mockReturnValue(Effect.succeed(opened)),
   );
+  const remove = stack.use(
+    vi.spyOn(keptThreadEnvironment.remove, "run").mockReturnValue(Effect.succeed({})),
+  );
   const save = stack.use(
     vi.spyOn(serverEnvironment.updateSettings, "run").mockReturnValue(Effect.never),
   );
@@ -155,6 +156,7 @@ async function show(ui: ReactNode, state: State) {
   return {
     screen,
     open,
+    remove,
     path: () => screen.router?.latestLocation.pathname,
     saved: () => save.mock.calls.map(([, request]) => request.input.patch),
     [Symbol.asyncDispose]: () => screens.disposeAsync(),
@@ -250,6 +252,31 @@ describe("threads kept on the main server", () => {
     await expect.element(rows).toHaveLength(1);
     await rows.click();
     await vi.waitFor(() => expect(app.path()).toBe("/server/tiles"));
+  });
+
+  it("deletes the copies of a lost machine once that is confirmed, or says why not", async () => {
+    await using app = await show(
+      <>
+        <KeptThreadsSettings />
+        <ConfirmDialogHost />
+      </>,
+      { machines: [{ ...machine, canDelete: true, problem: "Its access was revoked." }] },
+    );
+    app.remove.mockReturnValueOnce(Effect.fail(new KeptThreadError({ message: "Disk error." })));
+    for (const says of ["Disk error.", "Its access was revoked."]) {
+      await page.getByRole("button", { name: "More actions for desktop" }).click();
+      await page.getByRole("menuitem", { name: "Delete its copies" }).click();
+      const question = page.getByRole("alertdialog");
+      await expect.element(question.getByText(/they are gone for good/)).toBeVisible();
+      await question.getByRole("button", { name: "Confirm" }).click();
+      await expect.element(page.getByText(says)).toBeVisible();
+    }
+    expect(app.remove.mock.calls.map(([, request]) => request)).toEqual(
+      Array.from({ length: 2 }, () => ({
+        environmentId: server,
+        input: { environmentId: desktop },
+      })),
+    );
   });
 
   it("shows nothing from a server that keeps no threads", async () => {
@@ -396,8 +423,12 @@ describe("a held thread", () => {
       label: "server",
     },
   };
-  function Notice() {
-    const item = useThreadHandoffBannerItem(shell);
+  const moving = {
+    ...shell,
+    handoff: { ...shell.handoff, confirmingImport: true as const },
+  };
+  function Notice(props: { readonly shell: typeof shell }) {
+    const item = useThreadHandoffBannerItem(props.shell);
     return (
       <p>
         {item?.title}: {item?.description}
@@ -405,15 +436,21 @@ describe("a held thread", () => {
     );
   }
 
-  it("keeps the composer open and says where it may go on", async () => {
-    await using app = await show(<Notice />, {});
-    await expect
-      .element(
-        app.screen.getByText(
-          "May be running on server: server may have continued this thread after this machine shut down. This clears up when server answers; send a message to continue here instead.",
-        ),
-      )
-      .toBeVisible();
-    expect(threadHandoffSendBlockReason(shell)).toBeNull();
+  it.each([
+    {
+      name: "says where it may go on",
+      held: shell,
+      notice:
+        "May be running on server: server may have continued this thread after this machine shut down. This clears up when server answers; send a message to continue here instead.",
+    },
+    {
+      name: "is still on its way when a move waits for its answer",
+      held: moving,
+      notice: "Moving to server…: Sending a message keeps it here instead.",
+    },
+  ])("keeps the composer open and $name", async ({ held, notice }) => {
+    await using app = await show(<Notice shell={held} />, {});
+    await expect.element(app.screen.getByText(notice)).toBeVisible();
+    expect(threadHandoffSendBlockReason(held)).toBeNull();
   });
 });

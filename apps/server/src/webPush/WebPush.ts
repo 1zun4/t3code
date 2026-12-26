@@ -1,10 +1,5 @@
-import {
-  AuthSessionId,
-  type ThreadId,
-  WebPushError,
-  WebPushMessage,
-  WebPushSubscription,
-} from "@t3tools/contracts";
+import { AuthSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WebPushError, WebPushMessage, WebPushSubscription } from "@t3tools/contracts/webPush";
 import { truncate } from "@t3tools/shared/String";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -19,7 +14,8 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
-import { HttpBody, HttpClient } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Jwk from "effect/jose/Jwk";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -259,7 +255,7 @@ export const makeWithSource = Effect.fn("WebPush.makeWithSource")(function* (
 
   const isForegroundItem = makeForegroundWorkTracker();
   yield* forkParked(
-    Stream.runForEach(source.threads.streamDomainEvents, (event) => {
+    Stream.runForEach(source.threads.streamReactorEvents("withTurnItems"), (event) => {
       const foreground = isForegroundItem(event);
       return subscriptions.size > 0 && shouldPublishAgentAwarenessEvent(event, foreground)
         ? alerts.observe(event.threadId)

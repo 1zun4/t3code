@@ -1,6 +1,9 @@
-import type { HostPressure, HostPressureLevel, HostResourcesSnapshot } from "@t3tools/contracts";
-
-import { percentOf, summarizeHostStorage } from "../../chat/ThreadDetailsMachineLoad.logic";
+import { percentOf, summarizeHostStorage } from "@t3tools/client-runtime/host-storage";
+import type {
+  HostPressure,
+  HostPressureLevel,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
 
 const NEARLY_FULL_PERCENT = 90;
 

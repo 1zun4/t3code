@@ -1,10 +1,10 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   linkOriginIsFenced,
-  OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -32,6 +32,7 @@ import * as HandoffImport from "../handoff/HandoffImport.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Berths from "./Berths.ts";
 import * as Cargo from "./Cargo.ts";
+import * as Destination from "./Destination.ts";
 import { git } from "./git.ts";
 import { Landing } from "./Landing.ts";
 import * as Logbook from "./Logbook.ts";
@@ -45,10 +46,12 @@ import {
   placeFiles,
   placeSiblings,
   quietly,
+  showAttached,
 } from "./unload.ts";
 import { branchOf, checkoutOf } from "./workingTree.ts";
 
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+const LOST_UPLOAD = / pending upload |^The upload was not found\./;
 
 const refused = (message: string) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
@@ -127,6 +130,7 @@ const layerImport = Layer.effect(
         Effect.orElseSucceed(() => input.repoRoot),
       );
       return {
+        ...made,
         worktreePath: folder === projectFolder ? null : folder,
         branch: yield* branchOf(folder),
         undo: Effect.void,
@@ -148,7 +152,7 @@ const layerImport = Layer.effect(
       if (thread !== null) return { projectId: thread.projectId };
       const cargo = yield* staging.staged(handoffId);
       return cargo === null
-        ? yield* refused("The files sent with this move are no longer here. Move the thread again.")
+        ? yield* refused(Cargo.FILES_GONE)
         : { projectId: cargo.move.projectId };
     });
 
@@ -205,6 +209,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const logbook = yield* Logbook.Logbook;
   const projects = yield* ProjectService.ProjectService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const path = yield* Path.Path;
   const { manifest } = cargo;
   const { workspaceRoot } = yield* projects
@@ -233,12 +238,15 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   }
   const session = yield* quietly("session", adoptSession(cargo, shell.id, cwd), null);
   const attachments = yield* quietly("attachments", placeAttachments(cargo, shell.id), {});
+  const attached = yield* quietly("attached", showAttached(cargo, shell.id, attachments), []);
   yield* quietly("pull requests", linkPullRequests(cargo, shell), undefined);
   const { neighbours } = yield* logbook.thread(shell.id);
   const { label, platform } = yield* environment.getDescriptor;
+  const { instanceId, model } = shell.modelSelection;
+  const provider = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
   return noteFor({
     manifest,
-    here: { label, platform: platform.os },
+    here: { label, platform: platform.os, driver: provider?.driver, model },
     cwd,
     branch: shell.branch,
     copies,
@@ -248,6 +256,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
     lost,
     session,
     attachments,
+    attached,
   });
 });
 
@@ -255,6 +264,7 @@ const layerLanding = Layer.effect(
   Landing,
   Effect.gen(function* () {
     const scope = yield* Scope.Scope;
+    const destination = yield* Destination.Destination;
     const staging = yield* Staging.Staging;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const locks = yield* KeyedLock.make<string>();
@@ -296,21 +306,28 @@ const layerLanding = Layer.effect(
               : yield* stock.importThread(input);
           }
           if (landed === null && linkOrigin?.sessionId !== cargo.move.sessionId) {
-            return yield* new ThreadImportService.ThreadImportOtherLinkError({
-              threadId: input.source.threadId,
-            });
+            return yield* refused(
+              "The files of this move were sent over another link. Move the thread again.",
+            );
           }
+          const modelSelection = yield* destination.selection(
+            input.modelSelection,
+            cargo.move.instanceId,
+            cargo.manifest.from.agent?.driver,
+          );
           const arriving = {
             ...thread,
             linkOrigin: landed?.linkOrigin ?? linkOrigin,
-            modelSelection: { ...input.modelSelection, instanceId: cargo.move.instanceId },
+            modelSelection: landed?.modelSelection ?? modelSelection,
             ...(workspace === undefined || cargo.move.kind === "folder" ? {} : { workspace }),
           };
           const imported = yield* stock
             .importThread(arriving)
             .pipe(
               Effect.tapError((error) =>
-                isMcpFailure(error) && error.code !== "orchestration_error"
+                isMcpFailure(error) &&
+                error.code !== "orchestration_error" &&
+                !LOST_UPLOAD.test(error.message)
                   ? staging.discard(move)
                   : Effect.void,
               ),

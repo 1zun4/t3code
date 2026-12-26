@@ -4,11 +4,15 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding.
+T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect**. Closing the desktop app's last window stops its local server unless you turn on **Settings → Labs → Keep running in tray** on Windows or Linux; then T3 Code keeps running in the system tray until you choose **Quit** from the tray icon. Use the [background service](./background-service.md) for unattended access.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
 - **Other devices**: Sign in to the same T3 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+
+On Linux, **Keep running in tray** needs a desktop with a system tray. Without one, closing the window quits T3 Code.
+
+While T3 Code is hidden in the tray, it can still notify you when a thread finishes or needs you. If notifications are off, choose **Turn on notifications** next to the setting.
 
 ### Add a machine without signing in on it
 
@@ -18,7 +22,11 @@ On the machine you want to add, run this command with a verified email address o
 t3 connect --for you@example.com
 ```
 
-Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **T3 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
+Save the code the command prints. You can close the terminal. In the T3 Code desktop app, click the T3 Connect notification to review the request. The machine supplies its own name. Only select **Add machine** if the code matches the one you saved. The background service connects it automatically.
+
+Closing the notification, selecting **Not now**, or rejecting a request mutes join notifications for this account on this desktop for 24 hours. Requests made during that time stay silent. To turn off these notifications, go to **Settings → General → Notifications → T3 Connect join requests**.
+
+To review pending requests on any signed-in device, open your account menu → **T3 Connect**. Requests last up to 7 days and can expire earlier if the list fills up. If your request disappears before you approve it, run the command again and compare the new code.
 
 Run `t3 connect request status` to check progress or `t3 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
@@ -43,9 +51,9 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns LAN and Tailscale routes from any host that has T3 Connect or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working within an hour if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
@@ -112,17 +120,21 @@ A thread can move to a linked machine with its conversation and its files. Choos
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. The thread moves when the agent's reply ends. Sending a message before then cancels the move. The card can also link a machine this app is connected to.
 
-Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine with a single agent continues every thread with that one. The end of this section lists what applies otherwise.
+Both machines need this version of T3 Code or a newer one, a link with **Full access**, and an agent that is signed in there. A machine without the thread's agent continues it with the agent of its default model. A model it does not offer gives way to its default model, or to the agent's first one. The end of this section lists what applies otherwise.
 
-- **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. On mobile, stop the reply first.
+- **A running thread** can move. Its reply, subagents and background commands stop, and queued messages go along. If the move fails, the reply goes on here, and the agent is told what else was stopped. On mobile, stop the reply first.
 - **The project** does not have to exist there. The other machine uses its project with the same repository, or clones it into the folder set in **Settings → Threads → Add project starts in**. A repository it cannot clone is sent from here. You pick a project only when several could be meant.
-- **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in.
+- **These files move**, up to 2 GB together: unpushed commits, uncommitted edits, new files, and ignored `.env`, `.env.*`, `.envrc` and `.dev.vars` files up to 1 MB each. The project's other repositories with such work go along, and so do worktrees the thread worked in. Pictures and files of earlier messages move too, the newest first, up to 100 MB.
 - **The session** of Claude and Codex moves too. Other agents continue with the most recent messages. Linked pull requests stay linked, and watched ones are watched there.
 - **These stay here**, and the agent is told: other ignored files, unpushed branches and stashes the thread does not use, subagent threads, side chats, and scheduled tasks. A scheduled task that sends to the thread turns off the next time it runs, so create it again there.
 
-A Git thread continues in a new worktree. If its branch is checked out there or has other commits, that branch is left alone and the worktree starts on the thread's commit without a branch. A thread that moves back continues in the folder it left, on its branch. If that folder changed in the meantime, it is left alone and the thread gets a new worktree. End a rebase or merge before you move.
+If the other machine goes away or the link to it ends while the thread lands there, the move waits. After about a minute you can also send a message here, and the thread goes on here instead. A copy that did land there is stopped and archived when that machine is back. If the link ended, archive that copy there yourself.
 
-A **No project** thread gets a new folder with its Git history, but without `node_modules` and Python environments. A project folder that is not a Git repository goes into the folder of the same name, with its repositories and up to 50 MB of other files. A file that was changed there stays, and the one from here goes into a `.moved-from-<machine>` folder. The home folder itself does not move, and `.ssh`, `.gnupg`, `.aws` and `.kube` folders always stay.
+A Git thread continues in a new worktree. If its worktree here was cleaned up, it is checked out again before the move. If its branch is checked out there or has other commits, that branch is left alone and the worktree starts on the thread's commit without a branch. A thread that moves back continues in the folder it left, on its branch. If that folder changed in the meantime, it is left alone and the thread gets a new worktree. End a rebase or merge before you move.
+
+Its work from other repositories and worktrees lands in worktrees of its own there. When the thread moves on, they let go of their branches. **Delete worktrees with deleted threads** in **Settings → Worktrees → Cleanup** also removes them, once everything in them arrived on the next machine or is on a remote.
+
+A **No project** thread gets a new folder with its Git history, but without `node_modules` and Python environments. One without a folder of its own here starts there with an empty one. A project folder that is not a Git repository goes into the folder of the same name, with its repositories and up to 50 MB of other files. A file that was changed there stays, and the one from here goes into a `.moved-from-<machine>` folder. The home folder itself does not move, and `.ssh`, `.gnupg`, `.aws` and `.kube` folders always stay.
 
 **Subagents.** The conversation brings their tasks and last reports. Unpushed work from a subagent's own checkout arrives as a branch named `t3code/moved/…`, with uncommitted changes in its last commit. If that branch is checked out there at another commit, the move is refused. Switch that worktree to another branch, then try again.
 
@@ -142,16 +154,24 @@ With less than full access the thread also arrives limited. It runs at most in t
 
 ### Keep threads on a main server
 
-Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files.
+Choose a linked machine with **Full access** as the main server: **Settings → Environments**, the link's menu, **Use as main server**. It keeps a copy of all threads of this machine, with the files of recent ones, including uncommitted changes and `.env` files. A thread whose agent or model is missing there continues with another one, as after a move.
 
-- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes. If it is back sooner, nothing moves.
+- **This machine shuts down:** running threads and their subagents continue on the main server after three minutes, and so do threads that only wait for a subagent. Results reach them there. If this machine is back sooner, nothing moves.
 - **It is just gone** (a crash, sleep, no network): open its threads on the main server, with **Open on …** in a thread or **Open its threads** in the main server's **Settings → Environments**. A thread continues there when you write in it.
-- **It is back:** threads that continued elsewhere are marked as moved. Nothing here is overwritten.
+- **It is back:** threads that continued elsewhere are marked as moved, and messages still queued in them do not run here again. Nothing here is overwritten: a thread whose last answers never reached the main server stays, and waits until you write in it.
+- **Files or a session over 2 GB** stay on this machine, and its link to the main server says so. The conversation is copied anyway.
+- **You revoke its access** on the main server: nothing is copied or continued any more. The copies stay and can be opened until you choose **Delete its copies** in the machine's row there.
 - **Windows:** closing the desktop app or shutting down counts as just gone.
 
 ## Manage or revoke access
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
+
+The page covers every environment at once. It lists each client once, with when it last connected to each environment, followed by the pairing links still open. Pick one environment at the top on web and desktop, or in the filter on mobile, to see only that one; on web and desktop this also shows what belongs to that computer, such as network access and its MCP address.
+
+The switches below, such as **Require approval** and the managed tunnel, change every environment shown that allows it. A switch is off and says "Mixed" while environments differ; turning it on turns it on everywhere. Most phones can turn a tunnel off but not on again, so the app asks first.
+
+Open a device to revoke it on every environment shown that lists it and that you can manage. **Sign out all other clients** signs out every client except this one, ends unused pairing links, and breaks the links other machines have to these environments. The app names any environment where a client may still have access, so you can try again there. Clients that only look alike stay separate sessions, because T3 Code can't tell whether they are the same device. If a device you revoke is also listed as a separate client, revoke that one too.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
 - **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).

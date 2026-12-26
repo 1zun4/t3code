@@ -7,16 +7,19 @@ import * as NodeZlib from "node:zlib";
 
 import {
   EnvironmentId,
-  OrchestrationV2ProviderThreadNativeMetadata,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  PullRequestWatchUntil,
   ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PullRequestWatchUntil,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -28,6 +31,8 @@ export const MAX_BYTES = 2 * 1024 ** 3;
 export const PART_BYTES = 16 * 1024 ** 2;
 
 export const ASIDE = ".moved-from-";
+export const FILES_GONE =
+  "The files sent with this move are no longer here. Move the thread again.";
 
 export const ENV_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 
@@ -125,6 +130,12 @@ export const Checkout = Schema.Struct({
   counterparts: Counterparts,
 });
 
+export const Arrived = Schema.Struct({
+  arrived: Schema.Record(Schema.String, Counterpart.fields.files),
+});
+
+const Agent = Schema.Struct({ driver: ProviderDriverKind, model: Schema.String });
+
 export const Manifest = Schema.Struct({
   packed: Packed,
   checkout: Checkout,
@@ -157,7 +168,12 @@ export const Manifest = Schema.Struct({
       family: Schema.Array(Schema.String),
     }),
   ),
-  from: Schema.Struct({ label: Schema.String, platform: Schema.String, cwd: Schema.String }),
+  from: Schema.Struct({
+    label: Schema.String,
+    platform: Schema.String,
+    cwd: Schema.String,
+    agent: Schema.optionalKey(Agent),
+  }),
   stayed: Schema.Array(Schema.String),
   stopped: Schema.Array(Schema.String),
   subagents: Schema.Array(Schema.String),
@@ -180,6 +196,15 @@ export const Manifest = Schema.Struct({
         }),
       ),
     }),
+  ),
+  attached: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        createdAt: Schema.DateTimeUtcFromString,
+        attachments: Schema.Array(ChatAttachment),
+        context: Schema.optionalKey(OrchestrationMessageContext),
+      }),
+    ),
   ),
 });
 

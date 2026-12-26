@@ -1,4 +1,5 @@
-import { RunId, type ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2LimitRecovery } from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,17 +24,35 @@ const Neighbour = Schema.Struct({
 
 export type Neighbour = typeof Neighbour.Type;
 
+const Sent = Schema.Struct({ tip: Schema.String, tree: Schema.String });
+
 const Folder = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   counterparts: Cargo.Counterparts,
+  sent: Schema.optionalKey(
+    Schema.Struct({ ...Sent.fields, files: Cargo.Counterpart.fields.files }),
+  ),
 });
+
+export type Folder = typeof Folder.Type;
 
 const Voyage = Schema.Struct({
   held: Schema.Array(RunId),
   interrupted: Schema.Array(RunId),
   stopped: Schema.Array(Schema.String),
   neighbours: Schema.Record(Schema.String, Neighbour),
+  before: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      watched: Schema.Array(Schema.String),
+      recovery: Schema.NullOr(OrchestrationV2LimitRecovery),
+    }),
+  ),
+  unconfirmed: Schema.optionalKey(Schema.Record(Schema.String, EnvironmentId)),
+  sent: Schema.optionalKey(Schema.Record(Schema.String, Sent)),
 });
+
+export type Voyage = typeof Voyage.Type;
 
 const Pages = Schema.Struct({
   folders: Schema.Record(Schema.String, Folder),
@@ -42,7 +61,9 @@ const Pages = Schema.Struct({
 const encodePages = Schema.encodeEffect(Schema.fromJsonString(Pages));
 const decodePages = Schema.decodeUnknownEffect(Schema.fromJsonString(Pages));
 
-const BLANK: typeof Voyage.Type = { held: [], interrupted: [], stopped: [], neighbours: {} };
+const BLANK: Voyage = { held: [], interrupted: [], stopped: [], neighbours: {} };
+const isBlank = (entry: Voyage) =>
+  Object.values(entry).every((part) => Object.keys(part).length === 0);
 
 type WriteError = PlatformError.PlatformError | Schema.SchemaError;
 
@@ -51,14 +72,11 @@ export class Logbook extends Context.Service<
   {
     readonly folders: Effect.Effect<typeof Pages.Type.folders>;
     readonly threads: Effect.Effect<typeof Pages.Type.threads>;
-    readonly thread: (threadId: ThreadId) => Effect.Effect<typeof Voyage.Type>;
-    readonly noteFolder: (
-      folder: string,
-      entry: typeof Folder.Type,
-    ) => Effect.Effect<void, WriteError>;
+    readonly thread: (threadId: ThreadId) => Effect.Effect<Voyage>;
+    readonly noteFolder: (folder: string, entry: Folder) => Effect.Effect<void, WriteError>;
     readonly noteThread: (
       threadId: ThreadId,
-      edit: (entry: typeof Voyage.Type) => typeof Voyage.Type | null,
+      edit: (entry: Voyage) => Voyage,
     ) => Effect.Effect<void, WriteError>;
   }
 >()("t3/peer/cargo/Logbook") {}
@@ -103,7 +121,10 @@ const make = Effect.gen(function* () {
       yield* change(({ folders, threads }) => {
         const { [threadId]: entry = BLANK, ...others } = threads;
         const edited = edit(entry);
-        return { folders, threads: edited === null ? others : { ...others, [threadId]: edited } };
+        return {
+          folders,
+          threads: isBlank(edited) ? others : { ...others, [threadId]: edited },
+        };
       });
     },
   );

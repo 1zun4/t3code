@@ -1,11 +1,10 @@
 import {
   AuthSessionId,
-  type EnvironmentId,
   IsoDateTime,
-  NonNegativeInt,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
@@ -46,14 +45,9 @@ const Entry = Schema.Struct({
   ...described,
   copy: Cargo.MoveId,
   session: Schema.NullOr(
-    Schema.Struct({
-      ...Wire.Session.fields,
-      files: Schema.Record(
-        Cargo.InnerPath,
-        Schema.Struct({ size: NonNegativeInt, sha256: Schema.String }),
-      ),
-    }),
+    Schema.Struct({ ...Wire.Session.fields, files: Wire.Kept.fields.session }),
   ),
+  sessionFiles: Schema.optionalKey(Wire.Kept.fields.session),
   problem: Schema.NullOr(Schema.String),
   landed: Schema.NullOr(
     Schema.Struct({
@@ -138,15 +132,15 @@ export class Shelf extends Context.Service<
       environmentId: EnvironmentId,
       sessionId: string,
     ) => Effect.Effect<boolean, ShelfError>;
-    readonly revokedAt: (sessionId: string) => Effect.Effect<DateTime.Utc | null>;
+    readonly isRevoked: (sessionId: string) => Effect.Effect<boolean>;
   }
 >()("t3/peer/kept/Shelf") {}
 
-export const keptOf = ({ order, stamp, folder, session }: Entry): Wire.Kept => ({
+export const keptOf = ({ order, stamp, folder, session, sessionFiles = {} }: Entry): Wire.Kept => ({
   threadId: order.source.threadId,
   stamp,
   folder: folder?.stamp ?? null,
-  session: session?.files ?? {},
+  session: session?.files ?? sessionFiles,
 });
 
 const make = Effect.gen(function* () {
@@ -399,13 +393,19 @@ const make = Effect.gen(function* () {
       if (stored === undefined) {
         return yield* new ShelfError({ detail: "The main server no longer has this folder." });
       }
+      const isEarlier =
+        arrived.isWhole && folder === null && storedFolder === null && known?.folder != null;
+      const { driver, instanceId } = arrived.order;
+      const isAway = arrived.isWhole && session === null && known !== null;
       const next: Entry = {
         ...arrived,
+        order: isEarlier ? { ...known.order, driver, instanceId } : arrived.order,
         copy,
         folder: arrived.isWhole
           ? (folder ?? (stored && { ...stored, takenAt: storedFolder?.takenAt ?? stored.takenAt }))
           : null,
         session,
+        ...(isAway ? { sessionFiles: keptOf(known).session } : {}),
         problem: null,
         landed: known?.landed ?? null,
       };
@@ -465,12 +465,12 @@ const make = Effect.gen(function* () {
       : null;
   }, Effect.provideContext(services));
 
-  const revokedAt: Shelf["Service"]["revokedAt"] = Effect.fn("Shelf.revokedAt")(
+  const isRevoked: Shelf["Service"]["isRevoked"] = Effect.fn("Shelf.isRevoked")(
     function* (sessionId) {
       const found = yield* sessions.getById({ sessionId: AuthSessionId.make(sessionId) });
-      return Option.isNone(found) ? yield* DateTime.now : found.value.revokedAt;
+      return Option.isNone(found) || found.value.revokedAt !== null;
     },
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => false),
   );
 
   const isOwn: Shelf["Service"]["isOwn"] = Effect.fn("Shelf.isOwn")(
@@ -499,7 +499,7 @@ const make = Effect.gen(function* () {
     remove,
     problem,
     isOwn,
-    revokedAt,
+    isRevoked,
   });
 });
 

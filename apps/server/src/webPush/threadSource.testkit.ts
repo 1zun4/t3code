@@ -1,11 +1,6 @@
-import {
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+import { ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -100,15 +95,16 @@ export const makeThreadSource = Effect.gen(function* () {
           if (threadId === undefined) return { threads: Array.from(threads.values()) };
           return { threads: thread === undefined ? [] : [thread] };
         }),
-      streamDomainEvents: Stream.fromEffectRepeat(
-        Effect.suspend(() => Deferred.succeed(observed, undefined)).pipe(
-          Effect.andThen(Queue.take(events)),
-          Effect.map(
-            (threadId) =>
-              ({ type: "thread.metadata-updated", threadId }) as OrchestrationV2DomainEvent,
+      streamReactorEvents: () =>
+        Stream.fromEffectRepeat(
+          Effect.suspend(() => Deferred.succeed(observed, undefined)).pipe(
+            Effect.andThen(Queue.take(events)),
+            Effect.map(
+              (threadId) =>
+                ({ type: "thread.metadata-updated", threadId }) as OrchestrationV2DomainEvent,
+            ),
           ),
         ),
-      ),
     },
     projects: {
       snapshot: Effect.succeed({ projects: [], updatedAt: DateTime.formatIso(second(0)) }),

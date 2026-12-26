@@ -1,4 +1,4 @@
-import { EventId, MessageId, type ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

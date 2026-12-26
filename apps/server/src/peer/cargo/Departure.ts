@@ -1,18 +1,19 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type EnvironmentId,
   isOrchestrationV2WorkActive,
-  type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Subagent,
-  type Project,
-  ProviderDriverKind,
-  repositoryGroupingKeyOf,
-  ThreadHandoffError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -42,18 +43,26 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import {
+  makeFindRemovedWorktree,
+  ThreadWorktreeRestore,
+} from "../../workspace/restoreMissingWorktree.ts";
+import { makeIsManagedWorktreePath } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
+import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Cargo from "./Cargo.ts";
 import { entries, git, gitLine, gitOutput, lines } from "./git.ts";
 import * as Leftovers from "./leftovers.ts";
 import * as Logbook from "./Logbook.ts";
+import { leave } from "./neighbours.ts";
 import { nestedRepositories, withoutNested } from "./nestedRepositories.ts";
 import * as Pause from "./pause.ts";
 import { movesDirectory } from "./Staging.ts";
 import * as Transcript from "./Transcript.ts";
+import * as Unconfirmed from "./unconfirmed.ts";
 import { branchOf, checkoutOf, repositoryOf, unfinishedIn } from "./workingTree.ts";
 
 type Order = typeof Cargo.Order.Type;
@@ -64,7 +73,7 @@ const tooLarge = (bytes: number) =>
   `The thread's files take ${(bytes / 1024 ** 3).toFixed(1)} GiB, over the ${Cargo.MAX_BYTES / 1024 ** 3} GiB a move carries. Push the branch or delete what is not needed, then move again.`;
 
 const NO_COMMIT = "0".repeat(40);
-const LOOSE_FILES_BYTES = 50 * 1024 * 1024;
+export const LOOSE_FILES_BYTES = 50 * 1024 * 1024;
 const ENV_FILE_BYTES = 1024 * 1024;
 const KEYS = [".ssh", ".gnupg", ".aws", ".kube"];
 const OCCUPIED = /running a turn|subagents are still working/;
@@ -82,6 +91,7 @@ const isHandoffGitError = Schema.is(
 const encodeOrder = Schema.encodeEffect(Schema.fromJsonString(Cargo.Order));
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Cargo.Manifest));
 const decodeAnswer = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Answer));
+const decodeArrived = Schema.decodeUnknownEffect(Schema.fromJsonString(Cargo.Arrived));
 const decodeReceived = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ received: Schema.Number })),
 );
@@ -91,6 +101,16 @@ const decodeRefusal = Schema.decodeUnknownOption(
 
 const Moving = Context.Reference<boolean>("t3/peer/cargo/Departure/Moving", {
   defaultValue: () => false,
+});
+
+export const Bundling = Context.Reference<{
+  readonly maxBytes: number;
+  readonly bundleArgs?: ReadonlyArray<string>;
+}>("t3/peer/cargo/Departure/Bundling", {
+  defaultValue: () => ({
+    maxBytes: Cargo.MAX_BYTES,
+    bundleArgs: ["-c", "core.bigFileThreshold=1m"],
+  }),
 });
 
 class DepartureError extends Schema.TaggedError<DepartureError>()("DepartureError", {
@@ -172,19 +192,33 @@ const probe = Effect.fn("Departure.probe")(function* (
   return response.status === 409 ? { reason: refusalOf(response) } : null;
 });
 
+const arrivedOf = Effect.fn("Departure.arrivedOf")(
+  function* (environmentId: EnvironmentId, move: string, source: Order["source"]) {
+    const response = yield* persistently(
+      call(environmentId, (url) => HttpClientRequest.get(`${url}/${move}`, { urlParams: source })),
+    );
+    return (yield* decodeArrived(response.text)).arrived;
+  },
+  Effect.orElseSucceed((): typeof Cargo.Arrived.Type.arrived => ({})),
+);
+
 const isOccupied = (error: ThreadHandoffError) => OCCUPIED.test(error.message);
 
-const isAwaited = Effect.fn("Departure.isAwaited")(function* ({
+const requireUnawaited = Effect.fn("Departure.requireUnawaited")(function* ({
   id,
   lineage,
 }: OrchestrationV2AppThread) {
   const { parentThreadId, relationshipToParent } = lineage;
-  if (parentThreadId === null || relationshipToParent !== "subagent") return false;
+  if (parentThreadId === null || relationshipToParent !== "subagent") return;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { subagents } = yield* threads.getThreadRecords(parentThreadId, ["subagents"], {
     subagentChildThreadIds: [id],
   });
-  return subagents.some(({ status }) => status !== "idle" && isOrchestrationV2WorkActive(status));
+  if (subagents.some(({ status }) => status !== "idle" && isOrchestrationV2WorkActive(status))) {
+    return yield* new DepartureError({
+      detail: "The thread that started this task still waits for it. Move that thread instead.",
+    });
+  }
 });
 
 const requireMovable = Effect.fn("Departure.requireMovable")(function* (cwd: string) {
@@ -208,59 +242,143 @@ const requireMovable = Effect.fn("Departure.requireMovable")(function* (cwd: str
   if (bytes > 4 * Cargo.MAX_BYTES) return yield* new DepartureError({ detail: tooLarge(bytes) });
 });
 
+const makeOutbox = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const directory = movesDirectory(config, yield* Path.Path);
+  yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+  return yield* fileSystem.makeTempDirectoryScoped({ directory, prefix: "out-" });
+});
+
+const rehearse = Effect.fn("Departure.rehearse")(
+  function* (cwd: string, pack: HandoffGit.HandoffGit["Service"]["pack"]) {
+    const random = yield* SecureRandom.SecureRandom;
+    const input = { cwd, handoffId: yield* random.uuidV4(), outDir: yield* makeOutbox };
+    const allowance = { ...(yield* Bundling), exclude: yield* withoutNested };
+    yield* pack(input).pipe(Effect.provideService(Allowance, allowance));
+  },
+  Effect.scoped,
+  Effect.catchTags({
+    HandoffTooLargeError: ({ bundleBytes }) =>
+      Effect.fail(new DepartureError({ detail: tooLarge(bundleBytes) })),
+    HandoffGitStepError: ({ detail }) =>
+      detail === undefined ? Effect.void : Effect.fail(new DepartureError({ detail })),
+  }),
+  Effect.catchIf(
+    (error) => error._tag !== "DepartureError",
+    () => Effect.void,
+  ),
+);
+
 export const layer = Layer.effect(
   ThreadHandoff.ThreadHandoff,
   Effect.gen(function* () {
     const stock = yield* ThreadHandoff.ThreadHandoff;
+    const checkouts = yield* HandoffGit.HandoffGit;
     const scope = yield* Scope.Scope;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const links = yield* PeerLinks.PeerLinks;
     const logbook = yield* Logbook.Logbook;
     const projects = yield* ProjectService.ProjectService;
-    const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+    const worktrees = yield* ThreadWorktreeRestore;
+    const removedFrom = yield* makeFindRemovedWorktree();
+    const isManaged = yield* makeIsManagedWorktreePath;
     const services = yield* Effect.context<
+      | Digest.Digest
       | FileSystem.FileSystem
       | HttpClient.HttpClient
       | Logbook.Logbook
+      | ManagedProjectFolders.ManagedProjectFolders
       | Path.Path
+      | PeerForwarding.PeerForwarding
       | PeerLinks.PeerLinks
+      | ProjectionStore.ProjectionStoreV2
+      | ProjectService.ProjectService
       | ProviderRegistry.ProviderRegistry
+      | RepositoryIdentityResolver.RepositoryIdentityResolver
       | SecureRandom.SecureRandom
+      | ServerConfig.ServerConfig
+      | ServerEnvironment.ServerEnvironment
       | ThreadManagement.ThreadManagementService
       | VcsProcess.VcsProcess
     >();
+    const locks = yield* KeyedLock.make<ThreadId>();
+    const starting = new Set<{ readonly threadId: ThreadId }>();
+    const giveBack = (threadId: ThreadId) =>
+      locks.withLock(
+        threadId,
+        Effect.suspend(() => {
+          const isStarting = [...starting].some((one) => one.threadId === threadId);
+          return Pause.giveBack(threadId, isStarting);
+        }),
+      );
     const threadOf = (threadId: ThreadId) =>
       threads.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread));
     const refuse = (message: string) =>
       Effect.fail(new ThreadHandoffError({ reason: "refused", message }));
 
+    const requireAllowed = Effect.fn("Departure.requireAllowed")(function* (
+      thread: OrchestrationV2AppThread,
+    ) {
+      const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
+      const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      if (cwd === undefined) return null;
+      const { order } = yield* orderFor(thread, null, cwd, checkouts.canPack).pipe(
+        Effect.catchTags({
+          HandoffNotARepositoryError: ({ message }) =>
+            Effect.fail(new DepartureError({ detail: message })),
+        }),
+      );
+      if (order.kind !== "repository") return null;
+      yield* requireMovable(cwd);
+      return cwd;
+    });
+
+    const reasonToStay = Effect.fn("Departure.reasonToStay")(
+      function* (thread: OrchestrationV2AppThread) {
+        yield* requireUnawaited(thread);
+        const removed = yield* removedFrom(thread);
+        const isRestored = Option.isSome(removed) && (yield* isManaged(removed.value));
+        if (!isRestored) yield* requireAllowed(thread);
+        return null;
+      },
+      Effect.catchTags({ DepartureError: ({ message }) => Effect.succeed(message) }),
+      Effect.timeout("3 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
+
     const options: ThreadHandoff.ThreadHandoff["Service"]["options"] = Effect.fn(
       "Departure.options",
     )(function* (threadId) {
       const probed = Effect.gen(function* () {
-        const { projectId, modelSelection } = yield* threadOf(threadId);
-        const project = Option.getOrUndefined(yield* projects.getById(projectId));
-        const answers = yield* Effect.forEach(
+        const thread = yield* threadOf(threadId);
+        const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
+        const answering = Effect.forEach(
           yield* links.names,
           ({ environmentId }) =>
-            probe(environmentId, modelSelection.instanceId).pipe(
+            probe(environmentId, thread.modelSelection.instanceId).pipe(
               Effect.timeout("3 seconds"),
               Effect.orElseSucceed(() => null),
               Effect.map((answer) => [environmentId, answer] as const),
             ),
           { concurrency: "unbounded" },
         );
-        return { title: project?.title, answers: new Map(answers) };
+        const [reason, answers] = yield* Effect.all([reasonToStay(thread), answering], {
+          concurrency: 2,
+        });
+        return { title: project?.title, reason, answers: new Map(answers) };
       }).pipe(
         Effect.provideContext(services),
         Effect.orElseSucceed(() => ({
           title: undefined,
+          reason: null,
           answers: new Map<EnvironmentId, null>(),
         })),
       );
-      const [offered, { title, answers }] = yield* Effect.all([stock.options(threadId), probed], {
-        concurrency: 2,
-      });
+      const [offered, { title, reason, answers }] = yield* Effect.all(
+        [stock.options(threadId), probed],
+        { concurrency: 2 },
+      );
       return {
         ...offered,
         options: offered.options.map((option) => {
@@ -269,25 +387,23 @@ export const layer = Layer.effect(
           const isUnclear =
             projectChoices.length > 0 &&
             projectChoices.filter((choice) => choice.title === title).length !== 1;
-          return answer === null || (answer.reason === null && isUnclear)
+          const refusal = answer?.reason ?? reason;
+          return answer === null || (refusal === null && isUnclear)
             ? option
-            : { environmentId, label, projectId: null, reason: answer.reason };
+            : { environmentId, label, projectId: null, reason: refusal };
         }),
       };
     });
 
     const requireStoppable = Effect.fn("Departure.requireStoppable")(
-      function* (thread: OrchestrationV2AppThread) {
-        if (yield* isAwaited(thread)) {
-          return yield* new DepartureError({
-            detail:
-              "The thread that started this task still waits for it. Move that thread instead.",
-          });
-        }
-        if (yield* folders.isScratchProject(thread.projectId)) return;
-        const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
-        const cwd = thread.worktreePath ?? project?.workspaceRoot;
-        if (cwd !== undefined) yield* requireMovable(cwd);
+      function* (thread: OrchestrationV2AppThread, isAsked: boolean) {
+        yield* requireUnawaited(thread);
+        yield* worktrees
+          .restore(thread)
+          .pipe(Effect.mapError(({ message }) => new DepartureError({ detail: message })));
+        const cwd = yield* requireAllowed(thread);
+        if (cwd === null || isAsked || !(yield* Pause.isBusy(thread.id))) return;
+        yield* rehearse(cwd, checkouts.pack);
       },
       Effect.catchIf(
         (error) => error._tag !== "DepartureError",
@@ -307,7 +423,9 @@ export const layer = Layer.effect(
         );
         if (answer === null) return yield* stock.start(input);
         if (answer.reason !== null) return yield* refuse(answer.reason);
-        yield* requireStoppable(thread).pipe(Effect.provideContext(services));
+        yield* requireStoppable(thread, input.turnItemId !== undefined).pipe(
+          Effect.provideContext(services),
+        );
         const stop = Pause.stop(threadId).pipe(
           Effect.provideContext(services),
           Effect.mapError(
@@ -319,7 +437,13 @@ export const layer = Layer.effect(
               }),
           ),
         );
-        return yield* stock.start({ ...input, projectId: Cargo.there(input.projectId) }).pipe(
+        const own = { threadId };
+        const begin = locks.withLock(
+          threadId,
+          Effect.sync(() => starting.add(own)),
+        );
+        return yield* begin.pipe(
+          Effect.andThen(stock.start({ ...input, projectId: Cargo.there(input.projectId) })),
           Effect.provideService(Moving, true),
           Effect.tapError((error) => (isOccupied(error) ? stop : Effect.void)),
           Effect.retry({
@@ -327,7 +451,8 @@ export const layer = Layer.effect(
             times: 60,
             schedule: Schedule.spaced("1 second"),
           }),
-          Effect.tapError(() => Pause.giveBack(threadId).pipe(Effect.provideContext(services))),
+          Effect.ensuring(Effect.sync(() => starting.delete(own))),
+          Effect.tapError(() => giveBack(threadId).pipe(Effect.provideContext(services))),
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         );
@@ -336,7 +461,7 @@ export const layer = Layer.effect(
 
     const start_: ThreadHandoff.ThreadHandoff["Service"]["start_"] = () =>
       forkParked(
-        threads.streamDomainEvents.pipe(
+        threads.streamReactorEvents("lifecycle").pipe(
           Stream.filter(
             (event) =>
               event.type === "thread.metadata-updated" &&
@@ -349,11 +474,20 @@ export const layer = Layer.effect(
               Effect.map(logbook.threads, (voyages) => Object.keys(voyages) as Array<ThreadId>),
             ),
           ),
-          Stream.runForEach(Pause.giveBack),
+          Stream.mapEffect(
+            (threadId) => Effect.andThen(leave(threadId, arrivedOf), giveBack(threadId)),
+            { concurrency: 8, unordered: true },
+          ),
+          Stream.runDrain,
           Effect.provideContext(services),
           Effect.ignoreCause({ log: true }),
         ),
-      ).pipe(Effect.andThen(stock.start_()));
+      ).pipe(
+        Effect.andThen(
+          forkParked(Unconfirmed.follow(giveBack).pipe(Effect.provideContext(services))),
+        ),
+        Effect.andThen(stock.start_()),
+      );
 
     return ThreadHandoff.ThreadHandoff.of({ ...stock, options, start, start_ });
   }),
@@ -549,15 +683,16 @@ export const orderFor = Effect.fn("Departure.orderFor")(function* (
   if (yield* folders.isScratchProject(thread.projectId)) {
     const folder = thread.worktreePath;
     if (
-      folder === null ||
-      path.dirname(path.resolve(folder)) !== path.resolve(project.workspaceRoot) ||
-      (yield* fileSystem.lstat(folder)).type !== "Directory"
+      folder !== null &&
+      (path.dirname(path.resolve(folder)) !== path.resolve(project.workspaceRoot) ||
+        (yield* fileSystem.lstat(folder)).type !== "Directory")
     ) {
       return yield* new DepartureError({
         detail: "This thread needs its own No project folder to move.",
       });
     }
-    const order: Order = { ...base, ...nowhere, kind: "scratch", name: path.basename(folder) };
+    const name = path.basename(folder ?? project.workspaceRoot);
+    const order: Order = { ...base, ...nowhere, kind: "scratch", name };
     return { order, project };
   }
 
@@ -587,16 +722,30 @@ export const orderFor = Effect.fn("Departure.orderFor")(function* (
   return { order, project };
 });
 
+const looseIn = Effect.fn("Departure.looseIn")(function* (root: string) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { threads: active, archivedThreads } = yield* threads.getShellSnapshot();
+  const owned = new Set([...active, ...archivedThreads].map(({ worktreePath }) => worktreePath));
+  const names = yield* fileSystem.readDirectory(root);
+  return names.filter((name) => !owned.has(path.join(root, name)));
+});
+
 export const describe = Effect.fn("Departure.describe")(function* (
   thread: OrchestrationV2AppThread,
   { order, project }: Effect.Success<ReturnType<typeof orderFor>>,
   input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
   canPack: HandoffGit.HandoffGit["Service"]["canPack"],
 ) {
-  if (order.kind === "scratch") return { order, stayed: [], seen: new Set<string>() };
+  if (order.kind === "scratch") {
+    const isShared = thread.worktreePath === null;
+    const stayed = isShared ? yield* looseIn(input.cwd) : [];
+    return { order, stayed, seen: new Set<string>(), isShared };
+  }
   if (order.kind === "repository") yield* requireMovable(input.cwd);
   const { repositories, ...around } = yield* surround(thread, project, input, order.kind, canPack);
-  return { order: { ...order, repositories }, ...around };
+  return { order: { ...order, repositories }, ...around, isShared: false };
 });
 
 const prepare = Effect.fn("Departure.prepare")(function* (
@@ -686,7 +835,7 @@ export const envFiles = Effect.fn("Departure.envFiles")(function* (
   );
 });
 
-const folderFiles = Effect.fn("Departure.folderFiles")(function* (
+export const folderFiles = Effect.fn("Departure.folderFiles")(function* (
   root: string,
   empty: string,
   kind: Order["kind"],
@@ -771,7 +920,7 @@ const folderFiles = Effect.fn("Departure.folderFiles")(function* (
 export const load = Effect.fn("Departure.load")(function* (
   stock: HandoffGit.HandoffGit["Service"],
   input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
-  { order, seen, stayed: around }: Effect.Success<ReturnType<typeof describe>>,
+  { isShared, order, seen, stayed: around }: Effect.Success<ReturnType<typeof describe>>,
   answer: Extract<Answer, { readonly state: "ready" }> | null,
   allowance: Context.Service.Shape<typeof Allowance>,
   staging: string,
@@ -858,11 +1007,19 @@ export const load = Effect.fn("Departure.load")(function* (
     packed = { branch: main.branch, tip, snapshot, lfs, extras };
   } else {
     const empty = path.join(staging, "empty.git");
-    const found = yield* folderFiles(input.cwd, empty, order.kind, stock.canPack, seen);
+    const found = isShared
+      ? { files: [], stayed: [] }
+      : yield* folderFiles(input.cwd, empty, order.kind, stock.canPack, seen);
     const room = order.kind === "scratch" ? Cargo.MAX_BYTES : LOOSE_FILES_BYTES;
     stayed.push(
       ...found.stayed,
-      ...(yield* Cargo.pack(archive, "folder", input.cwd, found.files, room)),
+      ...(yield* Cargo.pack(
+        archive,
+        "folder",
+        input.cwd,
+        found.files,
+        Math.min(room, allowance.maxBytes ?? room),
+      )),
     );
     const extras = (input.extras ?? []).map((extra) => ({
       ...extra,
@@ -974,8 +1131,8 @@ const waitingFor = Effect.fn("Departure.waitingFor")(function* (
   const unread =
     sessionFiles.length === 0
       ? []
-      : yield* Effect.filter(yield* Pause.interruptedMessages(threadId), ({ text }) =>
-          Effect.map(Transcript.holds(sessionFiles, text), (isHeld) => !isHeld),
+      : yield* Effect.filter(yield* Pause.interruptedMessages(threadId), (message) =>
+          Effect.map(Transcript.holds(sessionFiles, message), (isHeld) => !isHeld),
         );
   const held = yield* Pause.heldMessages(threadId);
   const messages = [
@@ -1012,21 +1169,54 @@ export const pullRequestsOf = (thread: OrchestrationV2AppThread): Manifest["pull
         ],
   );
 
+const attachedTo = Effect.fn("Departure.attachedTo")(function* (
+  threadId: ThreadId,
+  archive: string,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+    messageRoles: ["user"],
+    recentMessageLimit: 2_000,
+  });
+  const attached = messages.flatMap(({ attachments, context, createdAt }) =>
+    attachments.length === 0
+      ? []
+      : [{ createdAt, attachments, ...(context === undefined ? {} : { context }) }],
+  );
+  const newestFirst = attached
+    .toReversed()
+    .flatMap(({ attachments }) => attachments.flatMap((one) => attachmentRelativePath(one) ?? []));
+  const packed = yield* Effect.option(fileSystem.stat(archive));
+  const taken = Option.isSome(packed) ? Number(packed.value.size) : 0;
+  const room = Math.min(100 * 1024 ** 2, (Cargo.MAX_BYTES - taken) / 2);
+  const left = yield* Cargo.pack(archive, "attachments", attachmentsDir, newestFirst, room);
+  const files = left.length === 1 ? "1 file" : `${left.length} files`;
+  return { attached, stayed: left.length === 0 ? [] : [`${files} attached to older messages`] };
+});
+
 const carry = Effect.fn("Departure.carry")(function* (
   stock: HandoffGit.HandoffGit["Service"],
   input: Parameters<HandoffGit.HandoffGit["Service"]["pack"]>[0],
   moving: NonNullable<Effect.Success<ReturnType<typeof departing>>>,
   allowance: Context.Service.Shape<typeof Allowance>,
 ) {
-  const config = yield* ServerConfig.ServerConfig;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const logbook = yield* Logbook.Logbook;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { thread, handoff, providerThreads } = moving;
-  yield* Pause.goQuiet(thread.id);
+  const { handoff, providerThreads } = moving;
+  const isSent = handoff.confirmingImport === true;
+  const thread = yield* Pause.withWatches(moving.thread);
   const chosen = Cargo.chosenProject(handoff.projectId);
   const ordered = yield* orderFor(thread, chosen, input.cwd, stock.canPack);
+  if (!isSent) {
+    if (ordered.order.kind === "repository" && (yield* Pause.isBusy(thread.id))) {
+      yield* rehearse(input.cwd, stock.pack);
+    }
+    yield* Pause.goQuiet(thread.id);
+  }
   const described = yield* describe(thread, ordered, input, stock.canPack);
   const answer = yield* prepare(handoff.environmentId, input.handoffId, described.order);
   const bundlePath = path.join(input.outDir, "placeholder.bundle");
@@ -1034,15 +1224,13 @@ const carry = Effect.fn("Departure.carry")(function* (
   const placeholder = { bundlePath, bundleBytes: 1024, baseRemoteUrl: null };
   if (answer.state === "sealed") return { ...answer.packed, ...placeholder };
   if (answer.state === "failed") return yield* new DepartureError({ detail: answer.message });
-  if (answer.state !== "ready" || handoff.confirmingImport === true) {
+  if (answer.state !== "ready" || isSent) {
     return yield* new DepartureError({
       detail: "The files sent with this move are no longer on the other machine.",
     });
   }
 
-  const directory = movesDirectory(config, path);
-  yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
-  const staging = yield* fileSystem.makeTempDirectoryScoped({ directory, prefix: "out-" });
+  const staging = yield* makeOutbox;
   const { archive, main, packed, siblings, stayed } = yield* load(
     stock,
     input,
@@ -1073,15 +1261,22 @@ const carry = Effect.fn("Departure.carry")(function* (
     }
   }
 
+  const { attached, stayed: older } = yield* attachedTo(thread.id, archive);
   const { label, platform } = yield* environment.getDescriptor;
   const manifest = yield* encodeManifest({
+    attached,
     packed,
     checkout: main,
     siblings,
     session,
     title: thread.title,
-    from: { label, platform: platform.os, cwd: input.cwd },
-    stayed: [...stayed, ...(yield* leftBehind(thread.id))],
+    from: {
+      label,
+      platform: platform.os,
+      cwd: input.cwd,
+      agent: { driver: described.order.driver, model: thread.modelSelection.model },
+    },
+    stayed: [...stayed, ...older, ...(yield* leftBehind(thread.id))],
     stopped: (yield* logbook.thread(thread.id)).stopped,
     subagents: yield* subagentsOf(thread.id, packed.extras),
     waiting: yield* waitingFor(thread.id, archive, sessionFiles),
@@ -1090,6 +1285,13 @@ const carry = Effect.fn("Departure.carry")(function* (
   yield* fileSystem.writeFileString(path.join(staging, "manifest.json"), manifest);
   yield* Cargo.pack(archive, "bundle", staging, ["manifest.json"]);
   yield* send(handoff.environmentId, input.handoffId, archive);
+  const sent = yield* Effect.forEach(siblings, ({ path: folder, snapshot, tip }) =>
+    Effect.map(
+      gitLine(folder, ["rev-parse", `${snapshot}^{tree}`]),
+      (tree) => [folder, { tip, tree }] as const,
+    ),
+  );
+  yield* logbook.noteThread(thread.id, (entry) => ({ ...entry, sent: Object.fromEntries(sent) }));
   return { ...packed, ...placeholder };
 }, Effect.scoped);
 
@@ -1115,6 +1317,7 @@ export const packing = Effect.gen(function* () {
     | VcsProcess.VcsProcess
   >();
   const exclude = yield* withoutNested;
+  const bundling = yield* Bundling;
 
   const canPack: HandoffGit.HandoffGit["Service"]["canPack"] = (cwd) =>
     Effect.flatMap(Moving, (moving) => (moving ? Effect.succeed(true) : stock.canPack(cwd)));
@@ -1124,10 +1327,9 @@ export const packing = Effect.gen(function* () {
       const moving = yield* departing(input.handoffId);
       if (moving === null) return yield* stock.pack(input);
       return yield* carry(stock, input, moving, {
+        ...bundling,
         exclude,
-        maxBytes: Cargo.MAX_BYTES,
         timeoutMs: 30 * 60 * 1000,
-        bundleArgs: ["-c", "core.bigFileThreshold=1m"],
       });
     },
     Effect.provideContext(services),

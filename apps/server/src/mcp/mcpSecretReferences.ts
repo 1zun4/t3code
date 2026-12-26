@@ -1,10 +1,11 @@
-import type { ResolvedMcpServer, SecretReference, ServerSettings } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { mapTransportVariables, variablesOf } from "../mcpServerSecrets.ts";
-import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { gatewayCandidate, gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 
 const referenceKey = ({ provider, reference }: SecretReference) => `${provider}\u0000${reference}`;
@@ -55,7 +56,7 @@ export const routeStillAllowed = Effect.fn("mcpSecretReferences.routeStillAllowe
   resolver: Option.Option<SecretResolver.SecretResolver["Service"]>,
   settings: ServerSettings,
   thread: Parameters<typeof gatewayStillAllows>[1],
-  upstream: McpGatewayUpstream,
+  upstream: Parameters<typeof gatewayStillAllows>[2],
 ) {
   if (!gatewayStillAllows(settings, thread, upstream)) return false;
   const configured = gatewayCandidate(settings, thread, upstream.name);

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { idle, layerTestHost, noteOn, send, threadId } from "../cargo/Cargo.testkit.ts";
+import { idle, layerTestHost, model, noteOn, send, threadId } from "../cargo/Cargo.testkit.ts";
 import {
   copiedMachine,
   copiedTo,
@@ -54,7 +54,9 @@ it.live("what was said last arrives although the machine did not hear of its las
       "then fix the logout",
       "and tell me when",
     ]);
-    expect(yield* noteOn(box)).not.toContain("more was said after that");
+    const note = yield* noteOn(box);
+    expect(note).not.toContain("more was said after that");
+    expect(note).toMatch(/session was saved \([^)]+\):\n\nUser: LAPTOP_QUESTION/);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -70,6 +72,20 @@ it.live("a woken thread is given the request it was working on", () =>
     const note = yield* noteOn(box);
     expect(note).toMatch(/session was saved \([^)]+\):\n\nUser: LAPTOP_QUESTION/);
     expect(note).toContain("The user had already queued this:\n\nthen fix the logout");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a woken thread is told which model it goes on with", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({
+      box: { agents: (codex) => [{ ...codex, models: [model("gpt-7")] }] },
+    });
+    yield* laptop.stop;
+    const { runs } = yield* idle(box, yield* landedOn(box, laptop));
+    expect(runs.map((run) => run.modelSelection.model)).toEqual(["gpt-7"]);
+    expect(yield* noteOn(box)).toContain(
+      "Box does not offer gpt-5.4, so this thread goes on with gpt-7.",
+    );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

@@ -1,4 +1,5 @@
-import { SecretProviderId, SecretProviderKind, type SecretReference } from "@t3tools/contracts";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";

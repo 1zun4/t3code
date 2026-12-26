@@ -19,11 +19,13 @@ export const throwawayOf = Effect.fn("throwaway.throwawayOf")(function* (
   const write = (name: string, text: string) =>
     fileSystem.writeFileString(path.join(gitDir, name), text);
 
-  const settings = yield* fileSystem.readFileString(path.join(gitDir, "config"));
+  const settings = (yield* fileSystem.readFileString(path.join(gitDir, "config")))
+    .replace("bare = true", "bare = false")
+    .replace(/^\s*filemode = .*\n/m, "");
   const included = [path.join(common, "config"), path.join(own, "config.worktree")]
     .map((file) => `[include]\n\tpath = ${JSON.stringify(file)}\n`)
     .join("");
-  yield* write("config", `${included}${settings.replace("bare = true", "bare = false")}`);
+  yield* write("config", `${included}${settings}`);
 
   const branch = yield* gitLine(topLevel, ["symbolic-ref", "--quiet", "HEAD"]).pipe(
     Effect.orElseSucceed(() => null),

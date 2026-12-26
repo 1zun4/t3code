@@ -1,3 +1,6 @@
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -130,21 +133,76 @@ export const place = Effect.fn("Transcript.place")(function* (
   return arrivals > 0 ? { kept } : null;
 });
 
-const asWritten = (text: string) => JSON.stringify(text.trim().slice(0, 400)).slice(1, -1);
+const Said = Schema.optionalKey(
+  Schema.Union([
+    Schema.String,
+    Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String) })),
+  ]),
+);
+const User = Schema.optionalKey(Schema.Literal("user"));
+
+const decodeEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      timestamp: Schema.DateTimeUtcFromString,
+      message: Schema.optionalKey(Schema.Struct({ role: User, content: Said })),
+      attachment: Schema.optionalKey(Schema.Struct({ prompt: Said })),
+      payload: Schema.optionalKey(
+        Schema.Struct({
+          type: Schema.Literals(["message", "user_message", "thread_goal_updated"]),
+          role: User,
+          content: Said,
+          message: Said,
+          goal: Schema.optionalKey(Schema.Struct({ objective: Said })),
+        }),
+      ),
+    }),
+  ),
+);
+
+const wordsIn = (text: string) => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+const plain = (text: string) => wordsIn(text).join("") || text;
+
+const saidIn = (line: string) =>
+  Option.map(decodeEntry(line), ({ attachment, message, payload, timestamp }) => ({
+    timestamp,
+    texts: [
+      message?.content,
+      attachment?.prompt,
+      payload?.content,
+      payload?.message,
+      payload?.goal?.objective,
+    ].flatMap((said = []) =>
+      typeof said === "string" ? [said] : said.flatMap(({ text = [] }) => text),
+    ),
+  }));
 
 export const holds = Effect.fn("Transcript.holds")(function* (
   files: ReadonlyArray<string>,
-  text: string,
+  message: Pick<OrchestrationV2ConversationMessage, "context" | "createdAt" | "text">,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const written = asWritten(text);
-  for (const file of files) {
-    const found = yield* fileSystem.stream(file).pipe(
-      Stream.decodeText,
-      Stream.splitLines,
-      Stream.filter((line) => line.includes(written)),
-      Stream.runHead,
+  const records = message.context?.records ?? [];
+  const sent = projectComposerContextForProvider({ text: message.text, records })
+    .trim()
+    .slice(0, 400);
+  const request = sent.replace(/^[/$]\S+\s*/, "") || sent;
+  const longest = wordsIn(request).reduce(
+    (one, other) => (other.length > one.length ? other : one),
+    "",
+  );
+  const isHeldIn = (line: string) =>
+    line.includes(longest) &&
+    Option.exists(
+      saidIn(line),
+      ({ texts, timestamp }) =>
+        DateTime.isGreaterThanOrEqualTo(timestamp, message.createdAt) &&
+        texts.some((text) => plain(text).includes(plain(request))),
     );
+  for (const file of files) {
+    const found = yield* fileSystem
+      .stream(file)
+      .pipe(Stream.decodeText, Stream.splitLines, Stream.filter(isHeldIn), Stream.runHead);
     if (Option.isSome(found)) return true;
   }
   return false;

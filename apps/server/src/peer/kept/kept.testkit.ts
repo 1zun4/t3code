@@ -1,7 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a plain relay in front of a real server.
 import * as NodeHttp from "node:http";
 
-import { CommandId, EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,6 +24,7 @@ import type * as Scope from "effect/Scope";
 import {
   asked,
   heldTurns,
+  idle,
   running,
   type Machine,
   makeMachine,
@@ -39,17 +51,47 @@ export const eventually = <A, E, R, B extends A>(
     Effect.orDie,
   );
 
-export const minutesAhead = (minutes: number) =>
+export const agentThat =
+  ({
+    isShared,
+    onStop,
+  }: {
+    readonly isShared: boolean;
+    readonly onStop: () => void;
+  }): NonNullable<Options["wrapAdapter"]> =>
+  (adapter) => {
+    const adapted = (capabilities: OrchestrationV2ProviderCapabilities) => ({
+      ...capabilities,
+      sessions: { ...capabilities.sessions, supportsMultipleProviderThreadsPerSession: isShared },
+    });
+    return {
+      ...adapter,
+      getCapabilities: () => Effect.map(adapter.getCapabilities(), adapted),
+      openSession: (input) =>
+        Effect.map(adapter.openSession(input), (runtime) => ({
+          ...runtime,
+          providerSession: {
+            ...runtime.providerSession,
+            capabilities: adapted(runtime.providerSession.capabilities),
+          },
+          interruptTurn: (turn) => Effect.andThen(Effect.sync(onStop), runtime.interruptTurn(turn)),
+        })),
+    };
+  };
+
+export const aheadBy = (minutes: () => number) =>
   Effect.provideServiceEffect(
     Clock.Clock,
     Effect.map(Clock.Clock, (clock) => {
-      const ahead = minutes * 60_000;
+      const ahead = () => minutes() * 60_000;
       return Object.assign(Object.create(clock) as Clock.Clock, {
-        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead,
-        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead),
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + ahead(),
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + ahead()),
       });
     }),
   );
+
+export const minutesAhead = (minutes: number) => aheadBy(() => minutes);
 
 export const keptOn = (box: Machine, laptop: Machine, id = threadId) =>
   Effect.flatMap(box.shelf, (shelf) =>
@@ -67,7 +109,7 @@ export const copiedTo = (
     (entry): entry is Shelf.Entry => entry !== undefined && isThere(entry),
   );
 
-const settled = Effect.fnUntraced(function* (laptop: Machine, box: Machine, id = threadId) {
+export const settled = Effect.fnUntraced(function* (laptop: Machine, box: Machine, id = threadId) {
   const { thread } = yield* laptop.orchestrator.getThreadProjection(id);
   const stamp = DateTime.formatIso(thread.updatedAt);
   return yield* copiedTo(box, laptop, (entry) => entry.stamp >= stamp, id);
@@ -127,12 +169,16 @@ export const makeRunning = Effect.fnUntraced(function* (
   return pair;
 });
 
-export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: string) {
-  const { runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+export const delegate = Effect.fnUntraced(function* (
+  laptop: Machine,
+  title: string,
+  parent = threadId,
+) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(parent);
   yield* laptop.orchestrator.dispatch({
     type: "delegated_task.request",
-    commandId: CommandId.make("command:delegate"),
-    parentThreadId: threadId,
+    commandId: CommandId.make(`command:delegate:${title}`),
+    parentThreadId: parent,
     parentRunId: runs[0]!.id,
     parentNodeId: runs[0]!.rootNodeId!,
     title,
@@ -143,8 +189,118 @@ export const delegate = Effect.fnUntraced(function* (laptop: Machine, title: str
     createdBy: "agent",
     creationSource: "mcp",
   });
-  const { subagents } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const { subagents } = yield* laptop.orchestrator.getThreadProjection(parent);
   return subagents[0]!.childThreadId!;
+});
+
+export const delegateTo = Effect.fnUntraced(function* (
+  laptop: Machine,
+  { environmentId, label }: Pick<Machine, "environmentId" | "label">,
+  child: ThreadId,
+  title: string,
+  parent = threadId,
+) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(parent);
+  const { id, rootNodeId } = runs.at(-1)!;
+  yield* laptop.orchestrator.dispatch({
+    type: "delegated_task.remote.request",
+    commandId: CommandId.make(`command:delegate:${child}`),
+    parentThreadId: parent,
+    parentRunId: id,
+    parentNodeId: rootNodeId!,
+    title,
+    task: title,
+    driver: ProviderDriverKind.make("remote"),
+    modelSelection,
+    remoteChild: { environmentId, threadId: child, label, title },
+    completionWake: "always",
+  });
+});
+
+export const turnEnded = Effect.fnUntraced(function* (laptop: Machine, id = threadId) {
+  const { runs } = yield* laptop.orchestrator.getThreadProjection(id);
+  const run = runs.at(-1)!;
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:ended:${run.id}`),
+        type: "run.updated",
+        threadId: id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", completedAt: now },
+      },
+    ],
+  });
+});
+
+export const listed = Effect.fnUntraced(function* (
+  laptop: Machine,
+  pendingBackgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+) {
+  const { providerThreads } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const own = providerThreads[0]!;
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:listed:${DateTime.formatIso(now)}`),
+        type: "provider-thread.updated",
+        threadId,
+        driver: own.driver,
+        providerInstanceId: own.providerInstanceId,
+        occurredAt: now,
+        payload: { ...own, pendingBackgroundTasks, updatedAt: now },
+      },
+    ],
+  });
+});
+
+export const woken = Effect.fnUntraced(function* (laptop: Machine, text: string) {
+  yield* laptop.orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "agent",
+    creationSource: "provider",
+    commandId: CommandId.make(`command:woken:${text}`),
+    threadId,
+    messageId: MessageId.make(`message:woken:${text}`),
+    text,
+    attachments: [],
+    notification: {
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: text,
+    },
+    dispatchMode: { type: "queue_after_active" },
+  });
+  return yield* idle(laptop, threadId);
+});
+
+export const answered = Effect.fnUntraced(function* (laptop: Machine, text: string) {
+  const { messages, runs } = yield* laptop.orchestrator.getThreadProjection(threadId);
+  const now = yield* DateTime.now;
+  yield* laptop.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:${text}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...messages.at(-1)!,
+          id: MessageId.make(`message:${text}`),
+          runId: runs.at(-1)!.id,
+          createdBy: "agent",
+          role: "assistant",
+          text,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
 });
 
 export const recordOf = Effect.fnUntraced(function* (box: Machine, laptop: Machine, id = threadId) {

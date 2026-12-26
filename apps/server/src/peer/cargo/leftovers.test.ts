@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -109,6 +109,30 @@ it.live("what a repository has besides the thread's branch is named", () =>
     expect(yield* read(env)).toBe("SECRET=1\n");
     expect((yield* fileSystem.lstat(env)).type).toBe("File");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a folder that is not committed yet brings its env file and names what else is ignored",
+  () =>
+    Effect.gen(function* () {
+      const { path, repo, laptop, box } = yield* makeShop;
+      yield* write(path.join(repo, ".git", "info", "exclude"), "*.db\nnode_modules/\n");
+      yield* write(path.join(repo, "admin", "main.ts"), "export {};\n");
+      yield* write(path.join(repo, "admin", ".env"), "TOKEN=1\n");
+      yield* write(path.join(repo, "admin", "local.db"), "rows\n");
+      yield* write(path.join(repo, "admin", "node_modules", "left", "index.js"), "\n");
+      yield* write(path.join(repo, ".venv", ".gitignore"), "*\n");
+      yield* write(path.join(repo, ".venv", "bin", "python"), "\n");
+      yield* write(path.join(repo, "deploy", ".env"), "KEY=1\n");
+      yield* asked(laptop, "project:shop");
+
+      const { there } = yield* move(laptop, box);
+      const landed = there.thread.worktreePath ?? "";
+      expect(yield* read(path.join(landed, "admin", "main.ts"))).toBe("export {};\n");
+      expect(yield* read(path.join(landed, "admin", ".env"))).toBe("TOKEN=1\n");
+      expect(yield* read(path.join(landed, "deploy", ".env"))).toBe("KEY=1\n");
+      expect(yield* noteOn(box)).toContain("Stayed on Laptop: ignored files: admin/local.db.");
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
 it.live("every tracked folder either moves or is named with its reason", () =>

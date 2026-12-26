@@ -2,12 +2,9 @@ import {
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  defaultInstanceIdForDriver,
-  isProviderAvailable,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -20,7 +17,7 @@ import {
   windowLimitsModel,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 
 import { providerClients } from "../../settings/providerDriverMeta";
 
@@ -180,7 +177,7 @@ export function usageWindows(account: LimitAccount, now: number) {
       window?.providerIds === undefined
     );
   });
-  const quotas = groupBy(general.length > 0 ? general : all, (window) =>
+  const quotas = Arr.groupBy(general.length > 0 ? general : all, (window) =>
     quotaOf(account.driver, window),
   );
   return {

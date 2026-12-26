@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { type AuthSessionId, CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AuthSessionId, CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -20,6 +20,7 @@ import {
   until,
 } from "../cargo/Cargo.testkit.ts";
 import {
+  copiedMachine,
   copiedTo,
   eventually,
   keptOn,
@@ -98,6 +99,35 @@ it.live("whoever writes in it goes on with its session, its note and what was sa
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("an opened copy watches its pull request only once somebody writes in it", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeCopied();
+    const pull = { host: "github.com", repository: "acme/shop", number: 7 };
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.pull-request.watch",
+      commandId: CommandId.make("command:watch"),
+      threadId,
+      ...pull,
+      watching: true,
+      until: "merged",
+      link: { url: "https://github.com/acme/shop/pull/7", source: "agent" },
+    });
+    yield* send(laptop, "I opened a pull request");
+    yield* idle(laptop, threadId);
+    yield* copiedTo(box, laptop, ({ pullRequests }) => pullRequests.length > 0);
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const { threadId: there } = yield* waking.open(laptop.environmentId, threadId);
+    const { thread } = yield* box.orchestrator.getThreadProjection(there);
+    expect(thread.pullRequests).toMatchObject([pull]);
+    expect(thread.pullRequests?.[0]?.watch).toBeUndefined();
+    yield* send(box, "please go on", false, there);
+    const isWatching = (found: { readonly thread: typeof thread }) =>
+      found.thread.pullRequests?.[0]?.watch?.until === "merged";
+    yield* until(box, there, isWatching);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a thread of a provider that is not signed in there can still be read", () =>
   Effect.gen(function* () {
     const { box, there } = yield* opened({ box: { signedIn: false } });
@@ -105,7 +135,7 @@ it.live("a thread of a provider that is not signed in there can still be read", 
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("no copy opens while its machine answers or after its link was revoked", () =>
+it.live("no copy opens or goes while its machine answers", () =>
   Effect.gen(function* () {
     const { laptop, box } = yield* makeCopied({
       box: { pauses: { beforeWaking: "1 second", untilAway: "1 minute" } },
@@ -113,13 +143,13 @@ it.live("no copy opens while its machine answers or after its link was revoked",
     const waking = yield* box.waking;
     const refused = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
     expect(refused.message).toMatch(/^Laptop may still be running\./);
-    const machine = yield* Effect.flatMap(box.shelf, (shelf) =>
-      shelf.machine(laptop.environmentId),
-    );
-    yield* box.auth.revokeSession((machine?.sessionId ?? "") as AuthSessionId);
-    const revoked = yield* Effect.flip(waking.open(laptop.environmentId, threadId));
-    expect(revoked.message).toBe("The link from Laptop was revoked.");
-    expect(yield* waking.machines).toEqual([]);
+    const undeleted = yield* Effect.flip(waking.remove(laptop.environmentId));
+    expect(undeleted.message).toMatch(/^Laptop still copies its threads here\./);
+    expect(yield* waking.machines).toMatchObject([
+      { away: false, canDelete: false, problem: null },
+    ]);
+    const { sessionId } = yield* copiedMachine(box, laptop);
+    yield* box.auth.revokeSession(AuthSessionId.make(sessionId));
     const status = yield* eventually(
       laptop.copying,
       (found): found is NonNullable<typeof found> => found !== null && found.problem !== null,

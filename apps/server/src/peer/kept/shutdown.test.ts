@@ -7,6 +7,7 @@ import {
   keptIn,
   layerHomes,
   makeGone,
+  rowsIn,
   seen,
   serve,
   startThread,
@@ -26,13 +27,18 @@ it.live("a machine that shuts down goes on on its main server and is told so whe
 
     yield* serve(main, mainPort, true);
     expect(
-      yield* agentLog(main, ["woke solo", "woke child", "woke parent"]).pipe(
+      yield* agentLog(main, ["woke solo", "woke child", "woke parent", "answered parent"]).pipe(
         Effect.timeout("20 seconds"),
       ),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     const parent = yield* fileSystem.readFileString(`${main.t3Home}/agent/parent.txt`);
     expect(parent).toContain("This thread moved from laptop (linux) to main (linux).");
     expect(parent).toMatch(/Your task "WORK child" goes on here as \[/);
+    const [task] = yield* rowsIn(
+      main,
+      "SELECT status, json_extract(payload_json, '$.result') AS result FROM orchestration_v2_projection_subagents",
+    );
+    expect(task).toEqual({ status: "completed", result: "went on as child" });
 
     yield* serve(away, port);
     yield* seen(

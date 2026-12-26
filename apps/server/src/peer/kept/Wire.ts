@@ -1,15 +1,14 @@
 import {
   EnvironmentId,
   IsoDateTime,
-  ModelSelection,
   NonNegativeInt,
-  OrchestratorMcpImportedMessage,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadGroup,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpImportedMessage } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 
 import * as Cargo from "../cargo/Cargo.ts";

@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { KeptThread, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { KeptThread } from "@t3tools/contracts/keptThread";
 import { useGT } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
 

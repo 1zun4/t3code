@@ -181,7 +181,7 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      if (handoff.held) {
+      if (handoff.held && !handoff.confirmingImport) {
         return {
           id,
           variant: "info",
@@ -190,7 +190,15 @@ export function useThreadHandoffBannerItem(
           description: gt`${{ machine }} may have continued this thread after this machine shut down. This clears up when ${{ machine }} answers; send a message to continue here instead.`,
         };
       }
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        ...(handoff.held === true
+          ? { description: gt`Sending a message keeps it here instead.` }
+          : {}),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

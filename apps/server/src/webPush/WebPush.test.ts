@@ -5,14 +5,9 @@ import * as NodeTls from "node:tls";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
-  ThreadId,
-  WebPushError,
-  WebPushMessage,
-  WebPushSubscription,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { WebPushError, WebPushMessage, WebPushSubscription } from "@t3tools/contracts/webPush";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Aead from "effect/crypto/Aead";
 import * as Kdf from "effect/crypto/Kdf";

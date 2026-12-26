@@ -4,25 +4,26 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
-  type AuthMcpClientAccess,
   CommandId,
-  EnvironmentHttpApi,
   type EnvironmentId,
   EventId,
-  type ManagedPolicySummary,
   MessageId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadProjection,
-  type Project,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { vi } from "@effect/vitest";
+import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -77,10 +78,12 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { layerThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as HandoffGit from "../handoff/HandoffGit.ts";
 import * as HandoffImport from "../handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
 import * as PeerHttp from "../http.ts";
+import * as Contents from "../kept/contents.ts";
 import * as Copying from "../kept/Copying.ts";
 import * as KeptHttp from "../kept/http.ts";
 import * as Kept from "../kept/layer.ts";
@@ -94,9 +97,12 @@ import {
   layerEnvironmentAuth,
   layerLinkingEnvironment,
 } from "../PeerLinks.testkit.ts";
+import { Bundling } from "./Departure.ts";
 import { CloneSilence } from "./Destination.ts";
 import * as Cargo from "./layer.ts";
+import { Neighbours } from "./neighbours.ts";
 import * as Staging from "./Staging.ts";
+import { ConfirmEvery } from "./unconfirmed.ts";
 
 class MachineApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
@@ -260,6 +266,50 @@ const layerProviders = (
     ),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
+type Agents = (own: ServerProvider) => ReadonlyArray<ServerProvider>;
+
+export const agent = (
+  own: ServerProvider,
+  driver: string,
+  models: ServerProvider["models"] = [],
+): ServerProvider => ({
+  ...own,
+  instanceId: ProviderInstanceId.make(`own-${driver}`),
+  driver: ProviderDriverKind.make(driver),
+  continuation: { groupKey: `${driver}:instance` },
+  models,
+});
+
+export const model = (
+  slug: string,
+  optionDescriptors: NonNullable<
+    ServerProvider["models"][number]["capabilities"]
+  >["optionDescriptors"] = [],
+): ServerProvider["models"][number] => ({
+  slug,
+  name: slug,
+  isCustom: false,
+  capabilities: { optionDescriptors },
+});
+
+const layerAgents = (agents: Agents = (own) => [own]) =>
+  Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (registry) => {
+      const all = Effect.map((own: ReadonlyArray<ServerProvider>) => own.flatMap(agents));
+      const known = all(registry.getProviders);
+      return ProviderRegistry.ProviderRegistry.of({
+        ...registry,
+        getProviders: known,
+        refresh: (driver) =>
+          Effect.flatMap(known, (present) =>
+            present.some((one) => one.driver === driver) ? all(registry.refresh(driver)) : known,
+          ),
+        refreshInstance: () => all(registry.refresh()),
+      });
+    }),
+  );
+
 const layerOrchestration = (
   name: string,
   workspace: string,
@@ -267,6 +317,7 @@ const layerOrchestration = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn: Effect.Effect<void> | undefined,
   settings: Parameters<typeof ServerSettings.layerTest>[0],
+  { wrapAdapter = (adapter) => adapter, wrapProjectionStore }: Seams,
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -285,13 +336,18 @@ const layerOrchestration = (
       },
     },
     ProviderAdapterRegistry.layerSingle(
-      makeCapturingCodexAdapter(captured, {
-        response: `${name} replied.`,
-        modelSelection,
-        ...(holdTurn === undefined ? {} : { holdTurn }),
-      }),
+      wrapAdapter(
+        makeCapturingCodexAdapter(captured, {
+          response: `${name} replied.`,
+          modelSelection,
+          ...(holdTurn === undefined ? {} : { holdTurn }),
+        }),
+      ),
     ),
-    { databaseLayer: layerDatabase },
+    {
+      databaseLayer: layerDatabase,
+      ...(wrapProjectionStore === undefined ? {} : { wrapProjectionStore }),
+    },
   );
   return ThreadManagement.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -306,10 +362,17 @@ const layerOrchestration = (
   );
 };
 
+interface Seams extends Pick<
+  ProviderReplayHarness.ProviderReplayLayerOptions,
+  "wrapProjectionStore"
+> {
+  readonly wrapAdapter?: (adapter: ProviderAdapter["Service"]) => ProviderAdapter["Service"];
+}
+
 export const makeMachine = Effect.fn("makeMachine")(function* (
   label: string,
   root: string,
-  options: {
+  options: Seams & {
     readonly projects?: ReadonlyArray<Project>;
     readonly turns?: Ref.Ref<ReadonlyArray<CapturedTurn>>;
     readonly holdTurn?: Effect.Effect<void>;
@@ -319,14 +382,18 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     readonly crashes?: Ref.Ref<boolean>;
     readonly account?: string;
     readonly driver?: string;
+    readonly agents?: Agents;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly policy?: Ref.Ref<ManagedPolicySummary | undefined>;
     readonly cloneSilence?: Duration.Input;
     readonly cargo?: boolean;
     readonly pauses?: Context.Service.Shape<typeof Waking.Pauses>;
     readonly rhythm?: Partial<Context.Service.Shape<typeof Copying.Rhythm>>;
+    readonly room?: number;
     readonly freeDiskBytes?: number;
+    readonly maxBundleBytes?: number;
     readonly answerWithin?: Duration.Input;
+    readonly confirmEvery?: Duration.Input;
     readonly lostImportReplies?: Ref.Ref<number>;
     readonly onImport?: Effect.Effect<void>;
     readonly onRequest?: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void>;
@@ -344,7 +411,15 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
   const core = yield* Layer.mergeAll(
     ThreadImportService.layer.pipe(
       Layer.provideMerge(
-        layerOrchestration(label, home, projects, turns, options.holdTurn, options.settings),
+        layerOrchestration(
+          label,
+          home,
+          projects,
+          turns,
+          options.holdTurn,
+          options.settings,
+          options,
+        ),
       ),
     ),
     VcsProcess.layer,
@@ -423,24 +498,34 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
     options.freeDiskBytes === undefined
       ? Layer.empty
       : Layer.succeed(FreeDiskBytes, () => Effect.succeed(options.freeDiskBytes ?? 0)),
+    options.maxBundleBytes === undefined
+      ? Layer.empty
+      : Layer.succeed(Bundling, { maxBytes: options.maxBundleBytes }),
     options.answerWithin === undefined
       ? Layer.empty
       : Layer.succeed(Staging.AnswerWithin, options.answerWithin),
+    options.confirmEvery === undefined
+      ? Layer.empty
+      : Layer.succeed(ConfirmEvery, options.confirmEvery),
     options.cloneSilence === undefined
       ? Layer.empty
       : Layer.succeed(CloneSilence, options.cloneSilence),
     options.pauses === undefined ? Layer.empty : Layer.succeed(Waking.Pauses, options.pauses),
+    options.room === undefined ? Layer.empty : Layer.succeed(Contents.Room, options.room),
     Layer.effect(
       Copying.Rhythm,
       Effect.map(Copying.Rhythm, (usual) => ({ ...usual, ...options.rhythm })),
     ),
   );
   const layerHandoff = Cargo.wrap(Layer.merge(ThreadHandoff.layer, HandoffImport.layer)).pipe(
+    Layer.provide(layerThreadWorktreeRestore),
     Layer.provide(HandoffGit.layer),
     Layer.provideMerge(layerForwarding),
+    Layer.provide(layerAgents(options.agents)),
   );
   const provideMachine = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     layer.pipe(
+      Layer.provide(layerAgents(options.agents)),
       Layer.provide(layerHandoff),
       Layer.provide(layerSupport),
       Layer.provide(layerEnvironment),
@@ -458,7 +543,8 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
           Context.get(auth, AuthSessions.AuthSessionRepository),
         ),
       ),
-      Layer.provideMerge(layerHandoff),
+      Layer.provideMerge(Layer.merge(layerHandoff, Cargo.layerNeighbours)),
+      Layer.provide(layerAgents(options.agents)),
       Layer.provide(layerSupport),
       Layer.provide(Layer.merge(layerEnvironment, ManagedPolicy.layerTest())),
       Layer.provide(layerCore),
@@ -492,6 +578,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
         Layer.mergeAll(
           McpHttpServer.layerOrchestratorToolkit,
           McpHttpServer.layerProjectRegistration,
+          McpHttpServer.layerThreadToolkit,
           McpHttpServer.layerAttachmentToolkit,
         ).pipe(provideMachine),
       ).pipe(
@@ -528,6 +615,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       copying: Context.get(here, Copying.Copying),
       waking: Context.get(here, Waking.Waking),
       shelf: Context.get(here, Shelf.Shelf),
+      neighbours: Context.get(here, Neighbours),
       stop: Scope.close(running, Exit.void),
     };
   });
@@ -566,6 +654,7 @@ export const makeMachine = Effect.fn("makeMachine")(function* (
       ),
     waking: Effect.sync(() => current.waking),
     shelf: Effect.sync(() => current.shelf),
+    neighbours: current.neighbours,
     stop: Effect.suspend(() => current.stop),
     restart: Effect.gen(function* () {
       yield* current.stop;
@@ -669,6 +758,30 @@ export const createThread = (
     worktreePath,
   });
 
+export const pick = Effect.fnUntraced(function* (
+  machine: Machine,
+  selection: ModelSelection,
+  id = threadId,
+) {
+  const { thread } = yield* machine.orchestrator.getThreadProjection(id);
+  yield* machine.sink.write({
+    events: [
+      {
+        id: EventId.make(`event:pick:${id}:${selection.instanceId}:${selection.model}`),
+        type: "thread.metadata-updated",
+        threadId: id,
+        providerInstanceId: selection.instanceId,
+        occurredAt: thread.updatedAt,
+        payload: {
+          ...thread,
+          providerInstanceId: selection.instanceId,
+          modelSelection: selection,
+        },
+      },
+    ],
+  });
+});
+
 export const move = Effect.fnUntraced(function* (from: Machine, to: Machine, id = threadId) {
   const handoff = yield* from.handoff;
   const moved = yield* handoff.start({ threadId: id, environmentId: to.environmentId });
@@ -738,4 +851,10 @@ export const stagedOn = (machine: Machine) =>
 export const rolloutOf = (id = threadId) =>
   `sessions/2026/12/01/rollout-2026-12-01T00-00-00-codex:${id}.jsonl`;
 export const said = (...texts: ReadonlyArray<string>) =>
-  texts.map((text) => `${JSON.stringify({ type: "response_item", text })}\n`).join("");
+  texts
+    .map((text) => {
+      const payload = { type: "message", role: "user", content: [{ type: "input_text", text }] };
+      const timestamp = "2100-01-01T00:00:00.000Z";
+      return `${JSON.stringify({ timestamp, type: "response_item", payload })}\n`;
+    })
+    .join("");

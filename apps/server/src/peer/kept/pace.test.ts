@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, EventId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -13,7 +13,19 @@ import {
   threadId,
   write,
 } from "../cargo/Cargo.testkit.ts";
-import { copiedTo, eventually, keptOn, makePair, makeRunning } from "./kept.testkit.ts";
+import {
+  aheadBy,
+  answered,
+  copiedTo,
+  eventually,
+  keptOn,
+  listed,
+  makeCopied,
+  makePair,
+  makeRunning,
+  settled,
+  woken,
+} from "./kept.testkit.ts";
 
 it.live("a message queued while its thread works is copied soon, with what is attached", () =>
   Effect.gen(function* () {
@@ -47,33 +59,60 @@ it.live("a running thread counts as copied, and its end is copied without waitin
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a running thread is copied with its first answer, then not before its pause is over", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* makeRunning({
+      laptop: { rhythm: { whileRunning: "1 hour" } },
+    });
+    yield* answered(laptop, "This runs in the cloud now.");
+    const { title } = yield* settled(laptop, box);
+    yield* answered(laptop, "Half of it is done.");
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:rename"),
+      threadId,
+      title: "Renamed",
+    });
+    const other = ThreadId.make("thread:other");
+    yield* createThread(laptop, "project:shop", null, other);
+    for (const text of ["first", "second"]) {
+      yield* send(laptop, text, true, other);
+      const { thread } = yield* laptop.orchestrator.getThreadProjection(other);
+      const now = DateTime.formatIso(thread.updatedAt);
+      yield* copiedTo(box, laptop, ({ stamp }) => stamp >= now, other);
+    }
+    expect((yield* keptOn(box, laptop))?.title).toBe(title);
+    yield* eventually(
+      laptop.copying,
+      (found): found is NonNullable<typeof found> => found?.remaining === 0,
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live(
-  "a running thread is not copied again before its pause is over, nor counted as missing",
+  "a thread whose subagents go on after its turn is copied at the pace of a running one",
   () =>
     Effect.gen(function* () {
-      const { laptop, box } = yield* makeRunning({
+      let minutes = 0;
+      const { laptop, box } = yield* makeCopied({
         laptop: { rhythm: { whileRunning: "1 hour" } },
-      });
-      const { title } = yield* copiedTo(box, laptop);
-      yield* laptop.orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("command:rename"),
-        threadId,
-        title: "Renamed",
-      });
+      }).pipe(aheadBy(() => minutes));
+      yield* listed(laptop, [
+        { taskId: "review", description: "Review the change", kind: "background_task" },
+      ]);
+      const { stamp } = yield* copiedTo(box, laptop);
+      yield* woken(laptop, "One of two reviewers is done");
+      minutes = 30;
       const other = ThreadId.make("thread:other");
-      yield* createThread(laptop, "project:shop", null, other);
-      for (const text of ["first", "second"]) {
-        yield* send(laptop, text, true, other);
-        const { thread } = yield* laptop.orchestrator.getThreadProjection(other);
-        const now = DateTime.formatIso(thread.updatedAt);
-        yield* copiedTo(box, laptop, ({ stamp }) => stamp >= now, other);
-      }
-      expect((yield* keptOn(box, laptop))?.title).toBe(title);
-      yield* eventually(
-        laptop.copying,
-        (found): found is NonNullable<typeof found> => found?.remaining === 0,
-      );
+      yield* asked(laptop, "project:shop", null, other);
+      yield* settled(laptop, box, other);
+      yield* send(laptop, "and again", false, other);
+      yield* idle(laptop, other);
+      yield* settled(laptop, box, other);
+      expect((yield* keptOn(box, laptop))?.stamp).toBe(stamp);
+      yield* listed(laptop, []);
+      yield* woken(laptop, "Both reviewers are done");
+      yield* settled(laptop, box);
     }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

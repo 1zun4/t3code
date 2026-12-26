@@ -1,14 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  type ExecutionEnvironmentDescriptor,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -79,6 +74,7 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { makeProviderSession, makeProviderThread } from "./PersistenceFixtures.ts";
 
 const layerTerminalManager = Layer.effect(
   TerminalManager.TerminalManager,
@@ -188,6 +184,7 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
+  readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
@@ -210,6 +207,9 @@ export const makeMcpTestBaseLayer = (options?: {
         : { runEffectWorker: options?.runEffectWorker ?? false }),
       ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
       ...(options?.settings !== undefined ? { settings: options.settings } : {}),
+      ...(options?.providerInstances !== undefined
+        ? { providerInstances: options.providerInstances }
+        : {}),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -286,41 +286,31 @@ export const makeScriptedProviderAdapter = (options: {
         instanceId: options.instanceId,
         driver: options.driver,
         providerSessionId: input.providerSessionId,
-        providerSession: {
-          id: input.providerSessionId,
+        providerSession: makeProviderSession(input.providerSessionId, now, {
           driver: options.driver,
           providerInstanceId: options.instanceId,
-          status: "ready",
           cwd: options.cwd,
           model: options.model,
           capabilities: options.capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) =>
-          Effect.succeed({
-            id: ProviderThreadId.make(`provider-thread:${threadId}`),
-            driver: options.driver,
-            providerInstanceId: options.instanceId,
-            providerSessionId: input.providerSessionId,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
+        ensureThread: ({ threadId }) => {
+          const id = ProviderThreadId.make(`provider-thread:${threadId}`);
+          return Effect.succeed(
+            makeProviderThread(threadId, id, now, {
               driver: options.driver,
-              nativeId: `native:${threadId}`,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
+              providerInstanceId: options.instanceId,
+              providerSessionId: input.providerSessionId,
+              nativeThreadRef: {
+                driver: options.driver,
+                nativeId: `native:${threadId}`,
+                strength: "strong",
+              },
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+            }),
+          );
+        },
         resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
         startTurn: (turn) =>
           Effect.gen(function* () {

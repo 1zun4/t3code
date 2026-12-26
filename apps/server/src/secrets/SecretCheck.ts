@@ -1,9 +1,8 @@
+import type { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
 import {
   isSecretReference,
-  type SecretProviderId,
-  type SecretReference,
   type SecretSourceCheckResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import type { SecretProviderDriverServices } from "@t3tools/secret-provider-core/server/driver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";

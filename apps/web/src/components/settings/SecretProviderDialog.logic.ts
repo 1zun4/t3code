@@ -1,10 +1,11 @@
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   isSecretSetting,
-  SecretProviderId,
   SecretProviderLabel,
   type SecretProviderConfig,
   type SecretProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { packageFieldText } from "@t3tools/client-runtime/provider-settings-form";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -12,7 +13,6 @@ import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { packageFieldText } from "./ProviderSettingsForm";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 

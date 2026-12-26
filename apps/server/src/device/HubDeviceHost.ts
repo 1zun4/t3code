@@ -1,9 +1,9 @@
-import { DeviceOperationError, type HubDeviceHostConfig } from "@t3tools/contracts";
+import { DeviceOperationError, type HubDeviceHostConfig } from "@t3tools/contracts/device";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as DeviceHost from "./DeviceHost.ts";
@@ -58,6 +58,7 @@ export const make = Effect.fn("HubDeviceHost.make")(function* (config: HubDevice
           }),
         ),
         endsDevices: true,
+        fixedIdPlatforms: [],
       },
     };
     return ready;

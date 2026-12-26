@@ -1,4 +1,5 @@
-import type { EnvironmentId, ThreadId, WebPushMessage } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WebPushMessage } from "@t3tools/contracts/webPush";
 import type { DrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

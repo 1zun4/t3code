@@ -1,12 +1,12 @@
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeptThreadsOverview } from "@t3tools/contracts/keptThread";
 import {
-  EnvironmentId,
   isProviderNativeSubagentThread,
-  type KeptThreadsOverview,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -27,6 +27,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProviderRuntimeRecovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import type * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../../project/ProjectService.ts";
@@ -39,6 +40,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import type * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as Cargo from "../cargo/Cargo.ts";
 import type * as Logbook from "../cargo/Logbook.ts";
+import { isNotice } from "../cargo/pause.ts";
 import { movesDirectory } from "../cargo/Staging.ts";
 import type * as HandoffGit from "../handoff/HandoffGit.ts";
 import type * as ThreadHandoff from "../handoff/ThreadHandoff.ts";
@@ -82,7 +84,8 @@ export class Copying extends Context.Service<
   { readonly status: Effect.Effect<Copied | null> }
 >()("t3/peer/kept/Copying") {}
 
-const isRunning = ({ activityRunStatus }: OrchestrationV2ThreadShell) => activityRunStatus != null;
+const isRunning = ({ activityRunStatus, pendingBackgroundTasks }: OrchestrationV2ThreadShell) =>
+  activityRunStatus != null || backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []);
 
 const isCopied = (shell: OrchestrationV2ThreadShell) =>
   (shell.handoff === undefined || shell.handoff.state === "failed") &&
@@ -119,6 +122,7 @@ const make = Effect.gen(function* () {
     | ProjectService.ProjectService
     | ProviderRegistry.ProviderRegistry
     | ProviderRuntimeRecovery.ProviderRuntimeRecoveryService
+    | ProviderSessionManager.ProviderSessionManagerV2
     | RepositoryIdentityResolver.RepositoryIdentityResolver
     | ScheduledTaskService.ScheduledTaskService
     | SecureRandom.SecureRandom
@@ -130,13 +134,16 @@ const make = Effect.gen(function* () {
   >();
   const boot = yield* random.uuidV4();
   const startedAt = yield* Clock.currentTimeMillis;
+  let awakeSince = startedAt;
+  let seenAt = startedAt;
   const poked = yield* Queue.sliding<void>(1);
   const changed = yield* Queue.sliding<void>(1);
 
   let copies = new Map<ThreadId, Wire.Kept>();
   const sent = new Map<ThreadId, ReadonlyArray<string>>();
-  const rests = new Map<ThreadId, { readonly until: number; readonly isWhileRunning: boolean }>();
+  const rests = new Map<ThreadId, { readonly from: number; readonly pause: number }>();
   const askedAt = new Map<ThreadId, number>();
+  const unanswered = new Set<ThreadId>();
   const refusedAt = new Map<EnvironmentId, number>();
   const memory = path.join(config.stateDir, "main-servers.json");
   const left = new Set<EnvironmentId>(
@@ -150,6 +157,7 @@ const make = Effect.gen(function* () {
   let listedOn: EnvironmentId | null = null;
   let sendingTo: EnvironmentId | null = null;
   const stuck = new Map<ThreadId, string>();
+  const refused: Contents.Refused = new Map();
   let copiedAt: Copied["copiedAt"] = null;
   let remaining = 0;
   let unreached: string | null = null;
@@ -166,6 +174,14 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  const noteSleep = Effect.map(Clock.currentTimeMillis, (now) => {
+    if (now - seenAt > 60_000) {
+      awakeSince = now;
+      listedOn = null;
+    }
+    seenAt = now;
+  });
+
   const greet = Effect.fn("Copying.greet")(function* (server: MainServer.MainServer) {
     const { label } = yield* environment.getDescriptor;
     let settled: Wire.Hello["settled"] = [];
@@ -179,7 +195,9 @@ const make = Effect.gen(function* () {
         settled,
       });
       const welcome = yield* server.post("hello", hello).pipe(Effect.flatMap(decodeWelcome));
-      settled = yield* Parting.settle(server.id, server.label, startedAt, welcome);
+      yield* noteSleep;
+      const presence = { startedAt, awakeSince };
+      settled = yield* Parting.settle(server.id, server.label, presence, welcome);
       if (settled.length === 0) return welcome;
     }
   });
@@ -216,7 +234,7 @@ const make = Effect.gen(function* () {
       if (isChosen) {
         warned = welcome.problem;
         unreached = null;
-        if (greetedOn !== target) yield* Queue.offer(poked, undefined);
+        if (listedOn !== target) yield* Queue.offer(poked, undefined);
         greetedOn = target;
       } else if (!isWorking && sendingTo !== target && (yield* isDropped(target))) {
         const copies = yield* inventoryOf(server);
@@ -235,6 +253,7 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           Effect.gen(function* () {
             if (isChosen) unreached = error.message;
+            if (listedOn === target) listedOn = null;
             const status = MainServer.isMainServerError(error) ? error.status : null;
             const now = yield* Clock.currentTimeMillis;
             if (status === 401 || status === 403) {
@@ -288,15 +307,15 @@ const make = Effect.gen(function* () {
         (left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
       );
     const afterRun = Duration.toMillis(rhythm.afterRun);
+    const whileRunning = Duration.toMillis(rhythm.whileRunning);
     const dueAt = (shell: OrchestrationV2ThreadShell) => {
       const at = askedAt.get(shell.id);
       if (at !== undefined) return at + afterRun;
-      const rest = rests.get(shell.id);
-      const until = rest?.isWhileRunning === true && !isRunning(shell) ? 0 : (rest?.until ?? 0);
+      const { from, pause } = rests.get(shell.id) ?? { from: 0, pause: 0 };
+      if (isRunning(shell) && copies.has(shell.id)) return from + Math.max(pause, whileRunning);
       const { latestRunCompletedAt, latestRunRequestedAt, updatedAt } = shell;
       const ended = latestRunCompletedAt ?? latestRunRequestedAt ?? updatedAt;
-      const isAtWork = isRunning(shell) && copies.has(shell.id);
-      return Math.max(until, isAtWork ? 0 : ended.epochMilliseconds + afterRun);
+      return Math.max(from + pause, ended.epochMilliseconds + afterRun);
     };
     const seen = new Set(shells.map(({ id }) => id));
     for (const id of stuck.keys()) if (!copied.some((shell) => shell.id === id)) stuck.delete(id);
@@ -315,7 +334,7 @@ const make = Effect.gen(function* () {
       now,
       gone: [...gone, ...moved],
       left: stale.filter(
-        (shell) => !copies.has(shell.id) || stuck.has(shell.id) || dueAt(shell) <= now,
+        (shell) => !copies.get(shell.id)?.stamp || stuck.has(shell.id) || dueAt(shell) <= now,
       ).length,
       due: stale.filter((shell) => dueAt(shell) <= now).slice(0, 20),
       next: Math.min(...stale.map(dueAt)),
@@ -364,19 +383,16 @@ const make = Effect.gen(function* () {
       isWhole: isLatelyUsed(shell, before),
       known: copies.get(shell.id),
       stored: new Set([...copies.values()].flatMap(({ folder }) => folder ?? [])),
+      refused,
       staging,
     });
     copies.set(shell.id, yield* send(server, id, archive));
     if (isLatelyUsed(shell, before)) sent.set(shell.id, messages.map(Parting.markOf));
     else sent.delete(shell.id);
     const after = yield* Clock.currentTimeMillis;
-    const pause = Math.max(
-      isRunning(shell) ? Duration.toMillis(rhythm.whileRunning) : 0,
-      4 * (after - before),
-    );
-    rests.set(shell.id, { until: after + pause, isWhileRunning: isRunning(shell) });
+    rests.set(shell.id, { from: after, pause: 4 * (after - before) });
     if (problem === null) stuck.delete(shell.id);
-    else stuck.set(shell.id, `The folder of "${shell.title}" could not be copied: ${problem}`);
+    else stuck.set(shell.id, problem);
   }, Effect.scoped);
 
   const round = Effect.fn("Copying.round")(function* () {
@@ -387,8 +403,13 @@ const make = Effect.gen(function* () {
     }
     const server = yield* MainServer.connect(main);
     if (listedOn !== main) {
-      copies = new Map((yield* inventoryOf(server)).map((kept) => [kept.threadId, kept]));
-      sent.clear();
+      const listed = new Map((yield* inventoryOf(server)).map((kept) => [kept.threadId, kept]));
+      for (const [threadId, { stamp }] of copies) {
+        if (listed.get(threadId)?.stamp === stamp) continue;
+        sent.delete(threadId);
+        rests.delete(threadId);
+      }
+      copies = listed;
       listedOn = main;
     }
     const { now, gone, left, due, next } = yield* look();
@@ -410,10 +431,7 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           Effect.sync(() => {
             stuck.set(shell.id, `"${shell.title}" could not be copied: ${error.message}`);
-            rests.set(shell.id, {
-              until: now + Duration.toMillis("5 minutes"),
-              isWhileRunning: false,
-            });
+            rests.set(shell.id, { from: now, pause: Duration.toMillis("5 minutes") });
           }),
         ),
         Effect.catchIf(
@@ -447,9 +465,10 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const main = yield* mainServer;
       if (main === null || (yield* restartExpected)) return;
-      const accepted = yield* Parting.goodbye(main, boot, (threadId) =>
-        copies.has(threadId) ? (sent.get(threadId) ?? null) : undefined,
-      );
+      const accepted = yield* Parting.goodbye(main, boot, (threadId) => {
+        const copy = copies.get(threadId);
+        return copy && { stamp: copy.stamp, sent: sent.get(threadId) ?? null };
+      });
       yield* Effect.logInfo("Said goodbye to the main server", { threads: accepted.length });
     }).pipe(
       Effect.withSpan("server.shutdown.goodbye"),
@@ -465,14 +484,23 @@ const make = Effect.gen(function* () {
       Effect.provideContext(services),
     ),
   );
+  yield* forkParked(
+    Parting.clearQueues.pipe(Effect.provideContext(services), Effect.ignoreCause({ log: true })),
+  );
+  yield* forkParked(noteSleep.pipe(Effect.andThen(Effect.sleep("10 seconds")), Effect.forever));
   yield* forkParked(copying.pipe(Effect.provideContext(services)));
   yield* forkParked(
     threads.streamDomainEvents.pipe(
       Stream.runForEach((event) => {
         const { threadId, type } = event;
-        const isAsked = type === "message.updated" && event.payload.role === "user";
-        if (isAsked) askedAt.set(threadId, event.occurredAt.epochMilliseconds);
+        const message = type === "message.updated" ? event.payload : null;
+        const isAsked = message?.role === "user" && !isNotice(message);
+        if (isAsked) unanswered.add(threadId);
+        const isAnswer = message?.role === "assistant" && message.createdBy === "agent";
+        const isAnswered = isAnswer && unanswered.delete(threadId) && !askedAt.has(threadId);
+        if (isAsked || isAnswered) askedAt.set(threadId, event.occurredAt.epochMilliseconds);
         return isAsked ||
+          isAnswered ||
           [
             "run.created",
             "run.updated",

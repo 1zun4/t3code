@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   applyClaudePromptEffortPrefix,
@@ -9,7 +10,9 @@ import {
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
+  normalizeSelectionOptions,
   pickModelSelection,
+  replaceModelOptions,
   withImplicitFastModeDefault,
 } from "./model.ts";
 
@@ -118,6 +121,32 @@ describe("descriptor helpers", () => {
       instanceId: "codex",
       model: "gpt-5.4",
     });
+  });
+
+  it("remembers whether an account was picked or left automatic", () => {
+    const work = ProviderInstanceId.make("claude_work");
+    const automatic = createModelSelection(work, "opus", [{ id: "effort", value: "high" }]);
+    const picked = { ...automatic, accountChosen: true };
+    const byHand = { automaticAccount: false };
+
+    expect(pickModelSelection(automatic, work, "opus", byHand)).toEqual(picked);
+    expect(pickModelSelection(picked, work, "opus", byHand)).toBe(picked);
+    expect(pickModelSelection(picked, work, "opus", { automaticAccount: true })).toEqual(automatic);
+    expect(pickModelSelection(picked, work, "sonnet", byHand)).toEqual({
+      instanceId: "claude_work",
+      model: "sonnet",
+      accountChosen: true,
+    });
+    for (const withoutOptions of [
+      replaceModelOptions(picked, []),
+      normalizeSelectionOptions(picked, "claudeAgent", { optionDescriptors: [] }),
+    ]) {
+      expect(withoutOptions).toEqual({
+        instanceId: "claude_work",
+        model: "opus",
+        accountChosen: true,
+      });
+    }
   });
 });
 
