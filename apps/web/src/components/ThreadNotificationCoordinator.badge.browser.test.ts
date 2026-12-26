@@ -102,8 +102,10 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { threadNotificationTag } from "../threadNotifications";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
+import { webPushStatesAtom } from "../webPush";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -492,6 +494,50 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
   expect(state.sound).toHaveBeenCalledTimes(1);
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
+});
+
+it("leaves alerts to push in the environments this browser is subscribed to", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  app.start();
+  registry.set(webPushStatesAtom, new Map([[EnvironmentId.make("one"), "subscribed"]]));
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.tag).toBe(
+    threadNotificationTag(EnvironmentId.make("two"), ThreadId.make("thread")),
+  );
+  expect(state.sound).toHaveBeenCalledTimes(1);
+});
+
+it("alerts through the push worker in a browser without the Notification constructor", async () => {
+  await using app = setup();
+  using _notification = stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Illegal constructor");
+      }
+    },
+  );
+  using showNotification = vi
+    .spyOn(ServiceWorkerRegistration.prototype, "showNotification")
+    .mockResolvedValue(undefined);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() =>
+    expect(showNotification).toHaveBeenCalledWith(
+      "Approval needed",
+      expect.objectContaining({
+        body: "Test thread",
+        data: { environmentId: "one", threadId: "thread" },
+      }),
+    ),
+  );
+  const registration = await navigator.serviceWorker.getRegistration("/push/one/");
+  expect(showNotification.mock.contexts[0]).toBe(registration);
+  await registration?.unregister();
 });
 
 it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {

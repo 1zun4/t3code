@@ -29,7 +29,7 @@ export function useNotificationMode() {
         setPermissionMessage(
           gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
         );
-        return;
+        return false;
       }
       setRequesting(true);
       const permission = await settlePromise(() => Notification.requestPermission());
@@ -38,16 +38,17 @@ export function useNotificationMode() {
         setPermissionMessage(
           gt`Notifications are unavailable in this browser. Sound only is still available.`,
         );
-        return;
+        return false;
       }
       if (permission.value !== "granted") {
         setPermissionMessage(
           gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
         );
-        return;
+        return false;
       }
     }
     updateSettings({ notificationMode: value });
+    return true;
   };
 
   return { mode, setMode, requesting, permissionMessage };

@@ -50,6 +50,18 @@ model.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
   alongside exact `permissions` so older clients and servers stay compatible.
 
+- **Push subscriptions end with their session.** [WebPush](../../apps/server/src/webPush/WebPush.ts)
+  keeps one for as long as the session could keep a socket, so revoking a client also silences it.
+  A push endpoint is an address the client picks and the server calls: only public https addresses
+  are accepted, and they are checked again on connect. It identifies one browser, so never log or
+  trace it.
+- **Every push must show something.** Chrome replaces a silent push with a notice of its own after a
+  few, and Safari ends the subscription after three, so the worker shows every alert there. In other
+  browsers a page of the app that is in front may take an alert over. No push withdraws an alert
+  whose request was answered elsewhere; the page closes it when the app is opened. A subscription
+  belongs to one service worker scope and one server key, so the web app registers its push worker
+  once per environment, in scopes no page lives in.
+
 ## Non-standard principals
 
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)

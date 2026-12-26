@@ -1,10 +1,23 @@
-import { useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
 
-import { NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
+import { useEnvironments } from "../../state/environments";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { webPushEnvironment } from "../../state/webPush";
+import { hasDesktopNotifications, NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
+import { isWebPushSupported, webPushAllowedAtom, webPushStatesAtom } from "../../webPush";
+import { mobileClientNotificationDetail } from "../clerk/MobileClientsUserProfilePage.logic";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useNotificationMode } from "./useNotificationMode";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 export function NotificationSettings() {
   const searchableSetting = useSearchableSetting();
@@ -45,6 +58,100 @@ export function NotificationSettings() {
             ))}
           </SelectPopup>
         </Select>
+      }
+    />
+  );
+}
+
+export function PushNotificationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
+  const onlyWhenNeeded = useScopedSettings((settings) => settings.notificationsOnlyWhenNeeded);
+  const enabled = useScopedSettings((settings) => settings.pushNotificationsEnabled);
+  const updateSettings = useUpdateScopedSettings();
+  const allowed = useAtomValue(webPushAllowedAtom);
+  const states = useAtomValue(webPushStatesAtom);
+  const { environments } = useEnvironments();
+  const sendTest = useAtomCommand(webPushEnvironment.sendTest, { reportFailure: false });
+  const [testing, setTesting] = useState(false);
+  if (window.desktopBridge !== undefined) return null;
+
+  const supported = isWebPushSupported();
+  const on = allowed && enabled && hasDesktopNotifications(mode);
+  const reached = on
+    ? environments.filter(({ environmentId }) => states.get(environmentId) === "subscribed")
+    : [];
+  const missed = on
+    ? environments.filter(
+        ({ environmentId }) =>
+          states.has(environmentId) && states.get(environmentId) !== "subscribed",
+      )
+    : [];
+  const refused =
+    reached.length === 0 &&
+    missed.some(({ environmentId }) => states.get(environmentId) === "browser-refused");
+  const missedMessages = missed.map(({ environmentId, label }) => (
+    <span key={environmentId} className="block">
+      {states.get(environmentId) === "unsupported"
+        ? gt`Update T3 Code on ${{ environment: label }}`
+        : gt`Could not save on ${{ label }}: ${{ message: gt`Check the connection and try again.` }}`}
+    </span>
+  ));
+  const description = !supported
+    ? gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`
+    : (permissionMessage ??
+      (refused
+        ? gt`Notifications are unavailable in this browser. Sound only is still available.`
+        : reached.length === 0 && missed.length > 0
+          ? missedMessages
+          : mobileClientNotificationDetail(
+              { notifications: { enabled: on, ...resolveThreadAlertKinds(onlyWhenNeeded) } },
+              m,
+            )));
+  const test = async () => {
+    setTesting(true);
+    const results = await Promise.all(
+      reached.map(({ environmentId }) => sendTest({ environmentId, input: {} })),
+    );
+    setTesting(false);
+    for (const result of results) {
+      if (result._tag === "Success") continue;
+      toastManager.add({
+        type: "error",
+        title: gt`Push notifications`,
+        description: atomCommandFailureMessage(result),
+      });
+    }
+  };
+
+  return (
+    <SettingsRow
+      {...searchableSetting("push-notifications")}
+      description={description}
+      status={reached.length > 0 && missed.length > 0 ? missedMessages : undefined}
+      control={
+        <div className="flex items-center gap-2 @min-[32rem]/settings-row:flex-row-reverse">
+          <Switch
+            checked={on}
+            disabled={!supported || requesting}
+            onCheckedChange={async (checked) => {
+              const nextMode = hasDesktopNotifications(mode) ? mode : "notifications-and-sound";
+              if (checked && !(await setMode(nextMode))) return;
+              updateSettings({ pushNotificationsEnabled: checked });
+            }}
+            aria-label={gt`Push notifications`}
+          />
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={testing || reached.length === 0}
+            onClick={() => void test()}
+          >
+            <T>Test</T>
+          </Button>
+        </div>
       }
     />
   );

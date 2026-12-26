@@ -62,6 +62,7 @@ export interface SettingsSearchItem {
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
+  readonly browserOnly?: boolean;
   readonly macOnly?: boolean;
   readonly nonMacOnly?: boolean;
   readonly windowsOnly?: boolean;
@@ -891,6 +892,13 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "thread-notifications",
     title: msg("Thread notifications"),
+    to: "/settings/general",
+    searchTerms: [msg("notification sound alert completion input approval desktop")],
+  },
+  {
+    id: "push-notifications",
+    browserOnly: true,
+    title: msg("Push notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
@@ -2000,6 +2008,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (!isElectron || item.browserOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.nonMacOnly || !isMacPlatform(platform)) &&
