@@ -1,4 +1,3 @@
-import type { McpServerTransport } from "@t3tools/contracts/agentTools";
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t3tools/contracts/device";
 import {
   type ServerSettings,
@@ -12,6 +11,7 @@ import {
 import { CLOUD_SPEECH_LABELS, CloudSpeechProvider } from "@t3tools/contracts/speech";
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { McpServerTransport } from "@t3tools/contracts/agentTools";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -24,14 +24,14 @@ import {
 type SecretUseSettings = Pick<
   ServerSettings,
   | "providerInstances"
+  | "mcpServers"
+  | "projectSettingsOverrides"
   | "sourceControlHosts"
   | "usageLimitSources"
   | "textGenerators"
   | "easDeviceHosts"
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
-  | "mcpServers"
-  | "projectSettingsOverrides"
 >;
 
 interface SecretProviderUse {
