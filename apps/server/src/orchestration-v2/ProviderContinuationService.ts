@@ -119,11 +119,11 @@ export const layer = Layer.effectDiscard(
               : ThreadManagementService.isTerminalRunStatus(run.status),
           ),
           Stream.runHead,
-          // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
+          // Cancelling or stopping a queued continuation, or a provider that fails to open, ends it before its turn attaches; only the request can release the adapter's wake latch.
           Effect.flatMap((ended) =>
             onRunEndedWithoutStarting !== undefined &&
             Option.isSome(ended) &&
-            ended.value.startedAt === null
+            ended.value.status !== "completed"
               ? onRunEndedWithoutStarting()
               : Effect.void,
           ),
