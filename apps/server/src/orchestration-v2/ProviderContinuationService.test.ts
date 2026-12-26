@@ -29,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -269,11 +270,15 @@ describe("ProviderContinuationService", () => {
       ),
   );
 
-  it.effect("a result for a parent that moved away is refused once and not tried again", () => {
+  it.effect.each([
+    ["a result for a parent that moved away is refused once and not tried again", false],
+    ["a result that waited for the cut-off turn of a held parent ends when it moved away", true],
+  ] as const)("%s", ([, isCutOff]) => {
     let tries = 0;
     return Effect.gen(function* () {
       yield* createThread(threadId);
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const sink = yield* EventSink.EventSinkV2;
       const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
       const now = yield* DateTime.now;
@@ -317,27 +322,40 @@ describe("ProviderContinuationService", () => {
         environmentId: EnvironmentId.make("box"),
         label: "Box",
       };
-      for (const [expected, handoff] of [
-        [null, { ...target, state: "departing", held: true }],
-        ["departing", { ...target, state: "departed", threadId: ThreadId.make("thread:there") }],
-      ] as const) {
-        yield* orchestrator.dispatch({
-          type: "thread.handoff.update",
-          commandId: CommandId.make(`moved:${handoff.state}`),
+      const reported = Effect.suspend(() => {
+        tries = 0;
+        return requests.offer({
           threadId,
-          expected,
-          handoff,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          delegatedCompletion: { parentRunId, generation: 1, messageId },
         });
-      }
-      tries = 0;
-      yield* requests.offer({
-        threadId,
-        providerThreadId,
-        driver,
-        detail: null,
-        delivery: "message_text",
-        delegatedCompletion: { parentRunId, generation: 1, messageId },
       });
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("moved:held"),
+        threadId,
+        expected: null,
+        handoff: { ...target, state: "departing", held: true },
+      });
+      if (isCutOff) {
+        const commandId = CommandId.make("moved:cut-off");
+        const request = { type: "provider-runtime.continue" as const, sourceRunId: parentRunId };
+        yield* outbox.enqueue([{ id: "effect:moved", commandId, threadId, request }]);
+        yield* reported;
+        yield* TestClock.adjust("1 hour");
+        assert.equal(tries, 0);
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("moved:departed"),
+        threadId,
+        expected: "departing",
+        handoff: { ...target, state: "departed", threadId: ThreadId.make("thread:there") },
+      });
+      if (!isCutOff) yield* reported;
       yield* TestClock.adjust("1 hour");
       assert.equal(tries, 1);
       assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
