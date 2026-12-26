@@ -430,7 +430,7 @@ export function McpServerSheet(props: {
                       key="client-secret"
                       label={gt`Client secret`}
                       secret
-                      stored={draft.oauth.secretSaved}
+                      stored={draft.oauth.secretSaved || draft.oauth.secret !== undefined}
                       placeholder={draft.oauth.secretRequired ? "" : gt`Only if the client has one`}
                       value={draft.oauth.clientSecret}
                       saving={saving}

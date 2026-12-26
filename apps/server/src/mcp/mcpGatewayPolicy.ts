@@ -74,9 +74,13 @@ const fillsTemplate = (template: string, value: string) => {
   return false;
 };
 
+const comparedKeys = (config: Record<string, unknown>) =>
+  Object.keys(config).filter((key) => key !== "valueRedacted" && config[key] !== undefined);
+
 /**
  * Whether a routed config is the configured one with its `${NAME}` references expanded, as a
- * session expands them. Key order can differ between a read and a copy; values can't.
+ * session expands them. Key order and where a value is stored can differ between a read and a
+ * copy; values can't.
  */
 const expandsTo = (configured: unknown, routed: unknown): boolean => {
   if (typeof configured === "string") {
@@ -93,10 +97,12 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
     if (routed === null || typeof routed !== "object" || Array.isArray(routed)) return false;
     const left = configured as Record<string, unknown>;
     const right = routed as Record<string, unknown>;
-    const keys = Object.keys(left).filter((key) => left[key] !== undefined);
+    const keys = comparedKeys(left);
     return (
-      keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length &&
-      keys.every((key) => expandsTo(left[key], right[key]))
+      keys.length === comparedKeys(right).length &&
+      keys.every(
+        (key) => (key === "value" && left.secret !== undefined) || expandsTo(left[key], right[key]),
+      )
     );
   }
   return configured === routed;

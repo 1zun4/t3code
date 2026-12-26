@@ -25,6 +25,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { layerVault } from "../../../testkit/SecretVault.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Gateway from "../../mcp/McpGateway.ts";
@@ -586,6 +587,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         Effect.provide(
           Gateway.layer.pipe(
             Layer.provide(McpClientOAuth.layer),
+            Layer.provide(layerVault(new Map())),
             Layer.provide(ServerSecretStore.layer),
             Layer.provide(config),
             Layer.provide(FetchHttpClient.layer),

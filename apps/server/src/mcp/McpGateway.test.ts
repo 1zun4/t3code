@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   CommandId,
@@ -18,6 +18,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,6 +29,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as TestClock from "effect/testing/TestClock";
 
+import { layerVault, vaultReference } from "../../testkit/SecretVault.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -40,6 +42,7 @@ import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { withSecretReferences } from "./mcpSecretReferences.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
 import { spawnNative } from "../process/launchedChild.ts";
@@ -246,7 +249,7 @@ const registry = Layer.succeed(
   }),
 );
 
-const makeShared = () => {
+const makeShared = (vault: ReadonlyMap<string, string>) => {
   const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
   const layerStores = Layer.mergeAll(
     layerDatabase,
@@ -257,6 +260,7 @@ const makeShared = () => {
   return Layer.mergeAll(
     McpGateway.layer.pipe(
       Layer.provideMerge(McpClientOAuth.layer),
+      Layer.provideMerge(layerVault(vault)),
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-gateway-test-" })),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
@@ -343,6 +347,7 @@ const handlerFor = (
     | ProjectionStore.ProjectionStoreV2
     | EventSink.EventSinkV2
     | IdAllocator.IdAllocatorV2
+    | SecretResolver.SecretResolver
   >,
   options: { readonly servers: ReadonlyArray<ResolvedMcpServer> },
 ) =>
@@ -385,7 +390,8 @@ const signIn = Effect.fn("signIn")(function* (server: ResolvedMcpServer) {
 
 const setup = Effect.gen(function* () {
   const upstream = yield* mockUpstream;
-  const services = yield* Layer.build(makeShared());
+  const vault = new Map<string, string>();
+  const services = yield* Layer.build(makeShared(vault));
   yield* seedThreads.pipe(Effect.provide(services));
   const logs: ResolvedMcpServer = {
     name: "logs",
@@ -407,7 +413,7 @@ const setup = Effect.gen(function* () {
   yield* signIn(logs).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
-  const route = (enabled = true) =>
+  const route = (enabled = true, offered: ReadonlyArray<ResolvedMcpServer> = servers) =>
     gateway.route({
       enabled,
       providerInstanceId: claude,
@@ -415,9 +421,9 @@ const setup = Effect.gen(function* () {
       credentialId: "credential-a",
       endpoint: "http://127.0.0.1:3773/mcp",
       authorizationHeader: "Bearer session-a",
-      tools: agentTools(servers, []),
+      tools: agentTools(offered, []),
     });
-  return { upstream, services, gateway, route, logs, servers };
+  return { upstream, services, gateway, route, logs, servers, vault };
 });
 
 const call = (
@@ -664,6 +670,42 @@ it.live("refuses every request it can't tie to the routed session and current se
       413,
     );
     assert.deepStrictEqual(upstream.hits, []);
+  }).pipe(Effect.scoped),
+);
+
+it.live("ends a route once the secret behind one of its headers has changed", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, logs, vault } = yield* setup;
+    if (logs.transport.type !== "http") throw new Error("logs is an HTTP server");
+    const secret = vaultReference("team");
+    const configured = {
+      ...logs,
+      transport: {
+        ...logs.transport,
+        headers: [{ name: "X-Team", value: "", sensitive: true, secret }],
+      },
+    };
+    const resolver = Context.get(services, SecretResolver.SecretResolver);
+    const { handler } = yield* handlerFor(services, { servers: [configured] });
+    const status = call(handler, "/mcp/up/logs", { bearer: "session-a" }).pipe(
+      Effect.map((response) => response.status),
+    );
+    vault.set("team", "core");
+    const [offered] = yield* withSecretReferences(resolver, [configured]);
+    yield* route(true, [offered!.server]);
+    assert.strictEqual(yield* status, 200);
+    assert.strictEqual(upstream.hits.at(-1)?.headers["x-team"], "core");
+
+    vault.delete("team");
+    yield* resolver.invalidate([secret]);
+    const asked = vi.spyOn(vault, "get");
+    assert.strictEqual(yield* status, 200);
+    assert.strictEqual(yield* status, 200);
+    assert.strictEqual(asked.mock.calls.length, 1);
+
+    vault.set("team", "rotated");
+    yield* resolver.invalidate([secret]);
+    assert.strictEqual(yield* status, 404);
   }).pipe(Effect.scoped),
 );
 

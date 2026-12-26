@@ -1,5 +1,6 @@
 import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -42,6 +43,40 @@ describe("MCP server form", () => {
         },
       ],
     });
+  });
+
+  it("saves a secret provider reference and asks for the value once it is dropped or copied", () => {
+    const secret = {
+      provider: SecretProviderId.make("work"),
+      reference: "op://Work/Tracker/token",
+    };
+    const referenced: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://tracker.example/mcp",
+        headers: [{ name: "Authorization", value: "", sensitive: true, secret }],
+        oauth: { clientId: "t3", clientSecret: { value: "", sensitive: true, secret } },
+      },
+    };
+    const sent = structuredClone(referenced) as typeof referenced & {
+      transport: { headers: Array<object>; oauth: { clientSecret: object } };
+    };
+    Object.assign(sent.transport.headers[0]!, { valueRedacted: true });
+    Object.assign(sent.transport.oauth.clientSecret, { valueRedacted: true });
+    const draft = draftOf("tracker", sent.transport);
+    expect(draftConfig(draft, referenced)).toEqual(referenced);
+
+    const [variable] = draft.variables;
+    const withVariable = (patch: object) =>
+      draftProblem({ ...draft, variables: [{ ...variable!, ...patch }] }, new Set());
+    expect(withVariable({})).toBeUndefined();
+    expect(withVariable({ secret: undefined })).toMatchObject({ reason: "value" });
+    expect(withVariable({ unfinished: true })).toMatchObject({ reason: "value" });
+
+    const copy = initialDraft({ kind: "copy", name: "tracker", transport: sent.transport }, null);
+    expect(draftProblem(copy, new Set())).toMatchObject({ field: "clientSecret" });
+    expect(JSON.stringify(draftConfig(copy))).not.toContain(secret.reference);
   });
 
   it("keeps arguments exactly unless they're edited", () => {

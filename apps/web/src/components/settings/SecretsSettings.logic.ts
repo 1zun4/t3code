@@ -11,6 +11,7 @@ import {
 import { CLOUD_SPEECH_LABELS, CloudSpeechProvider } from "@t3tools/contracts/speech";
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { McpServerTransport } from "@t3tools/contracts/agentTools";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -23,6 +24,8 @@ import {
 type SecretUseSettings = Pick<
   ServerSettings,
   | "providerInstances"
+  | "mcpServers"
+  | "projectSettingsOverrides"
   | "sourceControlHosts"
   | "usageLimitSources"
   | "textGenerators"
@@ -65,6 +68,27 @@ export function secretProviderUses(
           : [],
     );
   };
+
+  const mcpUses = (
+    ownerId: string,
+    servers: Readonly<Record<string, { readonly transport?: McpServerTransport }>> = {},
+  ) =>
+    Object.entries(servers).flatMap(([server, { transport }]) => {
+      if (transport === undefined) return [];
+      const variables = transport.type === "stdio" ? transport.env : transport.headers;
+      const oauth = transport.type === "http" ? transport.oauth?.clientSecret : undefined;
+      return [
+        ...variables,
+        {
+          name: resolve(msg({ context: "OAuth client of an MCP server" })`Client secret`),
+          secret: oauth?.secret,
+        },
+      ].flatMap(({ name, secret }) =>
+        secret?.provider === providerId
+          ? [{ id: `mcp:${ownerId}:${server}:${name}`, label: `${server} · ${name}` }]
+          : [],
+      );
+    });
 
   return [
     ...Object.entries(settings.providerInstances).flatMap(([instanceId, instance]) => {
@@ -127,5 +151,9 @@ export function secretProviderUses(
           ]
         : [];
     }),
+    ...mcpUses("", settings.mcpServers),
+    ...Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, { mcpServers }]) =>
+      mcpUses(projectId, mcpServers),
+    ),
   ];
 }

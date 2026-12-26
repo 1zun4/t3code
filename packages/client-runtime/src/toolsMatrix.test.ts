@@ -1,5 +1,6 @@
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -165,6 +166,34 @@ describe("tools matrix", () => {
       { kind: "unknown", failed: false },
     ]);
     expect(matrixCount(row!, environments)).toBe("a");
+  });
+
+  it("edits servers that read different secrets apart, so one never takes the other's", () => {
+    const docs = (reference: string): McpServerConfig => ({
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://docs.example",
+        headers: [
+          {
+            name: "Authorization",
+            value: "",
+            sensitive: true,
+            valueRedacted: true,
+            secret: { provider: SecretProviderId.make("work"), reference },
+          },
+        ],
+      },
+    });
+    const environments = [
+      environment("a", { mcpServers: { docs: docs("op://Work/A/token") } }),
+      environment("b", { mcpServers: { docs: docs("op://Work/B/token") } }),
+      environment("c", { mcpServers: { docs: docs("op://Work/A/token") } }),
+    ];
+    const [row] = buildToolRows(environments, [], null);
+    expect(
+      toolDefinitions(row!).map(({ cells }) => cells.map((cell) => cell.environment.label)),
+    ).toEqual([["a", "c"], ["b"]]);
   });
 
   it("asks again for secrets a server keeps on another environment", () => {

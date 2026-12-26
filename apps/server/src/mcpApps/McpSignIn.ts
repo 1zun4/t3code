@@ -26,6 +26,7 @@ import type {
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -45,6 +46,7 @@ import {
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { routeStillAllowed } from "../mcp/mcpSecretReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -122,6 +124,7 @@ const make = Effect.gen(function* () {
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const secrets = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   /**
    * Servers with `${NAME}` references expanded as agents' sessions expand them, so T3 signs in to
    * the address agents reach. One whose variable isn't set keeps its references.
@@ -339,7 +342,7 @@ const make = Effect.gen(function* () {
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
         // T3 refused where the server sends its sign-in: nothing else may sign it in either.
-        if (started.failure.untrusted === true) {
+        if (started.failure.untrusted === true || started.failure.secretUnreadable === true) {
           return yield* fail(input.server, started.failure.detail);
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server
@@ -391,7 +394,7 @@ const make = Effect.gen(function* () {
         settings.value.getSettings,
         projections.getThreadShell(input.threadId),
       ]);
-      return gatewayStillAllows(current, thread, routed);
+      return yield* routeStillAllowed(secrets, current, thread, routed);
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
@@ -523,7 +526,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
     // A refresh it starts must finish and save, or a rotated token could be lost.
     const token =
-      holds && Option.isSome(oauth)
+      holds && Option.isSome(oauth) && server.transport.oauth?.clientSecret?.secret === undefined
         ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
         : undefined;
     return yield* icons.value.iconFor(

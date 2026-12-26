@@ -371,7 +371,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     key="client-secret"
                     label={m(msg("Client secret"))}
                     secret
-                    stored={draft.oauth.secretSaved}
+                    stored={draft.oauth.secretSaved || draft.oauth.secret !== undefined}
                     placeholder={
                       draft.oauth.secretRequired ? "" : m(msg("Only if the client has one"))
                     }

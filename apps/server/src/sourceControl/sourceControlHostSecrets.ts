@@ -7,6 +7,7 @@ import {
 import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
+import { mcpSecretReferences } from "../mcpServerSecrets.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -123,6 +124,8 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       | "easDeviceHosts"
       | "simlockDeviceHosts"
       | "cloudSpeechCredentials"
+      | "mcpServers"
+      | "projectSettingsOverrides"
     >,
     E
   >,
@@ -136,6 +139,7 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       ),
       ...collectDeviceHostSecretReferences(current),
       ...Object.values(current.cloudSpeechCredentials).filter(isSecretReference),
+      ...mcpSecretReferences(current),
     ]),
     Effect.orElseSucceed(() => undefined),
   );

@@ -15,6 +15,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ManagedPolicySummary, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/provider";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
@@ -602,6 +603,9 @@ export function toolRowNote(
   return null;
 }
 
+const secretKey = (secret: SecretReference | undefined) =>
+  secret === undefined ? null : [secret.provider, secret.reference];
+
 // Saved secrets come back empty, so two that differ look alike here.
 const definitionKey = (transport: McpServerTransport) => {
   const variables = (
@@ -609,10 +613,14 @@ const definitionKey = (transport: McpServerTransport) => {
       readonly name: string;
       readonly value: string;
       readonly sensitive: boolean;
+      readonly secret?: SecretReference;
     }>,
   ) =>
     list
-      .map(({ name, value, sensitive }) => [name, sensitive ? null : value] as const)
+      .map(
+        ({ name, value, sensitive, secret }) =>
+          [name, sensitive ? secretKey(secret) : value] as const,
+      )
       .sort(([left], [right]) => left.localeCompare(right));
   return JSON.stringify(
     transport.type === "stdio"
@@ -623,6 +631,7 @@ const definitionKey = (transport: McpServerTransport) => {
           transport.oauth?.clientId ?? null,
           transport.oauth?.issuer ?? null,
           transport.oauth?.tokenEndpoint ?? null,
+          secretKey(transport.oauth?.clientSecret?.secret),
         ],
   );
 };

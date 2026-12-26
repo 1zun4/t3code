@@ -11,6 +11,7 @@ import {
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -257,6 +258,39 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
     ),
   );
 });
+
+it.effect(
+  "shows a secret provider reference to agents only as a stored secret they can keep",
+  () => {
+    const url = "https://mcp.linear.app/mcp";
+    const secret = { provider: SecretProviderId.make("work"), reference: "op://Work/Linear/token" };
+    const headers = [{ name: "Authorization", value: "", sensitive: true, secret }];
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("t3_mcp_servers_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(read.at(-1)?.result).toEqual({
+        servers: { linear: { enabled: true, url, headers: { Authorization: { stored: true } } } },
+      });
+      const kept = yield* toolkit
+        .handle("t3_mcp_server_update", {
+          name: "linear",
+          server: { url, headers: { Authorization: { stored: true } }, enabled: false },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(kept.at(-1)?.result).toMatchObject({ servers: { linear: { enabled: false } } });
+    }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          settings: {
+            mcpServers: { linear: { enabled: true, transport: { type: "http", url, headers } } },
+          },
+        }),
+      ),
+    );
+  },
+);
 
 it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {

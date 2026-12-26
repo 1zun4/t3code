@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DeviceHostId } from "@t3tools/contracts/device";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -139,6 +140,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
       },
     ];
     cache.set("cliproxy#key", "stale");
+    cache.set("mcp#token", "stale");
     cache.set("voice#key", "stale");
     cache.set("expo#token", "stale");
     cache.set("simlock#token", "stale");
@@ -150,6 +152,22 @@ it.effect("reads a collected reference again once it is invalidated", () =>
     yield* invalidateSettingsSecrets(
       resolver,
       Effect.succeed({
+        mcpServers: {},
+        projectSettingsOverrides: {
+          [ProjectId.make("project")]: {
+            mcpServers: {
+              docs: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "docs-mcp",
+                  args: [],
+                  env: [{ name: "TOKEN", value: "", sensitive: true, secret: source("mcp#token") }],
+                },
+              },
+            },
+          },
+        },
         sourceControlHosts: hosts,
         cloudSpeechCredentials: {
           openai: source("voice#key"),
@@ -163,6 +181,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         simlockDeviceHosts,
       }),
     );
+    assert.isFalse(cache.has("mcp#token"));
     assert.isFalse(cache.has("cliproxy#key"));
     assert.isFalse(cache.has("voice#key"));
     assert.isFalse(cache.has("expo#token"));

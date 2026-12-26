@@ -31,6 +31,7 @@ import {
   sourceControlHostSecretName,
   writeSecretFieldValues,
 } from "./sourceControl/sourceControlHostSecrets.ts";
+import { withoutMcpSecretReferences } from "./mcpServerSecrets.ts";
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
@@ -273,7 +274,10 @@ export function withoutRemovedSecretProviderReferences(
   );
   if (removed.size === 0) return next;
   const isRemoved = (value: unknown) => isSecretReference(value) && removed.has(value.provider);
-  const fields = mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value));
+  const fields = withoutMcpSecretReferences(
+    mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value)),
+    isRemoved,
+  );
   return {
     ...fields,
     providerInstances: Object.fromEntries(

@@ -14,6 +14,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as TestClock from "effect/testing/TestClock";
 
+import { layerVault } from "../../testkit/SecretVault.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -136,6 +137,7 @@ it.live("starts a server on each client's first call, once a thread has saved it
             ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
           ),
           Layer.provide(McpClientOAuth.layer),
+          Layer.provide(layerVault(new Map())),
           Layer.provide(ServerSecretStore.layer),
           Layer.provide(ServerConfig.layerTest(cwd, { prefix: "t3-command-relay-test-" })),
           Layer.provide(Layer.merge(FetchHttpClient.layer, NodeCrypto.layer)),

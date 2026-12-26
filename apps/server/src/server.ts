@@ -1522,7 +1522,12 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(
         CommandRelay.layer.pipe(
           Layer.provideMerge(McpGateway.layer),
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          Layer.provideMerge(
+            McpClientOAuth.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
+            ),
+          ),
         ),
       ),
       Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),

@@ -6,6 +6,7 @@ import {
   type McpServerVariable,
 } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { isWebUrl } from "@t3tools/shared/url";
@@ -42,6 +43,8 @@ export interface McpVariableDraft {
   readonly sensitive: boolean;
   /** The name the environment saved its secret value under; the value isn't sent to clients. */
   readonly savedAs?: string;
+  readonly secret?: SecretReference | undefined;
+  readonly unfinished?: boolean;
 }
 
 export interface McpServerDraft {
@@ -71,6 +74,8 @@ export interface McpOAuthDraft {
   readonly secretSaved: boolean;
   /** A copied client had a secret, which stays where it was saved, so it's asked for again. */
   readonly secretRequired?: boolean;
+  readonly secret?: SecretReference | undefined;
+  readonly unfinished?: boolean;
   readonly issuer: string;
   readonly tokenEndpoint: string;
 }
@@ -110,8 +115,15 @@ export function initialDraft(
       const draft = draftOf(mode.name, mode.transport);
       return {
         ...draft,
-        variables: draft.variables.map(({ savedAs: _savedAs, ...variable }) => variable),
-        oauth: { ...draft.oauth, secretSaved: false, secretRequired: draft.oauth.secretSaved },
+        variables: draft.variables.map(
+          ({ savedAs: _savedAs, secret: _secret, ...variable }) => variable,
+        ),
+        oauth: {
+          ...draft.oauth,
+          secretSaved: false,
+          secret: undefined,
+          secretRequired: draft.oauth.secretSaved || draft.oauth.secret !== undefined,
+        },
       };
     }
   }
@@ -145,7 +157,11 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
-    ...(variable.valueRedacted === true ? { savedAs: variable.name } : {}),
+    ...(variable.secret !== undefined
+      ? { secret: variable.secret }
+      : variable.valueRedacted === true
+        ? { savedAs: variable.name }
+        : {}),
   }));
   return {
     name,
@@ -163,12 +179,13 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
 function oauthDraftOf(
   oauth: Extract<McpServerTransport, { type: "http" }>["oauth"] | undefined,
 ): McpOAuthDraft {
+  const { value = "", valueRedacted, secret } = oauth?.clientSecret ?? {};
   return {
     manual: oauth !== undefined,
     clientId: oauth?.clientId ?? "",
-    clientSecret:
-      oauth?.clientSecret?.valueRedacted === true ? "" : (oauth?.clientSecret?.value ?? ""),
-    secretSaved: oauth?.clientSecret?.valueRedacted === true,
+    clientSecret: valueRedacted === true ? "" : value,
+    secretSaved: valueRedacted === true && secret === undefined,
+    secret,
     issuer: oauth?.issuer ?? "",
     tokenEndpoint: oauth?.tokenEndpoint ?? "",
   };
@@ -176,11 +193,14 @@ function oauthDraftOf(
 
 /** A saved secret the user hasn't replaced: the server keeps it when it comes back empty. */
 export const keepsSavedValue = (variable: McpVariableDraft) =>
-  variable.savedAs !== undefined && variable.value.length === 0;
+  (variable.savedAs !== undefined || variable.secret !== undefined) && variable.value.length === 0;
 
 /** A variable added and left without entering anything, which mobile's editor drops. */
 export const isBlankVariable = (variable: McpVariableDraft) =>
-  variable.savedAs === undefined && variable.name.trim() === "" && variable.value === "";
+  variable.savedAs === undefined &&
+  variable.secret === undefined &&
+  variable.name.trim() === "" &&
+  variable.value === "";
 
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
@@ -210,7 +230,9 @@ export function draftProblemCopy(problem: McpServerDraftProblem): string {
     case "clientId":
       return msg("Enter the client ID you registered.");
     case "clientSecret":
-      return msg("Enter the client secret again. It stays on the environment that has it.");
+      return problem.reason === "missing"
+        ? msg("Enter the client secret again. It stays on the environment that has it.")
+        : msg("Enter a value, or remove it.");
     case "issuer":
     case "tokenEndpoint":
       return msg("Enter an http:// or https:// URL.");
@@ -278,9 +300,10 @@ export function draftProblem(
     const { oauth } = draft;
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
-      if (oauth.secretRequired === true && oauth.clientSecret.length === 0) {
+      if (oauth.secretRequired === true && oauth.clientSecret.length === 0 && !oauth.secret) {
         return { field: "clientSecret", reason: "missing" };
       }
+      if (oauth.unfinished === true) return { field: "clientSecret", reason: "invalid" };
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
@@ -297,7 +320,8 @@ export function draftProblem(
     const key = draft.kind === "http" ? variableName.toLowerCase() : variableName;
     if (seen.has(key)) return { field: "variable", id: variable.id, reason: "duplicate" };
     seen.add(key);
-    if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable)) {
+    const empty = variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable);
+    if (variable.unfinished === true || empty) {
       return { field: "variable", id: variable.id, reason: "value" };
     }
   }
@@ -306,7 +330,10 @@ export function draftProblem(
 
 function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
-  const { savedAs } = variable;
+  const { savedAs, secret } = variable;
+  if (secret !== undefined && variable.value.length === 0) {
+    return { name, value: "", sensitive: true, secret };
+  }
   if (savedAs === undefined || variable.value.length > 0) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
@@ -327,9 +354,11 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
   const clientSecret =
     oauth.clientSecret.length > 0
       ? { value: oauth.clientSecret, sensitive: true }
-      : oauth.secretSaved
-        ? { value: "", sensitive: true, valueRedacted: true }
-        : undefined;
+      : oauth.secret !== undefined
+        ? { value: "", sensitive: true, secret: oauth.secret }
+        : oauth.secretSaved
+          ? { value: "", sensitive: true, valueRedacted: true }
+          : undefined;
   return {
     clientId,
     ...(oauth.issuer.trim().length === 0 ? {} : { issuer: oauth.issuer.trim() }),
