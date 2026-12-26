@@ -425,8 +425,12 @@ describe("a held thread", () => {
       label: "server",
     },
   };
-  function Notice() {
-    const item = useThreadHandoffBannerItem(shell);
+  const moving = {
+    ...shell,
+    handoff: { ...shell.handoff, confirmingImport: true as const },
+  };
+  function Notice(props: { readonly shell: typeof shell }) {
+    const item = useThreadHandoffBannerItem(props.shell);
     return (
       <p>
         {item?.title}: {item?.description}
@@ -434,15 +438,21 @@ describe("a held thread", () => {
     );
   }
 
-  it("keeps the composer open and says where it may go on", async () => {
-    await using app = await show(<Notice />, {});
-    await expect
-      .element(
-        app.screen.getByText(
-          "May be running on server: server may have continued this thread after this machine shut down. This clears up when server answers; send a message to continue here instead.",
-        ),
-      )
-      .toBeVisible();
-    expect(threadHandoffSendBlockReason(shell)).toBeNull();
+  it.each([
+    {
+      name: "says where it may go on",
+      held: shell,
+      notice:
+        "May be running on server: server may have continued this thread after this machine shut down. This clears up when server answers; send a message to continue here instead.",
+    },
+    {
+      name: "is still on its way when a move waits for its answer",
+      held: moving,
+      notice: "Moving to server…: Sending a message keeps it here instead.",
+    },
+  ])("keeps the composer open and $name", async ({ held, notice }) => {
+    await using app = await show(<Notice shell={held} />, {});
+    await expect.element(app.screen.getByText(notice)).toBeVisible();
+    expect(threadHandoffSendBlockReason(held)).toBeNull();
   });
 });

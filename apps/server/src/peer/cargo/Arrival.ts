@@ -32,6 +32,7 @@ import * as HandoffImport from "../handoff/HandoffImport.ts";
 import { Allowance } from "./Allowance.ts";
 import * as Berths from "./Berths.ts";
 import * as Cargo from "./Cargo.ts";
+import * as Destination from "./Destination.ts";
 import { git } from "./git.ts";
 import { Landing } from "./Landing.ts";
 import * as Logbook from "./Logbook.ts";
@@ -45,6 +46,7 @@ import {
   placeFiles,
   placeSiblings,
   quietly,
+  showAttached,
 } from "./unload.ts";
 import { branchOf, checkoutOf } from "./workingTree.ts";
 
@@ -205,6 +207,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const logbook = yield* Logbook.Logbook;
   const projects = yield* ProjectService.ProjectService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const path = yield* Path.Path;
   const { manifest } = cargo;
   const { workspaceRoot } = yield* projects
@@ -233,12 +236,15 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
   }
   const session = yield* quietly("session", adoptSession(cargo, shell.id, cwd), null);
   const attachments = yield* quietly("attachments", placeAttachments(cargo, shell.id), {});
+  const attached = yield* quietly("attached", showAttached(cargo, shell.id, attachments), []);
   yield* quietly("pull requests", linkPullRequests(cargo, shell), undefined);
   const { neighbours } = yield* logbook.thread(shell.id);
   const { label, platform } = yield* environment.getDescriptor;
+  const { instanceId, model } = shell.modelSelection;
+  const provider = (yield* registry.getProviders).find((one) => one.instanceId === instanceId);
   return noteFor({
     manifest,
-    here: { label, platform: platform.os },
+    here: { label, platform: platform.os, driver: provider?.driver, model },
     cwd,
     branch: shell.branch,
     copies,
@@ -248,6 +254,7 @@ const settleIn = Effect.fn("Arrival.settleIn")(function* (
     lost,
     session,
     attachments,
+    attached,
   });
 });
 
@@ -255,6 +262,7 @@ const layerLanding = Layer.effect(
   Landing,
   Effect.gen(function* () {
     const scope = yield* Scope.Scope;
+    const destination = yield* Destination.Destination;
     const staging = yield* Staging.Staging;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const locks = yield* KeyedLock.make<string>();
@@ -300,10 +308,15 @@ const layerLanding = Layer.effect(
               threadId: input.source.threadId,
             });
           }
+          const modelSelection = yield* destination.selection(
+            input.modelSelection,
+            cargo.move.instanceId,
+            cargo.manifest.from.agent?.driver,
+          );
           const arriving = {
             ...thread,
             linkOrigin: landed?.linkOrigin ?? linkOrigin,
-            modelSelection: { ...input.modelSelection, instanceId: cargo.move.instanceId },
+            modelSelection: landed?.modelSelection ?? modelSelection,
             ...(workspace === undefined || cargo.move.kind === "folder" ? {} : { workspace }),
           };
           const imported = yield* stock

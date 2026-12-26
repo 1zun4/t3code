@@ -189,6 +189,34 @@ it.live("a thread whose worktree broke opens with the files that were copied bef
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
+it.live("a No project thread without a folder of its own brings nothing of the others", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root } = yield* makeWorld;
+    const scratch = path.join(root, "laptop", "t3", "scratch");
+    yield* write(path.join(scratch, "tool", "main.py"), "print(1)\n");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:none", scratch, { title: "No project" })],
+      rhythm: { afterRun: "50 millis", beat: "200 millis" },
+      settings: { mainServer: EnvironmentId.make("environment-box") },
+    });
+    const box = yield* makeMachine("Box", root, {
+      pauses: { beforeWaking: "1 second", untilAway: "0 millis" },
+    });
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:none");
+    const { folder } = yield* settled(laptop, box);
+    expect(folder).toMatchObject({ bytes: 0, stayed: ["tool"] });
+    yield* laptop.stop;
+    const waking = yield* box.waking;
+    const opened = yield* waking.open(laptop.environmentId, threadId);
+    const { thread } = yield* box.orchestrator.getThreadProjection(opened.threadId);
+    expect(path.dirname(thread.worktreePath!)).toBe(box.scratch);
+    expect(yield* fileSystem.readDirectory(thread.worktreePath!)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
 it.live("a folder without Git is read again only after something in it changed", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

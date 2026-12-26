@@ -10,13 +10,16 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 
 import {
   type Machine,
   idle,
   layerTestHost,
+  refusal,
   send,
   threadId,
+  threadsOn,
   until,
 } from "../cargo/Cargo.testkit.ts";
 import {
@@ -66,6 +69,36 @@ it.live("a thread stays held while the main server cannot tell whether it went o
       (found) => found.thread.handoff?.state === "departed",
     );
     expect(thread.handoff).toMatchObject({ threadId: there });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move the silent main server may have taken is confirmed, not given back", () =>
+  Effect.gen(function* () {
+    const lostImportReplies = yield* Ref.make(2);
+    const { laptop, box } = yield* makeCopied({
+      laptop: { lostImportReplies, confirmEvery: "50 millis" },
+    });
+    yield* refusal(laptop, box);
+    yield* box.stop;
+    const follow = Effect.flatMap(laptop.handoff, (handoff) => handoff.start_());
+    yield* follow;
+    yield* until(laptop, threadId, isHeld);
+    yield* laptop.restart;
+    const heard = (since: string) =>
+      copiedMachine(box, laptop, ({ lastContactAt }) => lastContactAt > since);
+    const back = DateTime.formatIso(yield* DateTime.now);
+    yield* box.restart;
+    yield* heard((yield* heard(back)).lastContactAt);
+    expect(isHeld(yield* laptop.orchestrator.getThreadProjection(threadId))).toBe(true);
+    yield* follow;
+    const { thread } = yield* until(
+      laptop,
+      threadId,
+      (found) => found.thread.handoff?.state === "departed",
+    ).pipe(Effect.timeout("20 seconds"));
+    const [there, ...others] = yield* threadsOn(box);
+    expect(others).toEqual([]);
+    expect(thread.handoff).toMatchObject({ threadId: there?.id });
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

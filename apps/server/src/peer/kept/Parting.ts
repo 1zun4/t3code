@@ -45,6 +45,11 @@ const encodeMessages = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(OrchestratorMcpImportedMessage)),
 );
 
+const isHeld = (
+  handoff: OrchestrationV2ThreadHandoff | undefined,
+): handoff is Extract<OrchestrationV2ThreadHandoff, { readonly state: "departing" }> =>
+  handoff?.state === "departing" && handoff.held === true && handoff.confirmingImport !== true;
+
 const setHandoff = Effect.fn("Parting.setHandoff")(function* (
   threadId: ThreadId,
   step: string,
@@ -151,7 +156,7 @@ export const held = Effect.gen(function* () {
   const { threadIds } = yield* projections.getPendingHandoffSnapshot();
   const found = yield* Effect.forEach(threadIds, (threadId) =>
     Effect.map(threads.getThreadRecords(threadId, []), ({ thread: { handoff } }) =>
-      handoff?.state === "departing" && handoff.held === true ? [{ ...handoff, threadId }] : [],
+      isHeld(handoff) ? [{ ...handoff, threadId }] : [],
     ),
   );
   return found.flat();
@@ -267,9 +272,8 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
   const wentOn =
     messages.some(({ updatedAt }) => updatedAt.epochMilliseconds > since) ||
     (awakeSince < since && isRunning);
-  const isHeld = handoff?.state === "departing" && handoff.held === true;
   if (state === "deleted") {
-    if (isMoved || isHeld) {
+    if (isMoved || isHeld(handoff)) {
       yield* leaveNotice(
         threadId,
         `kept:${copy}`,
@@ -281,7 +285,7 @@ const settleOne = Effect.fn("Parting.settleOne")(function* (
     return { threadId, copy, outcome: "deleted" as const };
   }
   const there = { environmentId: main, threadId: movedTo };
-  if (!isMoved && wentOn && !isHeld) {
+  if (!isMoved && wentOn && !isHeld(handoff)) {
     const isAsked = messages.some(
       ({ createdAt, createdBy, role, scheduledTaskId }) =>
         role === "user" &&
@@ -343,7 +347,7 @@ export const settle = Effect.fn("Parting.settle")(function* (
       }
       const threads = yield* ThreadManagement.ThreadManagementService;
       const { thread } = yield* threads.getThreadRecords(one.threadId, []);
-      if (thread.handoff?.state !== "departing" || thread.handoff.held !== true) return;
+      if (!isHeld(thread.handoff)) return;
       yield* setHandoff(one.threadId, `${thread.handoff.handoffId}:release`, "departing", null);
     }).pipe(Effect.ignoreCause({ log: true }));
   }

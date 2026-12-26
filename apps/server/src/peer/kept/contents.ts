@@ -387,7 +387,12 @@ export const take = Effect.fn("contents.take")(function* (
     interactionMode: thread.interactionMode,
     lastActivityAt: DateTime.formatIso(shell?.updatedAt ?? thread.updatedAt),
     messages,
-    from: { label, platform: platform.os, cwd },
+    from: {
+      label,
+      platform: platform.os,
+      cwd,
+      agent: { driver: order.driver, model: thread.modelSelection.model },
+    },
     stayed: [
       ...(yield* Departure.leftBehind(threadId)),
       ...missing.map(({ error, part }) => `its ${part} (${inGiB(error.bytes)})`),

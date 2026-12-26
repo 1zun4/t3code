@@ -28,6 +28,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -37,6 +38,8 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as Cargo from "./peer/cargo/layer.ts";
+import { Neighbours } from "./peer/cargo/neighbours.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -56,6 +59,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type StorageCleanupReportEntry,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
@@ -2637,6 +2641,108 @@ describe("orphan worktree reports", () => {
           ).toBe("true");
         }),
       ),
+  );
+
+  it.live("leaves folders of moved threads to their own rule", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const used: Array<string> = [];
+        const removed: StorageCleanupReportEntry = {
+          kind: "worktree",
+          outcome: "removed",
+          reason: "Its thread continues on another machine",
+          path: "/worktrees/moved-0f3a6c1e",
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: null,
+          files: null,
+        };
+        const fixture = yield* cleanupFixture().pipe(
+          Effect.provideService(Neighbours, {
+            used: Effect.succeed(used),
+            sweep: () => Effect.succeed([removed]),
+          }),
+        );
+        fixture.setThreads([]);
+        const orphan = `${fixture.config.worktreesDir}/repository/moved-1b2c3d4e`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
+        yield* fixture.fs.utimes(orphan, 1, 1);
+        expect((yield* fixture.service.runNow).entries).toMatchObject([
+          removed,
+          { path: orphan, outcome: "kept", reason: "No thread uses this worktree" },
+        ]);
+        used.push(orphan);
+        expect((yield* fixture.service.runNow).entries).toEqual([removed]);
+        fixture.setSettings({
+          storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeAfterDays: 8 },
+        });
+        expect((yield* fixture.service.runNow).entries).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("keeps a moved thread's folder while it holds work git status does not show", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const cargo = yield* Cargo.layerNeighbours.pipe(
+          Layer.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
+          Layer.build,
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        );
+        const { command, config, fs, repo, service, setThreads } = yield* cleanupFixture().pipe(
+          Effect.provideService(Neighbours, Context.get(cargo, Neighbours)),
+        );
+        setThreads([]);
+        const folder = `${config.worktreesDir}/repository/moved-1b2c3d4e`;
+        const module = `${folder}/module`;
+        const local = ["-c", "protocol.file.allow=always"];
+        const pushed = ["update-ref", "refs/remotes/origin/main", "HEAD"];
+        yield* command(repo, ["worktree", "add", "--detach", folder]);
+        yield* command(folder, [...local, "submodule", "add", repo, "module"]);
+        yield* command(folder, ["commit", "-m", "module"]);
+        yield* command(folder, pushed);
+        yield* fs.writeFileString(
+          `${config.stateDir}/moves.json`,
+          JSON.stringify({
+            folders: { [folder]: { branch: null, counterparts: {} } },
+            threads: {},
+          }),
+        );
+        const isKept = service.runNow.pipe(Effect.andThen(fs.exists(folder)));
+
+        yield* fs.writeFileString(`${module}/tracked.txt`, "stashed\n");
+        yield* command(module, ["stash"]);
+        expect(yield* isKept).toBe(true);
+        yield* command(module, ["stash", "drop"]);
+
+        yield* fs.writeFileString(`${module}/.env`, "secret\n");
+        expect(yield* isKept).toBe(true);
+        yield* fs.remove(`${module}/.env`);
+
+        yield* fs.writeFileString(`${module}/tracked.txt`, "fixed\n");
+        const author = ["-c", "user.name=Cleanup test", "-c", "user.email=cleanup@example.test"];
+        yield* command(module, [...author, "commit", "-am", "fix"]);
+        yield* command(folder, ["commit", "-am", "use the fix"]);
+        yield* command(folder, pushed);
+        expect(yield* isKept).toBe(true);
+        yield* command(module, ["push", "origin", "HEAD:refs/heads/fix"]);
+
+        yield* command(folder, ["update-index", "--skip-worktree", "tracked.txt"]);
+        yield* fs.writeFileString(`${folder}/tracked.txt`, "local settings\n");
+        expect(yield* isKept).toBe(true);
+        yield* command(folder, ["update-index", "--no-skip-worktree", "tracked.txt"]);
+        yield* command(folder, ["checkout", "tracked.txt"]);
+
+        yield* command(repo, ["clone", repo, `${folder}/node_modules/lib`]);
+        expect(yield* isKept).toBe(true);
+        yield* fs.remove(`${folder}/node_modules`, { recursive: true });
+
+        expect(yield* isKept).toBe(false);
+      }),
+    ),
   );
 
   it.live("uses the worktree-path index and tolerates malformed payloads", () =>

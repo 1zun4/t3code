@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 
 import { expect, it, vi } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, type ServerProvider, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import {
+  agent,
   asked,
   callerOn,
   createThread,
@@ -22,9 +23,11 @@ import {
   type Machine,
   makeMachine,
   makeWorld,
+  model,
   modelSelection,
   move,
   noteOn,
+  pick,
   projectAt,
   read,
   refusal,
@@ -259,6 +262,63 @@ it.live("a machine with a single provider takes threads of every other one", () 
     expect(state).toBe("departed");
     const [landed] = yield* threadsOn(box);
     expect(landed?.modelSelection.instanceId).toBe("cloud");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const CLOUD_MODEL = {
+  instanceId: ProviderInstanceId.make("own-acpRegistry"),
+  model: "deep-2",
+  options: [{ id: "effort", value: "max" }],
+};
+const withCloud = (codex: ServerProvider) => [codex, agent(codex, "acpRegistry")];
+const withClaude = (codex: ServerProvider) => [agent(codex, "claudeAgent"), codex];
+
+it.live("a thread whose agent is missing there goes on with the one of the default model", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith(
+      { agents: withCloud },
+      { agents: withClaude, settings: { defaultModelSelection: modelSelection } },
+    );
+    yield* pick(laptop, CLOUD_MODEL);
+    const { options } = yield* Effect.flatMap(laptop.handoff, (one) => one.options(threadId));
+    expect(options).toMatchObject([{ label: "Box", reason: null }]);
+
+    const { there } = yield* move(laptop, box);
+    expect(there.thread.modelSelection.instanceId).toBe(modelSelection.instanceId);
+    expect(yield* noteOn(box)).toContain(
+      "Box has no ACP Registry, so this thread goes on with Codex",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("without a default model that is ready there, such a thread stays", () =>
+  Effect.gen(function* () {
+    const signedOut = { agents: withClaude, signedInUntilChecked: true };
+    const { root, laptop, box } = yield* shopWith(
+      { agents: withCloud },
+      { ...signedOut, settings: { defaultModelSelection: modelSelection } },
+    );
+    const desk = yield* makeMachine("Desk", root, { agents: withClaude });
+    yield* laptop.linkTo(desk);
+    yield* pick(laptop, CLOUD_MODEL);
+    expect(yield* refusal(laptop, box)).toBe("ACP Registry is not installed on Box.");
+    expect(yield* refusal(laptop, desk)).toBe("ACP Registry is not installed on Desk.");
+    expect(yield* stagedOn(box)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a model the other machine does not offer gives way to one it has", () =>
+  Effect.gen(function* () {
+    const { laptop, box } = yield* shopWith(
+      {},
+      { agents: (codex) => [{ ...codex, models: [model("gpt-7")] }] },
+    );
+    const { there } = yield* move(laptop, box);
+    expect(there.thread.modelSelection).toEqual({ ...modelSelection, model: "gpt-7" });
+    expect(there.runs.map((run) => run.modelSelection.model)).toEqual(["gpt-7"]);
+    expect(yield* noteOn(box)).toContain(
+      "Box does not offer gpt-5.4, so this thread goes on with gpt-7.",
+    );
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 

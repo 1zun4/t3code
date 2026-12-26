@@ -6,7 +6,9 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import {
+  ChatAttachment,
   EnvironmentId,
+  OrchestrationMessageContext,
   OrchestrationV2ProviderThreadNativeMetadata,
   ProjectId,
   ProviderDriverKind,
@@ -125,6 +127,12 @@ export const Checkout = Schema.Struct({
   counterparts: Counterparts,
 });
 
+export const Arrived = Schema.Struct({
+  arrived: Schema.Record(Schema.String, Counterpart.fields.files),
+});
+
+const Agent = Schema.Struct({ driver: ProviderDriverKind, model: Schema.String });
+
 export const Manifest = Schema.Struct({
   packed: Packed,
   checkout: Checkout,
@@ -157,7 +165,12 @@ export const Manifest = Schema.Struct({
       family: Schema.Array(Schema.String),
     }),
   ),
-  from: Schema.Struct({ label: Schema.String, platform: Schema.String, cwd: Schema.String }),
+  from: Schema.Struct({
+    label: Schema.String,
+    platform: Schema.String,
+    cwd: Schema.String,
+    agent: Schema.optionalKey(Agent),
+  }),
   stayed: Schema.Array(Schema.String),
   stopped: Schema.Array(Schema.String),
   subagents: Schema.Array(Schema.String),
@@ -180,6 +193,15 @@ export const Manifest = Schema.Struct({
         }),
       ),
     }),
+  ),
+  attached: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        createdAt: Schema.DateTimeUtcFromString,
+        attachments: Schema.Array(ChatAttachment),
+        context: Schema.optionalKey(OrchestrationMessageContext),
+      }),
+    ),
   ),
 });
 

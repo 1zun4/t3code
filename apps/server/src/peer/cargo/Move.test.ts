@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +12,7 @@ import * as Ref from "effect/Ref";
 
 import {
   asked,
+  createThread,
   git,
   heldTurns,
   idle,
@@ -231,6 +232,34 @@ it.live("a No project folder moves with its repositories and links", () =>
       [".env", ".git", ".gitignore", "again", "latest", "lib", "main.py"].toSorted(),
     );
     expect(yield* promptTo(box)).toContain("Stayed on Laptop: outside.");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread without a folder of its own leaves what others have there", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { holdTurn, started } = yield* heldTurns;
+    const { root } = yield* makeWorld;
+    const scratch = path.join(root, "laptop", "t3", "scratch");
+    const others = path.join(scratch, "2026-12-01-tool");
+    yield* write(path.join(others, "main.py"), "print(1)\n");
+    yield* write(path.join(scratch, "caches.txt"), "12 GiB\n");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:none", scratch, { title: "No project" })],
+      holdTurn,
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    const other = ThreadId.make("thread:tool");
+    yield* createThread(laptop, "project:none", others, other);
+    yield* running(laptop, "project:none", started);
+
+    const { there } = yield* move(laptop, box);
+    const landed = there.thread.worktreePath ?? "";
+    expect(path.dirname(landed)).toBe(box.scratch);
+    expect(yield* fileSystem.readDirectory(landed)).toEqual([]);
+    expect(yield* promptTo(box)).toContain("Stayed on Laptop: caches.txt.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -584,33 +613,6 @@ it.live("a move the agent asked for leaves when its turn ends", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("a move that fails gives the queued messages back", () =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const { root, publish, clone } = yield* makeWorld;
-    yield* publish("shop");
-    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
-    const { holdTurn, started } = yield* heldTurns;
-    const laptop = yield* makeMachine("Laptop", root, {
-      projects: [projectAt("project:shop", repo)],
-      holdTurn,
-    });
-    const box = yield* makeMachine("Box", root, { freeDiskBytes: 1024 ** 3 });
-    yield* laptop.linkTo(box);
-    yield* running(laptop, "project:shop", started);
-    yield* send(laptop, "NEXT: then fix the logout", true);
-
-    const handoff = yield* laptop.handoff;
-    const failed = yield* Effect.flip(
-      handoff.start({ threadId, environmentId: box.environmentId }),
-    );
-    expect(failed.message).toContain("There is not enough disk space there");
-    yield* started;
-    expect(yield* promptTo(laptop)).toContain("NEXT: then fix the logout");
-    expect(yield* threadsOn(box)).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
-);
-
 it.live("a provider that is signed out there is named before anything stops or is sent", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -658,16 +660,52 @@ it.live("a thread whose checkout is gone stays, and nothing is created there", (
     yield* fileSystem.remove(checkout, { recursive: true });
 
     const handoff = yield* laptop.handoff;
+    const reason = `${checkout} is not a git checkout with a commit.`;
+    const { options } = yield* handoff.options(threadId);
+    expect(options).toMatchObject([{ label: "Box", reason }]);
     const refused = yield* Effect.flip(
       handoff.start({ threadId, environmentId: box.environmentId }),
     );
-    expect(refused.message).toContain(`${checkout} is not a git checkout`);
+    expect(refused.message).toBe(reason);
     expect(yield* fileSystem.exists(box.projects)).toBe(false);
     expect(yield* threadsOn(box)).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
-it.live("sixty megabytes of work move", () =>
+it.live("a thread whose worktree was cleaned up gets it back and moves", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const checkout = path.join(root, "laptop", "t3", "worktrees", "shop", "fix");
+    yield* git(repo, "worktree", "add", "--quiet", "-b", "fix/login", checkout);
+    yield* write(path.join(checkout, "login.ts"), "fixed\n");
+    yield* git(checkout, "add", "login.ts");
+    yield* git(checkout, "commit", "--quiet", "-m", "fix");
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop", checkout);
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:branch"),
+      threadId,
+      branch: "fix/login",
+    });
+    yield* git(repo, "worktree", "remove", checkout);
+
+    const { options } = yield* Effect.flatMap(laptop.handoff, (one) => one.options(threadId));
+    expect(options).toMatchObject([{ label: "Box", reason: null }]);
+    const { there } = yield* move(laptop, box);
+    expect(there.thread.branch).toBe("fix/login");
+    expect(yield* read(path.join(there.thread.worktreePath ?? "", "login.ts"))).toBe("fixed\n");
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("sixty megabytes of work move, and back into the folder they left", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -679,15 +717,18 @@ it.live("sixty megabytes of work move", () =>
     });
     const box = yield* makeMachine("Box", root);
     yield* laptop.linkTo(box);
+    yield* box.linkTo(laptop);
     yield* asked(laptop, "project:shop");
     const capture = NodeCrypto.randomBytes(60 * 1024 * 1024);
     yield* fileSystem.writeFile(path.join(repo, "capture.bin"), capture);
 
-    const { there } = yield* move(laptop, box);
+    const { there, id } = yield* move(laptop, box);
     const arrived = yield* fileSystem.readFile(
       path.join(there.thread.worktreePath ?? "", "capture.bin"),
     );
     expect(Buffer.compare(arrived, capture)).toBe(0);
+    const back = yield* move(box, laptop, id);
+    expect(back.there.thread).toMatchObject({ worktreePath: null, branch: "main" });
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
@@ -824,6 +865,195 @@ it.live("a lost import reply still ends with one copy, even with the checkout go
     yield* Effect.flatMap(laptop.handoff, (restarted) => restarted.start_());
     const there = yield* expectOneCopy(laptop, box);
     yield* expectWork(box, there.thread.worktreePath);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+const takenBack = Effect.fnUntraced(function* (there: Parameters<typeof makeMachine>[2] = {}) {
+  const { root, projects } = yield* makeUnpushed;
+  const { holdTurn, started } = yield* heldTurns;
+  const lostImportReplies = yield* Ref.make(2);
+  const laptop = yield* makeMachine("Laptop", root, {
+    projects,
+    holdTurn,
+    lostImportReplies,
+    confirmEvery: "50 millis",
+  });
+  const box = yield* makeMachine("Box", root, there);
+  yield* laptop.linkTo(box);
+  yield* running(laptop, "project:shop", started);
+  yield* send(laptop, "NEXT: then fix the logout", true);
+  yield* refusal(laptop, box);
+  const [copy] = yield* threadsOn(box);
+  yield* box.stop;
+  yield* Effect.flatMap(laptop.handoff, (one) => one.start_());
+  yield* until(
+    laptop,
+    threadId,
+    ({ thread }) => thread.handoff?.state === "departing" && thread.handoff.held === true,
+  );
+  yield* send(laptop, "HERE: go on without it");
+  yield* started;
+  const left = yield* until(laptop, threadId, ({ runs }) =>
+    runs.some(({ status }) => status === "queued"),
+  );
+  const archived = until(box, copy!.id, ({ thread }) => thread.archivedAt !== null);
+  return { root, laptop, box, copy: copy!.id, left, archived };
+});
+
+it.live("a machine that goes away while a thread lands leaves the thread usable here", () =>
+  Effect.gen(function* () {
+    const { laptop, box, left, archived } = yield* takenBack();
+    expect(left.thread.handoff).toBeUndefined();
+    expect(left.messages.at(-1)?.text).toBe("NEXT: then fix the logout");
+    const prompts = yield* promptTo(laptop);
+    expect(prompts).toContain("HERE: go on without it");
+    expect(prompts).not.toContain("Continue where you left off.");
+    yield* box.restart;
+    const there = yield* archived;
+    expect(there.runs.filter(({ status }) => RUNNING.includes(status))).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a copy left on a silent machine ends too after the thread moved on", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, laptop, box, archived } = yield* takenBack();
+    const desk = yield* makeMachine("Desk", root);
+    yield* laptop.linkTo(desk);
+    yield* move(laptop, desk);
+    const record = yield* read(path.join(laptop.state, "moves.json")).pipe(
+      Effect.repeat({ while: (text) => text?.includes('"before"') === true }),
+    );
+    expect(record).toContain(box.environmentId);
+    yield* box.restart;
+    yield* archived;
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live.each(["in plan mode", "deleted"] as const)(
+  "a copy with a task at work ends, also when the thread here is %s",
+  (state) =>
+    Effect.gen(function* () {
+      const { holdTurn, started } = yield* heldTurns;
+      const { laptop, box, copy } = yield* takenBack({ holdTurn });
+      yield* started;
+      const { runs } = yield* until(box, copy, (there) =>
+        there.runs.some(({ status }) => status === "running"),
+      );
+      yield* box.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("command:delegate"),
+        parentThreadId: copy,
+        parentRunId: runs[0]!.id,
+        parentNodeId: runs[0]!.rootNodeId!,
+        task: "SUBAGENT_TASK: bisect the flake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* started;
+      const command = { commandId: CommandId.make("command:meanwhile"), threadId };
+      yield* laptop.orchestrator.dispatch(
+        state === "deleted"
+          ? { ...command, type: "thread.delete" }
+          : { ...command, type: "thread.interaction-mode.set", interactionMode: "plan" },
+      );
+      yield* box.restart;
+      yield* until(
+        box,
+        copy,
+        (there) =>
+          there.thread.archivedAt !== null &&
+          [...there.runs, ...there.subagents].every(({ status }) => status === "interrupted"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("a move that was given up does not end the one after it", () =>
+  Effect.gen(function* () {
+    const { root, projects } = yield* makeUnpushed;
+    const imports = yield* Ref.make(0);
+    const sent = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<void>();
+    const over = yield* Deferred.make<void>();
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects,
+      onImport: Effect.gen(function* () {
+        const isFirst = (yield* Ref.getAndUpdate(imports, (count) => count + 1)) === 0;
+        yield* Deferred.succeed(isFirst ? sent : answered, undefined);
+        yield* Deferred.await(isFirst ? answered : over);
+      }),
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+
+    const handoff = yield* laptop.handoff;
+    const first = yield* Effect.flip(
+      handoff.start({ threadId, environmentId: box.environmentId }),
+    ).pipe(Effect.ensuring(Deferred.succeed(over, undefined)), Effect.forkChild);
+    yield* Deferred.await(sent);
+    const { thread } = yield* laptop.orchestrator.getThreadProjection(threadId);
+    if (thread.handoff?.state !== "departing") return yield* Effect.die("the move did not start");
+    yield* laptop.orchestrator.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("command:hold"),
+      threadId,
+      expected: "departing",
+      handoff: { ...thread.handoff, held: true },
+    });
+    yield* send(laptop, "HERE: go on without it");
+    yield* idle(laptop, threadId);
+
+    const { there, id } = yield* move(laptop, box);
+    expect((yield* Fiber.join(first)).message).toBe("This move was given up in the meantime.");
+    expect(there.messages.map(({ text }) => text)).toContain("HERE: go on without it");
+    const left = yield* laptop.orchestrator.getThreadProjection(threadId);
+    expect(left.thread.handoff).toMatchObject({ state: "departed", threadId: id });
+  }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
+);
+
+it.live("pictures of earlier messages come along, the newest first", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, publish, clone } = yield* makeWorld;
+    yield* publish("shop");
+    const repo = yield* clone("shop", path.join(root, "laptop-shop"));
+    const laptop = yield* makeMachine("Laptop", root, {
+      projects: [projectAt("project:shop", repo)],
+    });
+    const box = yield* makeMachine("Box", root);
+    yield* laptop.linkTo(box);
+    yield* asked(laptop, "project:shop");
+    for (const name of ["1", "2"]) {
+      const id = `thread-login-11111111-1111-4111-8111-${name.padStart(12, "0")}`;
+      const picture = path.join(laptop.state, "attachments", `${id}.png`);
+      yield* write(picture, name);
+      yield* fileSystem.truncate(picture, 60 * 1024 * 1024);
+      yield* send(laptop, `LOOK ${name}`, false, threadId, [name]);
+      yield* idle(laptop, threadId);
+    }
+
+    const { there } = yield* move(laptop, box);
+    const [older, newer] = there.messages.filter(({ text }) => text.startsWith("LOOK"));
+    expect(older).toMatchObject({
+      text: "LOOK 1\n\n(Attached on the other machine: 1.png)",
+      attachments: [],
+    });
+    expect(newer).toMatchObject({ text: "LOOK 2", attachments: [{ name: "2.png" }] });
+    const shown = there.turnItems.find(
+      (item) => item.type === "user_message" && item.messageId === newer?.id,
+    );
+    expect(shown).toMatchObject({ text: "LOOK 2", attachments: newer!.attachments });
+    const picture = path.join(box.state, "attachments", `${newer!.attachments[0]!.id}.png`);
+    expect((yield* fileSystem.readFile(picture))[0]).toBe("2".charCodeAt(0));
+    const note = yield* promptTo(box);
+    expect(note).toContain(`${picture} (2.png of "LOOK 2")`);
+    expect(note).toContain("Stayed on Laptop: 1 file attached to older messages.");
   }).pipe(Effect.scoped, Effect.provide(layerTestHost)),
 );
 
