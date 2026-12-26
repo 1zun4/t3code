@@ -1,4 +1,6 @@
-import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { SecretProviderConfig } from "@t3tools/contracts/settings";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Result from "effect/Result";
 import { XIcon } from "lucide-react";
@@ -19,7 +21,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { deriveProviderSettingsFields } from "./ProviderSettingsForm";
+import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
 import { SecretInput } from "./SecretInput";
 import {
   draftFromSecretProvider,
